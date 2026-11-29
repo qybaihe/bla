@@ -125,13 +125,29 @@ describe("dotnet managed shield", () => {
   });
 
   it("appends its metadata without touching the original bytes", () => {
-    const input = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(64, 7)]);
+    // `MZ` plus a CLR metadata root (`BSJB`) is what the detector routes on, and
+    // what the shield's own admission gate now requires.
+    const input = Buffer.concat([
+      Buffer.from([0x4d, 0x5a, 0x90, 0x00]),
+      Buffer.alloc(64, 7),
+      Buffer.from("BSJB", "ascii"),
+    ]);
     const result = protectDotnetManagedBuffer(input, {
       intensity: "balanced",
       seed: "dotnet-seed",
     });
     expect(result.buffer.subarray(0, input.length).equals(input)).toBe(true);
     expect(result.buffer.length).toBeGreaterThan(input.length);
+  });
+
+  it("refuses a buffer that is not a managed CLR assembly instead of appending to it", () => {
+    // A bare `MZ` stub with no CLR metadata root can only reach the shield through
+    // a direct API call — and appending the metadata section would corrupt it while
+    // the caller is told the file was hardened.
+    const notManaged = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(64, 7)]);
+    expect(() =>
+      protectDotnetManagedBuffer(notManaged, { intensity: "balanced", seed: "dotnet-seed" }),
+    ).toThrow(/managed CLR assembly/);
   });
 });
 

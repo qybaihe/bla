@@ -1,6 +1,15 @@
 import { SeededPrng } from "../../core/prng.js";
+import { hasManagedClrMetadata, MANAGED_HEADER_SCAN_BYTES } from "../../core/detector.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+
+/** Thrown when the buffer is not a managed CLR assembly and hardening it would corrupt it. */
+export class UnsupportedDotnetManagedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedDotnetManagedError";
+  }
+}
 
 /**
  * Exact constant from `morluto/rea/src/dotnet/ManagedDecodeBudget.ts:9`.
@@ -74,6 +83,15 @@ export function protectDotnetManagedBuffer(
   readonly diagnosticsEmbedded: number;
 } {
   const intensity = options.intensity ?? "balanced";
+  // Admission gate: the shield only makes sense for a managed assembly. The
+  // detector routes on the same predicate, but `protectDotnetManagedBuffer` is
+  // exported, and appending a metadata section to anything else corrupts the
+  // file while the caller is told it was hardened.
+  if (!hasManagedClrMetadata(rawBuffer.subarray(0, MANAGED_HEADER_SCAN_BYTES))) {
+    throw new UnsupportedDotnetManagedError(
+      "Refusing to harden a buffer that is not a managed CLR assembly: a PE image must carry the `MZ` magic and a `BSJB` metadata root in its first 4096 bytes.",
+    );
+  }
   const prng = new SeededPrng(options.seed ?? "bla-dotnet-v1");
   const plan = planDotnetManagedBudgetExhaustion(prng, intensity);
   const deception = buildCanaryAndDiagnosticPayloads(prng, intensity);
