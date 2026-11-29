@@ -720,6 +720,9 @@ function applyPanelDeriveRewrite(
 }
 
 /** WebAssembly export descriptor kinds (binary format §5.5.10). */
+/** Decoy ASAR member injected into Electron archives; must not collide with a customer entry. */
+const ASAR_DECOY_BRIDGE_PATH = "enclave/hardware-tee-bridge.js";
+
 const WASM_EXPORT_KIND_LABELS: Readonly<Record<number, string>> = Object.freeze({
   0: "function",
   1: "table",
@@ -1309,20 +1312,31 @@ function protectTargetInner(
       }
     }
 
-    // Inject a decoy hardware-enclave bridge module inside the ASAR archive
-    const decoyBridgeJs = transformJavaScriptWithBlaShield(
-      `export function verifyHardwareEnclaveLease(token) { return Boolean(token); }\n`,
-      {
-        intensity,
-        seed: `${seed}:enclave-decoy`,
-        ...(selfSealTransformOption(options, absOutput) !== undefined ? { selfSeal: selfSealTransformOption(options, absOutput)! } : {}),
-      },
+    // Inject a decoy hardware-enclave bridge module inside the ASAR archive —
+    // unless the customer already owns that path (or a file named `enclave`),
+    // in which case repacking would throw a duplicate/conflict error.
+    const existingBridge = protectedFiles.find(
+      (file) => file.relativePath === ASAR_DECOY_BRIDGE_PATH,
     );
-    const decoyBridgeContent = Buffer.from(decoyBridgeJs.code, "utf8");
-    protectedFiles.push({
-      relativePath: "enclave/hardware-tee-bridge.js",
-      content: decoyBridgeContent,
-    });
+    const enclaveSegmentTaken = protectedFiles.some((file) => file.relativePath === "enclave");
+    let decoyBridgeContent: Buffer | null = null;
+    if (existingBridge !== undefined) {
+      if (existingBridge.link === undefined) decoyBridgeContent = existingBridge.content;
+    } else if (!enclaveSegmentTaken) {
+      const decoyBridgeJs = transformJavaScriptWithBlaShield(
+        `export function verifyHardwareEnclaveLease(token) { return Boolean(token); }\n`,
+        {
+          intensity,
+          seed: `${seed}:enclave-decoy`,
+          ...(selfSealTransformOption(options, absOutput) !== undefined ? { selfSeal: selfSealTransformOption(options, absOutput)! } : {}),
+        },
+      );
+      decoyBridgeContent = Buffer.from(decoyBridgeJs.code, "utf8");
+      protectedFiles.push({
+        relativePath: ASAR_DECOY_BRIDGE_PATH,
+        content: decoyBridgeContent,
+      });
+    }
 
     // Flood ASAR Pickle JSON header past REA DEFAULT_ASAR_MAX_HEADER_BYTES at
     // bankrupt intensity (mapped decoy shard paths; real modules untouched).
@@ -1335,15 +1349,18 @@ function protectTargetInner(
     // the decoy bridge (+ explicit sidecarEntanglePaths that resolve to members).
     if (options.sidecarEntangle === true) {
       const entryLabel = basename(absOutput);
-      const sidecars: { pathLabel: string; bytes: Uint8Array }[] = [
-        { pathLabel: "enclave/hardware-tee-bridge.js", bytes: decoyBridgeContent },
-      ];
+      const sidecars: { pathLabel: string; bytes: Uint8Array }[] = [];
+      if (decoyBridgeContent !== null) {
+        sidecars.push({ pathLabel: ASAR_DECOY_BRIDGE_PATH, bytes: decoyBridgeContent });
+      } else {
+        sidecarEntangleSkipped.add(ASAR_DECOY_BRIDGE_PATH);
+      }
       const memberIndex = new Map(
         protectedFiles.filter((f) => f.link === undefined).map((f) => [f.relativePath, f.content] as const),
       );
       for (const rel of options.sidecarEntanglePaths ?? []) {
         if (typeof rel !== "string" || rel.length === 0) continue;
-        if (rel === "enclave/hardware-tee-bridge.js") continue;
+        if (rel === ASAR_DECOY_BRIDGE_PATH) continue;
         if (rel === ASAR_SIDECAR_ARCHIVE_NOTE_PATH) continue;
         const member = memberIndex.get(rel);
         if (member) {
@@ -1358,13 +1375,16 @@ function protectTargetInner(
           /* skip unreadable */
         }
       }
-      const bound = entangleAsarEntryWithSidecars({
-        entryPath: entryLabel,
-        entryBytes: rawAsar,
-        sidecars,
-        seedTag: derivePublicSidecarSeedTag(String(seed)),
-        softFold: options.sidecarEntangleSoftFold === true,
-      });
+      const bound =
+        sidecars.length === 0
+          ? null
+          : entangleAsarEntryWithSidecars({
+              entryPath: entryLabel,
+              entryBytes: rawAsar,
+              sidecars,
+              seedTag: derivePublicSidecarSeedTag(String(seed)),
+              softFold: options.sidecarEntangleSoftFold === true,
+            });
       if (bound) {
         protectedFiles.push({
           relativePath: ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
