@@ -314,7 +314,19 @@ export interface HardenArtifactSummary {
       readonly line?: number;
     }[];
   };
+  /**
+   * Why there is no `plaintextSurvivors` verdict for this artifact, when the scan
+   * itself never ran. Without it an artifact above the scan caps, or one the
+   * process could not read, reports exactly like a scanned artifact that kept
+   * nothing — the one thing this report must not do.
+   */
+  readonly plaintextSurvivorScan?: PlaintextSurvivorScanSkip;
 }
+
+export type PlaintextSurvivorScanSkip =
+  | "skipped-input-too-large"
+  | "skipped-output-too-large"
+  | "skipped-unreadable";
 
 export interface HardenProjectOptions {
   /** Project or build directory (default: cwd). A single file is also accepted. */
@@ -1044,20 +1056,28 @@ const MAX_SURVIVOR_SAMPLES = 6;
 /**
  * Which sensitive-looking literals of `inputPath` are still readable in the
  * hardened `outputPath`? Best effort and conservative: only verbatim matches
- * count, so a literal the output spells with escapes is not reported.
+ * count, so a literal the output spells with escapes is not reported. A scan
+ * that could not run at all reports why (`skipped`) instead of an empty verdict.
  */
 function findPlaintextSurvivors(
   artifact: DiscoveredArtifact,
   outputPath: string,
-): HardenArtifactSummary["plaintextSurvivors"] {
-  if (!PLAINTEXT_SURVIVOR_FORMATS.has(artifact.format)) return undefined;
+): {
+  readonly survivors?: HardenArtifactSummary["plaintextSurvivors"];
+  readonly skipped?: PlaintextSurvivorScanSkip;
+} {
+  if (!PLAINTEXT_SURVIVOR_FORMATS.has(artifact.format)) return {};
   try {
-    if (statSync(artifact.path).size > MAX_SURVIVOR_INPUT_BYTES) return undefined;
-    if (statSync(outputPath).size > MAX_SURVIVOR_OUTPUT_BYTES) return undefined;
+    if (statSync(artifact.path).size > MAX_SURVIVOR_INPUT_BYTES) {
+      return { skipped: "skipped-input-too-large" };
+    }
+    if (statSync(outputPath).size > MAX_SURVIVOR_OUTPUT_BYTES) {
+      return { skipped: "skipped-output-too-large" };
+    }
     const flagged = lintPlaintextSecretsFile(artifact.path, {
       allowPlaintextString: true,
     }).findings.filter((f) => f.severity === "error");
-    if (flagged.length === 0) return undefined;
+    if (flagged.length === 0) return {};
     const hardened = readFileSync(outputPath, "utf8");
     const seen = new Set<string>();
     const samples: { id: string; preview: string; line?: number }[] = [];
@@ -1080,9 +1100,9 @@ function findPlaintextSurvivors(
         });
       }
     }
-    return count > 0 ? { count, samples } : undefined;
+    return count > 0 ? { survivors: { count, samples } } : {};
   } catch {
-    return undefined;
+    return { skipped: "skipped-unreadable" };
   }
 }
 
@@ -3018,10 +3038,12 @@ function hardenProjectCore(
           ? { wasmExportsAutoPreserved: reportedAutoPreserved }
           : {}),
         ...(() => {
-          const survivors = report.overallSuccess
-            ? findPlaintextSurvivors(artifact, report.outputPath)
-            : undefined;
-          return survivors !== undefined ? { plaintextSurvivors: survivors } : {};
+          if (!report.overallSuccess) return {};
+          const scan = findPlaintextSurvivors(artifact, report.outputPath);
+          return {
+            ...(scan.survivors !== undefined ? { plaintextSurvivors: scan.survivors } : {}),
+            ...(scan.skipped !== undefined ? { plaintextSurvivorScan: scan.skipped } : {}),
+          };
         })(),
       });
       if (report.overallSuccess && existsSync(report.outputPath)) {
@@ -4546,6 +4568,10 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
         `      ⚠ ${a.plaintextSurvivors.count} sensitive literal(s) still readable: ${a.plaintextSurvivors.samples
           .map((s) => `${safe(s.preview)}${s.line !== undefined ? ` (line ${s.line})` : ""}`)
           .join(", ")}`,
+      );
+    } else if (a.plaintextSurvivorScan !== undefined) {
+      lines.push(
+        `      · plaintext-survivor scan did not run (${a.plaintextSurvivorScan}); no survivor verdict for this artifact`,
       );
     }
   }

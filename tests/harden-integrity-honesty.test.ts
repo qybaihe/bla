@@ -486,6 +486,24 @@ describe("plaintext survivors", () => {
     put(dir, "dist/app.cjs", "module.exports = { greet: (name) => 'hello ' + name };\n");
     const report = harden(dir, { intensity: "balanced" });
     expect(report.artifacts[0]!.plaintextSurvivors).toBeUndefined();
+    // A scan that ran and found nothing is not the same as a scan that never ran.
+    expect(report.artifacts[0]!.plaintextSurvivorScan).toBeUndefined();
     expect(report.nextSteps?.join("\n")).not.toMatch(/still readable/);
+  }, 240000);
+
+  it("names a skipped plaintext-survivor scan instead of reporting no survivors", () => {
+    const dir = tempDir("bla-int-surv-");
+    // Larger than MAX_SURVIVOR_INPUT_BYTES (4 MiB): the survivor scan never runs.
+    put(
+      dir,
+      "dist/app.cjs",
+      `const pad = "${"x".repeat(4 * 1024 * 1024 + 64)}";\nmodule.exports = pad;\n`,
+    );
+
+    const report = harden(dir, { intensity: "stealth" });
+    const summary = report.artifacts[0]!;
+    expect(summary.success, summary.error).toBe(true);
+    expect(summary.plaintextSurvivors).toBeUndefined();
+    expect(summary.plaintextSurvivorScan).toBe("skipped-input-too-large");
   }, 240000);
 });
