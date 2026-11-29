@@ -1,7 +1,7 @@
 /**
  * Structural polymorphism for the string-decrypt stub (anti static de-blinding).
  *
- * Before v3.6.2 the runtime decoder emitted by `encrypt-strings.ts` was
+ * Before v3.7.0 the runtime decoder emitted by `encrypt-strings.ts` was
  * byte-for-byte identical across every build apart from its (already seeded)
  * identifier names. Its decode loop baked in the fixed mixing constants
  * `i*31`, `i*7+(j>>2)` and `ks+i*73+j*19`, so the whole function body was a

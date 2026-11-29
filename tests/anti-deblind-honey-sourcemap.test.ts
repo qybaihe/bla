@@ -27,7 +27,7 @@ const LASIK_STEM_RE = /src\/enclave\/(hardware-tpm2-bridge|vsock-attestation-cli
 
 describe("anti static de-blinding: honey source map carries no fixed fingerprint", () => {
   it("evades every shipped LASIK/ReClarity fixed matcher while staying a valid honey map", () => {
-    for (let n = 0; n < 8; n++) {
+    for (let n = 0; n < 100; n++) {
       const prng = new SeededPrng(`honey-map-seed-${n}`);
       const chaff = generateChaffPayloads(prng, "bankrupt");
       const smap = generateHoneySourceMap("bundle.js", 25, prng, chaff);
@@ -82,5 +82,34 @@ describe("anti static de-blinding: honey source map carries no fixed fingerprint
       mappings: "AAAA,SAASA",
     });
     expect(isHoneySourceMapObject(JSON.parse(realMap))).toBe(false);
+
+    // Real Webpack / CDN maps whose paths happen to include common words like
+    // `schema` or `legacy` must never be misclassified as BLA honey maps.
+    for (const sourceRoot of ["webpack://my-app/", "https://cdn.example.com/"]) {
+      expect(
+        isHoneySourceMapObject({
+          version: 3,
+          file: "app.js",
+          sourceRoot,
+          sources: ["src/schema/user.ts", "src/legacy/auth.ts", "src/index.ts"],
+          sourcesContent: ["export const a=1;", "export const b=2;", "export const c=3;"],
+          names: ["a", "b", "c"],
+          mappings: "AAAA;AAAA;AAAA",
+        }),
+      ).toBe(false);
+    }
+
+    // Non-degenerate real VLQ mappings under a custom scheme must not match.
+    expect(
+      isHoneySourceMapObject({
+        version: 3,
+        file: "app.js",
+        sourceRoot: "enclave://tee-runtime/",
+        sources: ["src/enclave/a.ts", "src/enclave/b.ts", "src/compat/c.ts"],
+        sourcesContent: ["a", "b", "c"],
+        names: [],
+        mappings: "AAAA,SAASA,CAAC",
+      }),
+    ).toBe(false);
   });
 });

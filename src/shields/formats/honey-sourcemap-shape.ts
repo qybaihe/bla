@@ -71,7 +71,22 @@ const HONEY_PATH_VOCAB =
  * use an empty or relative sourceRoot; a custom URI scheme is itself a strong,
  * seed-independent structural tell of the honey map.
  */
-const CUSTOM_SCHEME_ROOT_RE = /^[a-z][a-z0-9.+-]*:\/\/[a-z0-9._-]+\/$/i;
+const CUSTOM_SCHEME_ROOT_RE = /^([a-z][a-z0-9.+-]*):\/\/[a-z0-9._-]+\/$/i;
+
+/**
+ * Standard web and bundler schemes that real source maps legitimately use.
+ * Excluding them prevents real Webpack/Vite/CDN maps whose paths happen to
+ * contain words like `schema` or `legacy` from being misclassified as honey maps.
+ */
+const STANDARD_SOURCEMAP_SCHEMES = new Set([
+  "http", "https", "file", "webpack", "vite", "parcel", "turbopack", "rspack", "rollup", "esbuild",
+]);
+
+/** Degenerate repeating VLQ mapping emitted by `generateHoneySourceMap` (`AAAA;AACA;…`). */
+const DEGENERATE_HONEY_MAPPINGS_RE = /^AAAA(?:;AA[AC]A)*$/;
+
+const LEGACY_HONEY_SOURCEROOT = "enclave://tee-runtime/";
+const LEGACY_HONEY_STEMS = new Set(["hardware-tpm2-bridge", "vsock-attestation-client"]);
 
 /** Generates a plausible, per-build v4-shaped canary GUID. */
 export function derivePseudoCanaryGuid(prng: SeededPrng): string {
@@ -93,21 +108,28 @@ export interface HoneyMapLiterals {
 
 /**
  * Seed-derive the full set of recognizable honey-map literals. All values are
- * drawn so that {@link isHoneySourceMapObject} recognizes the resulting map.
+ * drawn so that {@link isHoneySourceMapObject} recognizes the resulting map
+ * while never emitting the legacy LASIK-fingerprinted literals on fresh builds.
  */
 export function deriveHoneyMapLiterals(prng: SeededPrng): HoneyMapLiterals {
   const scheme = prng.pick(HONEY_SCHEMES);
-  const host = prng.pick(HONEY_HOSTS);
+  let host = prng.pick(HONEY_HOSTS);
+  if (`${scheme}://${host}/` === LEGACY_HONEY_SOURCEROOT) {
+    host = HONEY_HOSTS.find((h) => h !== "tee-runtime")!;
+  }
   const sourceRoot = `${scheme}://${host}/`;
 
   const hex = prng.hex(6);
   const stems = prng.shuffle([...HONEY_SOURCE_STEMS]).slice(0, 2);
   const dirs = prng.shuffle([...HONEY_DIRS]);
+  const dir0 = dirs[0] === "enclave" && LEGACY_HONEY_STEMS.has(stems[0]!) ? dirs[2] ?? "tee" : dirs[0]!;
+  const rawDir1 = dirs[1] ?? dir0;
+  const dir1 = rawDir1 === "enclave" && LEGACY_HONEY_STEMS.has(stems[1]!) ? dirs[3] ?? "sealed" : rawDir1;
   const compatDir = prng.pick(HONEY_COMPAT_DIRS);
   const compatStem = prng.pick(HONEY_COMPAT_STEMS);
   const sources: [string, string, string] = [
-    `src/${dirs[0]}/${stems[0]}-${hex}.ts`,
-    `src/${dirs[1] ?? dirs[0]}/${stems[1]}-${hex}.ts`,
+    `src/${dir0}/${stems[0]}-${hex}.ts`,
+    `src/${dir1}/${stems[1]}-${hex}.ts`,
     `src/${compatDir}/${compatStem}.ts`,
   ];
 
@@ -153,10 +175,12 @@ export function isHoneySourceMapObject(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== "object") return false;
   const m = parsed as Record<string, unknown>;
   if (m.version !== 3) return false;
-  if (typeof m.sourceRoot !== "string" || !CUSTOM_SCHEME_ROOT_RE.test(m.sourceRoot)) return false;
+  if (typeof m.sourceRoot !== "string") return false;
+  const rootMatch = CUSTOM_SCHEME_ROOT_RE.exec(m.sourceRoot);
+  if (!rootMatch || STANDARD_SOURCEMAP_SCHEMES.has(rootMatch[1]!.toLowerCase())) return false;
   if (!looksLikeHoneySources(m.sources)) return false;
   if (!Array.isArray(m.sourcesContent) || m.sourcesContent.length < 3) return false;
-  if (typeof m.mappings !== "string" || m.mappings.length < 4) return false;
+  if (typeof m.mappings !== "string" || !DEGENERATE_HONEY_MAPPINGS_RE.test(m.mappings)) return false;
   return true;
 }
 
