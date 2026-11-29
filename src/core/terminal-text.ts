@@ -10,5 +10,11 @@
  * cannot reintroduce the hole by forgetting the helper.
  */
 export function sanitizeTerminalText(text: string): string {
-  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?");
+  // Bidi overrides/isolates can reorder a rendered line without any escape
+  // byte, and U+2028/U+2029 break lines outside the ESC alphabet. Replace them
+  // together with C0/C1 so artifact-derived names cannot rewrite the report.
+  return text.replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
+    "?",
+  );
 }
