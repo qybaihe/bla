@@ -124,6 +124,8 @@ Options:
   --wasm-preserve-exports <a,b>  Comma-separated WASM export names to keep as public ABI (issue #40.3)
   --exclude <a,b>             harden: comma-separated project-relative paths or globs to leave out (repeatable); for the
                               one file that breaks or slows the program when hardened. Excluded files ship unprotected
+  --max-artifacts <n>         harden: discovery cap (default 64); the report sets truncated=true and nextOffset when more exist
+  --offset <n>                harden: skip the first n discovered artifacts and pass a prior nextOffset to page a large tree
   --allow-lane-independent    Allow harden/defend of lane-independent JS gates (issue #40.1); OFF by default
   --allow-plaintext-seal      Allow bankrupt harden despite plaintext/reversible seal JSON (round-2); OFF by default
   --allow-js-wasm-hydrate-dump  Allow bankrupt despite JS←WASM hydrate param-dump (round-5); OFF by default
@@ -180,6 +182,9 @@ interface ParsedCliArgs {
   readonly wasmPreserveExports: readonly string[];
   /** `--exclude`: paths / globs `harden` leaves out. */
   readonly exclude: readonly string[];
+  readonly maxArtifacts?: number;
+  /** `--offset`: discovery page offset for `harden` (>64 artifact trees). */
+  readonly offset?: number;
   readonly allowLaneIndependentGates: boolean;
   readonly allowPlaintextSeal: boolean;
   readonly allowWasmClearParamCarriers: boolean;
@@ -234,6 +239,8 @@ const CLI_VALUE_FLAGS = new Set<string>([
   "--exclude",
   "--self-seal-sibling-glob",
   "--base-dir",
+  "--max-artifacts",
+  "--offset",
 ]);
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
@@ -290,6 +297,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let json = false;
   let sarif = false;
   let failUnder: number | undefined;
+  let maxArtifacts: number | undefined;
+  let offset: number | undefined;
   let honeyMaps = true;
   let help = false;
   let version = false;
@@ -457,6 +466,30 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
             .filter(Boolean),
         );
       }
+    } else if (arg === "--max-artifacts") {
+      const raw = expandedArgs[++i];
+      if (raw === undefined) {
+        argErrors.push("--max-artifacts requires a value");
+      } else {
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n < 1) {
+          argErrors.push(`--max-artifacts must be a positive integer (received '${raw}')`);
+        } else {
+          maxArtifacts = n;
+        }
+      }
+    } else if (arg === "--offset") {
+      const raw = expandedArgs[++i];
+      if (raw === undefined) {
+        argErrors.push("--offset requires a value");
+      } else {
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n < 0) {
+          argErrors.push(`--offset must be a non-negative integer (received '${raw}')`);
+        } else {
+          offset = n;
+        }
+      }
     } else if (arg === "--mcp") {
       command = "mcp";
     } else if (arg === "--update") {
@@ -609,6 +642,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     json,
     sarif,
     ...(failUnder !== undefined ? { failUnder } : {}),
+    ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
+    ...(offset !== undefined ? { offset } : {}),
     argErrors,
     honeyMaps,
     help,
@@ -881,6 +916,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           ...(parsed.apply ? { apply: true } : {}),
           ...(parsed.clearStaleLock ? { clearStaleLock: true } : {}),
           ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
+          ...(parsed.maxArtifacts !== undefined ? { maxArtifacts: parsed.maxArtifacts } : {}),
+          ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
           intensity: explicitIntensity,
           ...(seed !== undefined ? { seed } : {}),
           dryRun: parsed.dryRun,

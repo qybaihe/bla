@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isDevToolingFile } from "../src/core/dev-tooling.js";
-import { discoverHardenTargets } from "../src/engine/harden.js";
+import { discoverHardenTargets, hardenProject } from "../src/engine/harden.js";
 
 /**
  * Discovery decides what `bla_harden` touches. Two mistakes are expensive:
@@ -73,6 +73,46 @@ function frontEndProject(): string {
   put(dir, "model.wasm", ADD_WASM);
   return dir;
 }
+
+describe("harden artifact paging", () => {
+  it("pages with offset and reports nextOffset instead of forcing a bigger cap", () => {
+    const root = tempDir("bla-harden-paging-");
+    for (let i = 0; i < 5; i += 1) put(root, `dist/asset-${i}.js`, `module.exports = ${i};\n`);
+    const state = () => tempDir("bla-paging-state-");
+    const page = (options: { maxArtifacts: number; offset?: number }) =>
+      hardenProject({
+        directory: root,
+        intensity: "stealth",
+        seed: "paging-seed",
+        applyStateRoot: state(),
+        ...options,
+      });
+
+    const first = page({ maxArtifacts: 2 });
+    expect(first.artifacts.map((a) => a.relativePath)).toEqual([
+      "dist/asset-0.js",
+      "dist/asset-1.js",
+    ]);
+    expect(first.truncated).toBe(true);
+    expect(first.maxArtifacts).toBe(2);
+    expect(first.offset).toBe(0);
+    expect(first.nextOffset).toBe(2);
+
+    // Pass the reported nextOffset back: the next page never repeats or drops a target.
+    const second = page({ maxArtifacts: 2, offset: 2 });
+    expect(second.artifacts.map((a) => a.relativePath)).toEqual([
+      "dist/asset-2.js",
+      "dist/asset-3.js",
+    ]);
+    expect(second.offset).toBe(2);
+    expect(second.nextOffset).toBe(4);
+
+    const last = page({ maxArtifacts: 2, offset: 4 });
+    expect(last.artifacts.map((a) => a.relativePath)).toEqual(["dist/asset-4.js"]);
+    expect(last.truncated).toBe(false);
+    expect(last.nextOffset).toBeUndefined();
+  }, 240000);
+});
 
 describe("harden discovery targets the release artifact", () => {
   it("a built front-end project: build output plus root binaries, never the toolchain", () => {

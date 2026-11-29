@@ -404,6 +404,12 @@ export interface HardenProjectOptions {
   readonly applyStateRoot?: string;
   readonly maxArtifacts?: number;
   /**
+   * Skip the first N discovered artifacts. Pair it with `maxArtifacts` to page a
+   * 64+ artifact tree: the report returns `nextOffset` while `truncated` is set.
+   * `apply` needs a complete discovery and refuses an offset.
+   */
+  readonly offset?: number;
+  /**
    * Preview only: discover targets and plan output paths, but write zero bytes
    * (no `.bla-hardened/`, no summary JSON, no manifests).
    */
@@ -500,6 +506,10 @@ export interface HardenProjectReport {
   /** True when discovery stopped at `maxArtifacts`; more targets exist. */
   readonly truncated: boolean;
   readonly maxArtifacts: number;
+  /** Offset this run started at (0 unless the caller paged). */
+  readonly offset: number;
+  /** Pass this back as `offset` while `truncated` is true. */
+  readonly nextOffset?: number;
   /** Planned/actual outputs that already existed before this run. */
   readonly wouldOverwrite: readonly string[];
   /**
@@ -1547,6 +1557,12 @@ export function hardenProject(
     );
   }
 
+  if (Math.max(0, Math.floor(rawOptions.offset ?? 0)) > 0) {
+    throw new Error(
+      "apply needs a complete discovery and cannot start at an offset. Harden the pages without apply, or raise maxArtifacts.",
+    );
+  }
+
   // ── apply: harden build output and promote it in place ──────────────────
   if (!projectStat?.isDirectory()) {
     throw new Error(
@@ -2226,6 +2242,7 @@ function hardenProjectCore(
     throw new Error("signManifest requires emitManifest in hardenProject");
   }
   const maxArtifacts = options.maxArtifacts ?? MAX_DISCOVERED_ARTIFACTS;
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
 
   const outputRoot = resolve(
     options.outputDirectory ??
@@ -2260,6 +2277,7 @@ function hardenProjectCore(
   const dryRun = options.dryRun === true;
   const discovery = discoverHardenTargets(absDir, {
     maxArtifacts,
+    ...(offset > 0 ? { offset } : {}),
     outputDirectory: outputRoot,
     configuredBuildRoot: configuredBuildRoot(absDir, projectCfg),
     ...(internal.buildOutputOnly === true ? { buildOutputOnly: true } : {}),
@@ -2583,6 +2601,8 @@ function hardenProjectCore(
     dryRun,
     truncated: discovery.truncated,
     maxArtifacts: discovery.maxArtifacts,
+    offset,
+    ...(discovery.nextOffset !== undefined ? { nextOffset: discovery.nextOffset } : {}),
     ...(integrityBindingSkipped.length > 0
       ? { integrityBindingSkipped: integrityBindingSkipped.slice() }
       : {}),

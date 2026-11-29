@@ -439,6 +439,12 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           integer: true,
           description: "Optional cap on discovered artifacts (default 64); the report sets truncated=true when more exist.",
         },
+        offset: {
+          type: "number",
+          integer: true,
+          description:
+            "Optional discovery offset for paging: pass the nextOffset a truncated report returned. Default 0. Pairs with max_artifacts; an apply run refuses an offset.",
+        },
         confirm_overwrite: {
           type: "boolean",
           description:
@@ -2647,6 +2653,7 @@ export async function handleMcpRequest(
               ? (args.directory as string)
               : process.cwd();
           const maxArtifacts = optionalCount(args.max_artifacts);
+          const offset = optionalOffset(args.offset);
           const dryRun = args.dry_run === true;
           const outputDirectory =
             typeof args.output_directory === "string" &&
@@ -2686,6 +2693,7 @@ export async function handleMcpRequest(
               dryRun: true,
               ...(applyMode ? { apply: true } : {}),
               ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
+              ...(offset !== undefined ? { offset } : {}),
               ...(outputDirectory !== undefined ? { outputDirectory } : {}),
               ...(exclude !== undefined ? { exclude } : {}),
               ...(typeof args.self_seal === "boolean" ? { selfSeal: args.self_seal } : {}),
@@ -2720,6 +2728,7 @@ export async function handleMcpRequest(
                 dryRun,
                 ...(applyMode ? { apply: true } : {}),
                 ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
+                ...(offset !== undefined ? { offset } : {}),
                 ...(outputDirectory !== undefined ? { outputDirectory } : {}),
                 ...(exclude !== undefined ? { exclude } : {}),
                 ...(typeof args.intensity === "string"
