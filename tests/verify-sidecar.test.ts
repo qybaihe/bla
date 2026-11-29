@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
-import { verifySidecarTarget } from "../src/engine/verify-sidecar.js";
+import { MAX_SIDECAR_ENTRY_BYTES, verifySidecarTarget } from "../src/engine/verify-sidecar.js";
 import {
   BUN_SIDECAR_COMPANION_SUFFIX,
   bindBunSidecarEntanglement,
@@ -96,6 +96,19 @@ describe("verifySidecarTarget", () => {
     const bad = verifySidecarTarget(join(dir, "app"));
     expect(bad.ok).toBe(false);
     expect(bad.reason).toMatch(/mismatch/);
+  });
+
+  it("refuses to read an entry past the verify ceiling instead of loading it whole", () => {
+    const dir = makeTempDir();
+    const huge = join(dir, "huge.wasm");
+    const fd = openSync(huge, "w");
+    ftruncateSync(fd, MAX_SIDECAR_ENTRY_BYTES + 1);
+    closeSync(fd);
+
+    const result = verifySidecarTarget(huge);
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("entry-too-large");
+    expect(result.reason).toContain(String(MAX_SIDECAR_ENTRY_BYTES));
   });
 
   it("labels formats without an offline verifier as runtime-only", () => {
