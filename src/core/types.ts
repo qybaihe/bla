@@ -97,7 +97,7 @@ export interface ExposedSymbolOrModule {
 }
 
 export interface ReaSemanticSimulationResult {
-  readonly parseStatus: "complete" | "recovered" | "failed";
+  readonly parseStatus: "complete" | "recovered" | "partial" | "failed";
   readonly examinationStatus: "complete" | "limited";
   readonly triggeredResourceLimits: readonly string[];
   readonly semanticUncertainties: readonly string[];
@@ -146,6 +146,12 @@ export interface AuditReport {
   readonly recommendedCommand: string;
   /** Entries skipped while walking a directory tree (depth/entry/file-size bounds). */
   readonly walkSkipped?: { directories: number; files: number; bytes: number };
+  /**
+   * Nested artifacts discovered inside a directory audit whose bytes could not
+   * be audited (malformed or unreadable). Present only when the report is
+   * therefore not complete; `reaSimulation.parseStatus` is `"partial"`.
+   */
+  readonly unreadableFiles?: readonly string[];
   /**
    * Machine-readable statement of what this audit does and does not guarantee
    * (client-artifact scope only; no confidentiality or access-control claim).
