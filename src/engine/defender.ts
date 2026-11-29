@@ -283,6 +283,15 @@ export function defendTarget(
     decoyRoutesAndGrpcMethods: protection.metrics.decoyRoutesInjected,
   };
 
+  const baselineSkipped =
+    (beforeAudit.walkSkipped?.directories ?? 0) + (beforeAudit.walkSkipped?.files ?? 0);
+  const baselineIncomplete =
+    beforeAudit.reaSimulation.parseStatus !== "complete" || baselineSkipped > 0;
+  const baselineGap =
+    baselineSkipped > 0
+      ? `${baselineSkipped} entry(ies) outside the audit bounds`
+      : `parse status ${beforeAudit.reaSimulation.parseStatus}`;
+
   const stages: OneClickDefenseStageSummary[] = [
     {
       stage: "1-release-exposure-scan",
@@ -291,13 +300,15 @@ export function defendTarget(
         releaseExposureError !== undefined
           ? `Release exposure scan could not run (${releaseExposureError}); the shield pipeline continues without an exposure report`
           : releaseExposure
-            ? `Inspected ${releaseExposure.filesInspected} file(s); ${releaseExposure.findings.length} raw source-map exposure finding(s) neutralized`
+            ? `Inspected ${releaseExposure.filesInspected} file(s); ${releaseExposure.findings.length} raw source-map exposure finding(s) recorded (this stage does not modify the target)`
             : "Binary/container target validated for direct shield injection",
     },
     {
       stage: "2-preflight-rea-audit",
-      status: "passed",
-      headline: `Baseline REA exposure ${beforeAudit.exposureScore}/100 (${beforeAudit.protectionStatus}) audited across ${beforeAudit.exposedItems.length} surface items`,
+      status: baselineIncomplete ? "warn" : "passed",
+      headline: baselineIncomplete
+        ? `Partial baseline REA exposure ${beforeAudit.exposureScore}/100 (${beforeAudit.protectionStatus}) audited across ${beforeAudit.exposedItems.length} surface items — ${baselineGap}`
+        : `Baseline REA exposure ${beforeAudit.exposureScore}/100 (${beforeAudit.protectionStatus}) audited across ${beforeAudit.exposedItems.length} surface items`,
     },
     {
       stage: "3-exhaustion-and-deception-shield",
