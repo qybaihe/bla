@@ -304,8 +304,29 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     expandedArgs.push(raw);
   }
 
+  // A value flag's value must not be another flag: `bla protect app.js --output
+  // --in-place` used to set the output path to the literal string `--in-place`.
+  // Only a `--`-prefixed token counts as a flag here, so a negative number
+  // (`--fail-under=-1`) and a dash-prefixed positional keep their meaning, and
+  // the following flag is still parsed as a flag.
+  const readFlagValue = (flag: string): string | undefined => {
+    const value = expandedArgs[++i];
+    if (value === undefined) {
+      argErrors.push(`${flag} requires a value`);
+      return undefined;
+    }
+    if (value.startsWith("--")) {
+      argErrors.push(`${flag} requires a value; '${value}' is another flag`);
+      i -= 1;
+      return undefined;
+    }
+    return value;
+  };
+
   let flagsEnded = false;
-  for (let i = 0; i < expandedArgs.length; i++) {
+
+  let i = 0;
+  for (; i < expandedArgs.length; i++) {
     const arg = expandedArgs[i]!;
     if (flagsEnded) {
       if (!command) command = arg;
@@ -351,21 +372,17 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     } else if (arg === "--sign-manifest") {
       signManifest = true;
     } else if (arg === "--manifest-key") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push("--manifest-key requires a value");
-      else manifestKey = value;
+      const value = readFlagValue("--manifest-key");
+      if (value !== undefined) manifestKey = value;
     } else if (arg === "--public-key") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push("--public-key requires a value");
-      else publicKey = value;
+      const value = readFlagValue("--public-key");
+      if (value !== undefined) publicKey = value;
     } else if (arg === "--artifact") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push("--artifact requires a value");
-      else artifactPath = value;
+      const value = readFlagValue("--artifact");
+      if (value !== undefined) artifactPath = value;
     } else if (arg === "--base-dir") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push("--base-dir requires a value");
-      else baseDir = value;
+      const value = readFlagValue("--base-dir");
+      if (value !== undefined) baseDir = value;
     } else if (arg === "--require-pinned-key") {
       requirePinnedKey = true;
     } else if (arg === "--require-artifact") {
@@ -379,10 +396,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     } else if (arg === "--self-seal-allow-inspector") {
       selfSealAllowInspector = true;
     } else if (arg === "--self-seal-sibling-glob") {
-      const value = expandedArgs[++i];
-      if (value === undefined) {
-        argErrors.push("--self-seal-sibling-glob requires a value");
-      } else {
+      const value = readFlagValue("--self-seal-sibling-glob");
+      if (value !== undefined) {
         const patterns = value
           .split(",")
           .map((p) => p.trim())
@@ -425,20 +440,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     } else if (arg === "--allow-release-hygiene-leak") {
       allowReleaseHygieneLeak = true;
     } else if (arg === "--wasm-preserve-exports") {
-      const value = expandedArgs[++i];
-      if (value === undefined) {
-        argErrors.push("--wasm-preserve-exports requires a value");
-      } else {
+      const value = readFlagValue("--wasm-preserve-exports");
+      if (value !== undefined) {
         wasmPreserveExports = value
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
       }
     } else if (arg === "--exclude") {
-      const value = expandedArgs[++i];
-      if (value === undefined) {
-        argErrors.push("--exclude requires a value");
-      } else {
+      const value = readFlagValue("--exclude");
+      if (value !== undefined) {
         exclude.push(
           ...value
             .split(",")
@@ -451,53 +462,43 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     } else if (arg === "--update") {
       command = "update";
     } else if (arg === "-o" || arg === "--output") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push(`${arg} requires a value`);
-      else output = value;
+      const value = readFlagValue(arg);
+      if (value !== undefined) output = value;
     } else if (arg === "-c" || arg === "--config") {
-      const value = expandedArgs[++i];
-      if (value === undefined) argErrors.push(`${arg} requires a value`);
-      else configPath = value;
+      const value = readFlagValue(arg);
+      if (value !== undefined) configPath = value;
     } else if (arg === "--fail-under") {
-      const raw = expandedArgs[++i];
+      const raw = readFlagValue("--fail-under");
       const n = raw === undefined ? Number.NaN : Number(raw);
-      if (raw === undefined) {
-        argErrors.push("--fail-under requires a value");
-      } else if (!Number.isFinite(n) || n < 0 || n > 100) {
+      if (raw !== undefined && (!Number.isFinite(n) || n < 0 || n > 100)) {
         argErrors.push(`--fail-under must be a number between 0 and 100 (received '${raw}')`);
-      } else {
+      } else if (raw !== undefined) {
         failUnder = n;
       }
     } else if (arg === "--intensity") {
-      const val = expandedArgs[++i];
-      if (val === undefined) {
-        argErrors.push("--intensity requires a value");
-      } else if (!["stealth", "balanced", "maximum", "bankrupt"].includes(val)) {
+      const val = readFlagValue("--intensity");
+      if (val !== undefined && !["stealth", "balanced", "maximum", "bankrupt"].includes(val)) {
         argErrors.push(`--intensity must be one of stealth, balanced, maximum, bankrupt (received '${val}')`);
-      } else {
+      } else if (val !== undefined) {
         intensity = val as ProtectionIntensity;
       }
     } else if (arg === "--seed") {
-      const val = expandedArgs[++i];
-      if (val === undefined || val.trim().length === 0) {
+      const val = readFlagValue("--seed");
+      if (val !== undefined && val.trim().length === 0) {
         argErrors.push("--seed requires a non-empty value");
-      } else {
+      } else if (val !== undefined) {
         seed = val;
       }
     } else if (arg === "--lang") {
-      const val = expandedArgs[++i];
-      if (val === undefined) {
-        argErrors.push("--lang requires a value");
-      } else if (!["c", "rust", "go"].includes(val)) {
+      const val = readFlagValue("--lang");
+      if (val !== undefined && !["c", "rust", "go"].includes(val)) {
         argErrors.push(`--lang must be one of c, rust, go (received '${val}')`);
-      } else {
+      } else if (val !== undefined) {
         lang = val as NativeHeaderLanguage;
       }
     } else if (arg === "--client") {
-      const value = expandedArgs[++i];
-      if (value === undefined) {
-        argErrors.push("--client requires a value");
-      } else {
+      const value = readFlagValue("--client");
+      if (value !== undefined) {
         const normalized = normalizeClientId(value);
         if (normalized === null) {
           argErrors.push(
