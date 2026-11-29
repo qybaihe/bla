@@ -11,7 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -41,6 +41,8 @@ export interface WasmParamCarrierReport {
   readonly looksExposed: boolean;
   /** True when bankrupt harden/protect should refuse (error findings). */
   readonly shouldRefuseBankrupt: boolean;
+  /** True when the file exceeded the scan window and only its head was linted. */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -111,11 +113,12 @@ function finding(
  */
 export function lintWasmParamCarrierBuffer(
   buffer: Buffer,
-  options: { readonly path?: string } = {},
+  options: { readonly path?: string; readonly truncated?: boolean } = {},
 ): WasmParamCarrierReport {
   const pathLabel = options.path ?? "<memory>";
   const sha256Prefix = createHash("sha256").update(buffer).digest("hex").slice(0, 12);
   const findings: WasmParamCarrierFinding[] = [];
+  const truncated = options.truncated === true || buffer.length > MAX_SCAN_BYTES;
 
   if (buffer.length < 8) {
     return emptyReport(pathLabel, sha256Prefix, "Buffer too small for WASM param-carrier lint.");
@@ -194,9 +197,12 @@ export function lintWasmParamCarrierBuffer(
     findings: deduped,
     looksExposed: deduped.length > 0,
     shouldRefuseBankrupt,
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice:
       deduped.length === 0
-        ? "No clear WASM param/cipher ASCII carrier magic detected (heuristic)."
+        ? truncated
+          ? "No clear WASM param/cipher ASCII carrier magic detected in the first 32 MiB; the scan window was truncated and the rest of the file was not linted."
+          : "No clear WASM param/cipher ASCII carrier magic detected (heuristic)."
         : "ERROR: Clear WASM param/cipher carrier magic (e.g. R3PARM/R3CIPH/R2SEAL). Encrypt or relocate runtime params; bankrupt harden refuses unless allowWasmClearParamCarriers / --allow-wasm-clear-params / allow_wasm_clear_params. Defensive guidance only — full data-section encryption remains a follow-up.",
   };
 }
@@ -222,8 +228,32 @@ export function lintWasmParamCarrierFile(filePath: string): WasmParamCarrierRepo
   if (!existsSync(abs)) {
     throw new Error(`wasm-param-carrier target not found: ${abs}`);
   }
-  const buf = readFileSync(abs);
-  return lintWasmParamCarrierBuffer(buf, { path: abs });
+  return lintWasmParamCarrierBufferBounded(abs);
+}
+
+/**
+ * Scan at most the first {@link MAX_SCAN_BYTES} through one descriptor. A large
+ * `.wasm` must not turn the default `bla lint` into an out-of-memory read.
+ */
+function lintWasmParamCarrierBufferBounded(abs: string): WasmParamCarrierReport {
+  const fd = openSync(abs, "r");
+  try {
+    const stats = fstatSync(fd);
+    const length = Math.min(stats.size, MAX_SCAN_BYTES);
+    const buf = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buf, offset, length - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return lintWasmParamCarrierBuffer(offset === length ? buf : buf.subarray(0, offset), {
+      path: abs,
+      ...(stats.size > MAX_SCAN_BYTES ? { truncated: true } : {}),
+    });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function walkWasmCandidates(dir: string, depth: number, out: string[]): void {

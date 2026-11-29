@@ -58,6 +58,8 @@ export interface PanelDeriveAbiReport {
   readonly oneLineAdvice: string;
   readonly stableSymbols: readonly string[];
   readonly localDeriveSymbols: readonly string[];
+  /** True when the source exceeded the scan window and only its head was linted. */
+  readonly truncated?: boolean;
 }
 
 const STABLE_PANEL_DERIVE = /__vaultPanelDerive(?:_[A-Za-z0-9]+)?/g;
@@ -134,7 +136,8 @@ export function lintPanelDeriveAbiSource(
   options: { readonly path?: string } = {},
 ): PanelDeriveAbiReport {
   const pathLabel = options.path ?? "<memory>";
-  const text = source.length > 500_000 ? source.slice(0, 500_000) : source;
+  const truncated = source.length > 500_000;
+  const text = truncated ? source.slice(0, 500_000) : source;
   const findings: PanelDeriveFinding[] = [];
   const symbols = new Set<string>();
   const localSymbols = new Set<string>();
@@ -227,9 +230,12 @@ export function lintPanelDeriveAbiSource(
     shouldRefuseBankrupt,
     stableSymbols: [...symbols].sort(),
     localDeriveSymbols: [...localSymbols].sort(),
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice:
       findings.length === 0
-        ? "No stable panel-derive ABI / local deriveLocal / panelTokenSha256 oracle footgun detected (heuristic)."
+        ? truncated
+          ? "No stable panel-derive ABI / local deriveLocal / panelTokenSha256 oracle footgun detected in the first 500,000 characters; the scan window was truncated and the rest of the panel was not linted."
+          : "No stable panel-derive ABI / local deriveLocal / panelTokenSha256 oracle footgun detected (heuristic)."
         : shouldRefuseBankrupt
           ? "ERROR: Panel offline oracle (deriveLocal + panelTokenSha256). Bankrupt refuses unless allowPanelOfflineOracle / --allow-panel-offline-oracle. Rename alone is not a crypto fix — scrub digests / avoid derive UI. Defensive guidance only."
           : shouldRewriteOrRefuse

@@ -48,6 +48,8 @@ export interface JsWasmHydrateDumpReport {
   readonly hasMemoryBufferRead: boolean;
   readonly hasHydrateCall: boolean;
   readonly hasParamLayoutDecode: boolean;
+  /** True when the source exceeded the scan window and only its head was linted. */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -161,7 +163,8 @@ export function lintJsWasmHydrateDumpSource(
   options: { readonly path?: string } = {},
 ): JsWasmHydrateDumpReport {
   const pathLabel = options.path ?? "<memory>";
-  const text = source.length > MAX_SCAN_CHARS ? source.slice(0, MAX_SCAN_CHARS) : source;
+  const truncated = source.length > MAX_SCAN_CHARS;
+  const text = truncated ? source.slice(0, MAX_SCAN_CHARS) : source;
   const sha256Prefix = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
   const signals = detectSignals(text);
   const findings: JsWasmHydrateDumpFinding[] = [];
@@ -238,9 +241,12 @@ export function lintJsWasmHydrateDumpSource(
     hasMemoryBufferRead: signals.hasMemoryBufferRead,
     hasHydrateCall: signals.hasHydrateCall,
     hasParamLayoutDecode: signals.hasParamLayoutDecode,
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice:
       deduped.length === 0
-        ? "No JS←WASM hydrate memory-dump footgun detected (heuristic)."
+        ? truncated
+          ? `No JS←WASM hydrate memory-dump footgun detected in the first ${MAX_SCAN_CHARS} characters; the scan window was truncated and the rest of the source was not linted.`
+          : "No JS←WASM hydrate memory-dump footgun detected (heuristic)."
         : shouldRefuseBankrupt
           ? "ERROR: JS dumps salt/rounds/cipher from WebAssembly.Memory after hydrate. Keep entitlement crypto inside WASM; bankrupt refuses unless allowJsWasmHydrateDump / --allow-js-wasm-hydrate-dump / allow_js_wasm_hydrate_dump. Defensive gate only."
           : "WARNING: Partial JS←WASM memory/param signals — avoid copying hydrate plaintext into JS for entitlement checks.",
