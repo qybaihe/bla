@@ -12,6 +12,7 @@
 
 import { basename, relative, resolve, sep } from "node:path";
 import { listKnownBlaOutputs } from "../core/output-registry.js";
+import { compileExcludeMatcher } from "../core/exclude.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, isInsideBuildOutput } from "./harden-apply.js";
 import { sanitizeTerminalText } from "../core/terminal-text.js";
 import type { ProtectionIntensity } from "../core/types.js";
@@ -201,6 +202,13 @@ export interface PackagingGatesScanOptions extends PackagingGatesAllowOptions {
    * only — lanes/panel stay protect-time unless includeProtectTimeGates.
    */
   readonly includeProtectTimeGates?: boolean;
+  /**
+   * Project-relative paths / globs to leave out of the report and the exit
+   * decision (same syntax as `bla harden --exclude`). Files are still scanned;
+   * their findings are dropped so one unparseable or vendor file does not mask
+   * the rest of the tree.
+   */
+  readonly exclude?: readonly string[];
 }
 
 export interface PackagingGatesReport {
@@ -484,6 +492,7 @@ export function scanPackagingGates(
   const absDir = resolve(options.directory);
   const intensity: ProtectionIntensity = options.intensity ?? "bankrupt";
   const includeProtectTime = options.includeProtectTimeGates !== false;
+  const excludeMatcher = compileExcludeMatcher(options.exclude);
 
   const seals = discoverAndLintSealSidecars(absDir);
   const wasmParams = discoverAndLintWasmParamCarriers(absDir);
@@ -750,7 +759,9 @@ export function scanPackagingGates(
     return new Set((raw ?? f.evidence ?? []).map((e) => e.id));
   };
 
-  const listedFindings = foldBuildInputTwins(findings, absDir, counts);
+  const listedFindings = foldBuildInputTwins(findings, absDir, counts).filter(
+    (finding) => excludeMatcher === undefined || !excludeMatcher(finding.relativePath),
+  );
   const enrichedFindings: PackagingGateFinding[] = listedFindings.map((f) => {
     const meta = buildGateRemediationMeta(f.gate, f.relativePath, evidenceIdsOf(f));
     return {
@@ -827,6 +838,8 @@ export function scanPackagingGates(
         : `Packaging scan: ${enrichedFindings.length} finding(s), none refuse under current intensity/allows.`
       : blockingAdvice) + skippedNote;
 
+  const gateCounts = emptyCounts();
+  for (const finding of enrichedFindings) gateCounts[finding.gate] += 1;
   return {
     schema: PACKAGING_GATES_SCHEMA,
     directory: absDir,
@@ -835,7 +848,7 @@ export function scanPackagingGates(
     blocking,
     remediationPlan,
     shouldRefuseBankrupt: blocking.length > 0,
-    gateCounts: counts,
+    gateCounts,
     oneLineAdvice,
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),

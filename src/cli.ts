@@ -1067,6 +1067,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowStablePanelDeriveAbi ||
             loaded.config.allowStablePanelDeriveAbi === true,
           includeProtectTimeGates: true,
+          ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
         });
         if (parsed.json) {
           // Strip heavy details.details raw blobs for CLI JSON by default — keep findings/blocking.
