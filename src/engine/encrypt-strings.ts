@@ -69,6 +69,8 @@ export interface EncryptStringsReport {
   readonly files: readonly EncryptStringsFileResult[];
   readonly totalEncrypted: number;
   readonly postLintClean: boolean;
+  /** True when the target walk hit its depth/file cap (or a directory was unreadable). */
+  readonly truncated?: boolean;
   readonly honestyNote: string;
   readonly status: "ok" | "noop" | "error";
   readonly error?: string;
@@ -98,21 +100,25 @@ const SKIP_DIR_NAMES = new Set([
 
 const SCAN_EXT = /\.(?:html?|[cm]?js|tsx?|mts|cts)$/i;
 
-function walkEncryptTargets(root: string, depth: number, out: string[]): void {
-  if (depth > 6 || out.length >= 48) return;
+function walkEncryptTargets(root: string, depth: number, out: string[]): boolean {
+  if (depth > 6 || out.length >= 48) return true;
   let entries;
   try {
     entries = readdirSync(root, { withFileTypes: true });
   } catch {
-    return;
+    return true;
   }
+  let truncated = false;
   for (const ent of entries) {
-    if (out.length >= 48) break;
+    if (out.length >= 48) {
+      truncated = true;
+      break;
+    }
     if (ent.name.startsWith(".") && ent.name !== ".fixture") continue;
     const full = join(root, ent.name);
     if (ent.isDirectory()) {
       if (SKIP_DIR_NAMES.has(ent.name)) continue;
-      walkEncryptTargets(full, depth + 1, out);
+      if (walkEncryptTargets(full, depth + 1, out)) truncated = true;
     } else if (ent.isFile() && SCAN_EXT.test(ent.name)) {
       if (
         /\.d\.ts$/i.test(ent.name) ||
@@ -124,20 +130,21 @@ function walkEncryptTargets(root: string, depth: number, out: string[]): void {
       out.push(full);
     }
   }
+  return truncated;
 }
 
-function listTargets(pathIn: string): string[] {
+function listTargets(pathIn: string): { targets: string[]; truncated: boolean } {
   const abs = resolve(pathIn);
-  if (!existsSync(abs)) return [];
+  if (!existsSync(abs)) return { targets: [], truncated: false };
   const st = statSync(abs);
-  if (st.isFile()) return [abs];
+  if (st.isFile()) return { targets: [abs], truncated: false };
   const out: string[] = [];
   for (const name of TARGET_NAMES) {
     const p = join(abs, name);
     if (existsSync(p) && statSync(p).isFile()) out.push(p);
   }
-  walkEncryptTargets(abs, 0, out);
-  return [...new Set(out)];
+  const truncated = walkEncryptTargets(abs, 0, out);
+  return { targets: [...new Set(out)], truncated };
 }
 
 const HONESTY =
@@ -524,7 +531,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
         error: "seed is required for reproducible string encryption",
       };
     }
-    const targets = listTargets(options.path);
+    const { targets, truncated } = listTargets(options.path);
     if (targets.length === 0) {
       return {
         schema: ENCRYPT_STRINGS_SCHEMA,
@@ -606,6 +613,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
       files,
       totalEncrypted,
       postLintClean,
+      ...(truncated ? { truncated: true } : {}),
       honestyNote: HONESTY,
       status: totalEncrypted === 0 ? "noop" : "ok",
     };
