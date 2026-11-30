@@ -12,6 +12,7 @@
 
 import { basename, relative, resolve, sep } from "node:path";
 import { listKnownBlaOutputs } from "../core/output-registry.js";
+import { compileExcludeMatcher } from "../core/exclude.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, isInsideBuildOutput } from "./harden-apply.js";
 import { sanitizeTerminalText } from "../core/terminal-text.js";
 import type { ProtectionIntensity } from "../core/types.js";
@@ -201,6 +202,13 @@ export interface PackagingGatesScanOptions extends PackagingGatesAllowOptions {
    * only — lanes/panel stay protect-time unless includeProtectTimeGates.
    */
   readonly includeProtectTimeGates?: boolean;
+  /**
+   * Project-relative paths / globs to leave out of the report and the exit
+   * decision (same syntax as `bla harden --exclude`). Files are still scanned;
+   * their findings are dropped so one unparseable or vendor file does not mask
+   * the rest of the tree.
+   */
+  readonly exclude?: readonly string[];
 }
 
 export interface PackagingGatesReport {
@@ -222,6 +230,11 @@ export interface PackagingGatesReport {
    * files they were built from. Present only when non-empty.
    */
   readonly skippedHardenedOutputs?: readonly string[];
+  /**
+   * Linted files left out by `exclude` (project-relative, capped at 24). Their
+   * findings and raw `details` entries are omitted from this report.
+   */
+  readonly excluded?: readonly string[];
   /** Raw per-gate reports for agents that need detail. */
   readonly details: {
     readonly seals: readonly SealCommitmentReport[];
@@ -484,25 +497,39 @@ export function scanPackagingGates(
   const absDir = resolve(options.directory);
   const intensity: ProtectionIntensity = options.intensity ?? "bankrupt";
   const includeProtectTime = options.includeProtectTimeGates !== false;
+  const excludeMatcher = compileExcludeMatcher(options.exclude);
+  const excludedPaths = new Set<string>();
+  const keep = <T extends { readonly path: string }>(reports: readonly T[]): T[] => {
+    if (excludeMatcher === undefined) return [...reports];
+    const kept: T[] = [];
+    for (const r of reports) {
+      const rel = relPath(absDir, r.path);
+      if (excludeMatcher(rel)) excludedPaths.add(rel);
+      else kept.push(r);
+    }
+    return kept;
+  };
 
-  const seals = discoverAndLintSealSidecars(absDir);
-  const wasmParams = discoverAndLintWasmParamCarriers(absDir);
-  const jsAes = discoverAndLintJsAesUnwrap(absDir);
-  const jsHydrateDump = discoverAndLintJsWasmHydrateDump(absDir);
-  const wasmXorMask = discoverAndLintWasmXorMaskSidecars(absDir);
-  const wasmSealXor = discoverAndLintWasmSealXorKnownPlaintext(absDir);
+  const seals = keep(discoverAndLintSealSidecars(absDir));
+  const wasmParams = keep(discoverAndLintWasmParamCarriers(absDir));
+  const jsAes = keep(discoverAndLintJsAesUnwrap(absDir));
+  const jsHydrateDump = keep(discoverAndLintJsWasmHydrateDump(absDir));
+  const wasmXorMask = keep(discoverAndLintWasmXorMaskSidecars(absDir));
+  const wasmSealXor = keep(discoverAndLintWasmSealXorKnownPlaintext(absDir));
   const lanes = includeProtectTime
-    ? discoverAndLintLaneIndependence(absDir)
+    ? keep(discoverAndLintLaneIndependence(absDir))
     : [];
   const panelDerive = includeProtectTime
-    ? discoverAndLintPanelDerive(absDir)
+    ? keep(discoverAndLintPanelDerive(absDir))
     : [];
-  const plaintextSecrets = discoverAndLintPlaintextSecrets(absDir, {
-    allowPlaintextString: options.allowPlaintextString,
-  });
-  const integrityCoverage = discoverAndLintIntegrityCoverage(absDir);
-  const bindScope = discoverAndLintBindScope(absDir);
-  const releaseHygiene = discoverAndLintReleaseHygiene(absDir);
+  const plaintextSecrets = keep(
+    discoverAndLintPlaintextSecrets(absDir, {
+      allowPlaintextString: options.allowPlaintextString,
+    }),
+  );
+  const integrityCoverage = keep(discoverAndLintIntegrityCoverage(absDir));
+  const bindScope = keep(discoverAndLintBindScope(absDir));
+  const releaseHygiene = keep(discoverAndLintReleaseHygiene(absDir));
 
   const findings: PackagingGateFinding[] = [];
   const counts = emptyCounts();
@@ -805,9 +832,13 @@ export function scanPackagingGates(
     (n, f) => n + (f.sameFindingInSource?.length ?? 0),
     0,
   );
+  const excluded = [...excludedPaths].sort();
   const skippedNote =
     (skippedHardenedOutputs.length > 0
       ? ` ${skippedHardenedOutputs.length} BLA-hardened output file(s) were not linted (see skippedHardenedOutputs) — lint the files they were built from.`
+      : "") +
+    (excluded.length > 0
+      ? ` ${excluded.length} linted file(s) matched exclude and were left out of the report (see excluded).`
       : "") +
     (foldedSources > 0
       ? ` ${foldedSources} finding(s) repeat in the source a build-output file was made from; they are listed once, on the file that ships (sameFindingInSource).`
@@ -827,6 +858,8 @@ export function scanPackagingGates(
         : `Packaging scan: ${enrichedFindings.length} finding(s), none refuse under current intensity/allows.`
       : blockingAdvice) + skippedNote;
 
+  const gateCounts = emptyCounts();
+  for (const finding of enrichedFindings) gateCounts[finding.gate] += 1;
   return {
     schema: PACKAGING_GATES_SCHEMA,
     directory: absDir,
@@ -835,10 +868,11 @@ export function scanPackagingGates(
     blocking,
     remediationPlan,
     shouldRefuseBankrupt: blocking.length > 0,
-    gateCounts: counts,
+    gateCounts,
     oneLineAdvice,
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
+    ...(excluded.length > 0 ? { excluded: excluded.slice(0, 24) } : {}),
     details: {
       seals,
       wasmParams,
