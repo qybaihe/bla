@@ -18,6 +18,20 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+/** Windows needs Developer Mode or elevation to create symlinks; probe instead of assuming. */
+const canCreateSymlinks = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "bla-symlink-probe-"));
+  try {
+    writeFileSync(join(probe, "target"), "x", "utf8");
+    symlinkSync(join(probe, "target"), join(probe, "link"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 const SOURCE = `function license(fingerprint) { return fingerprint === "abcd"; }\nmodule.exports = { license };\n`;
 
 function amplification(report: ReturnType<typeof verifyTarget>) {
@@ -124,7 +138,7 @@ describe("verify checks bound sidecar sibling bytes offline", () => {
     expectSiblingIntegrityFailure(verifyTarget(entry, original, { autoDetectBindings: true }));
   }, 120_000);
 
-  it("recomputes JS preamble digests when no coverage matrix exists and rejects symlinks", () => {
+  it.skipIf(!canCreateSymlinks)("recomputes JS preamble digests when no coverage matrix exists and rejects symlinks", () => {
     const base = dir();
     const input = join(base, "in", "app.cjs");
     const entry = join(base, "out", "app.cjs");
