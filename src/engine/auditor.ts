@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import * as t from "@babel/types";
@@ -112,7 +112,7 @@ function analyzeJsSourceForAudit(
     architecturalChaffPayloads += chaffMatches.length;
   }
 
-  let parseStatus: "complete" | "recovered" | "failed" = "complete";
+  let parseStatus: "complete" | "recovered" | "partial" | "failed" = "complete";
   const pendingCustomerFunctions: Array<{ name: string; line: number }> = [];
   const pendingCustomerClasses: Array<{ name: string; line: number }> = [];
   let aliasOptionChainCount = 0;
@@ -563,6 +563,7 @@ export function auditTarget(targetPath: string): AuditReport {
   let skippedDirectories = 0;
   let skippedFiles = 0;
   let skippedBytes = 0;
+  const unreadableFiles: string[] = [];
 
   if (format === "directory") {
     const filesToScan: string[] = [];
@@ -673,12 +674,12 @@ export function auditTarget(targetPath: string): AuditReport {
         exposedItems.push(...subAudit.exposedItems);
         subAudit.vulnerableReaVectors.forEach((v) => vulnerableVectors.add(v));
       } catch {
-        // ignore unreadable nested file
+        unreadableFiles.push(relative(absPath, nf).split(sep).join("/"));
       }
     }
     sha256 = hash.digest("hex");
     sim = {
-      parseStatus: "complete",
+      parseStatus: unreadableFiles.length > 0 ? "partial" : "complete",
       examinationStatus: limits.size > 0 ? "limited" : "complete",
       triggeredResourceLimits: [...limits],
       semanticUncertainties: [...uncertainties],
@@ -767,7 +768,7 @@ export function auditTarget(targetPath: string): AuditReport {
       } else {
         const limits = new Set<string>();
         const uncertainties = new Set<string>();
-        let parseStatus: "complete" | "recovered" | "failed" = "complete";
+        let parseStatus: "complete" | "recovered" | "partial" | "failed" = "complete";
         let visitedAstNodes = 0;
         let totalFunctions = 0;
         let decoyFns = 0;
@@ -1734,6 +1735,7 @@ export function auditTarget(targetPath: string): AuditReport {
             walkSkipped: { directories: skippedDirectories, files: skippedFiles, bytes: skippedBytes },
           }
         : {}),
+      ...(unreadableFiles.length > 0 ? { unreadableFiles: [...unreadableFiles].sort() } : {}),
       coverageContract: buildDefenseCoverageContract({
         clientProtected: protectionStatus === "BLA_PROTECTED",
       }),
