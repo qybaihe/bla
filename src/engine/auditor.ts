@@ -531,7 +531,28 @@ function wasmEnclaveShieldIsStructural(bytes: Buffer): boolean {
   );
 }
 
+const MAX_AUDIT_CACHE_ENTRIES = 64;
+const auditFileCache = new Map<string, { readonly stamp: string; readonly report: AuditReport }>();
+
 export function auditTarget(targetPath: string): AuditReport {
+  const absPath = resolve(targetPath);
+  const stat = statSync(absPath, { throwIfNoEntry: false });
+  // Only regular files: editing a nested file does not update a directory's mtime.
+  if (!stat?.isFile()) return auditTargetUncached(targetPath);
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  const cached = auditFileCache.get(absPath);
+  if (cached?.stamp === stamp) return cached.report;
+
+  const report = auditTargetUncached(targetPath);
+  if (auditFileCache.size >= MAX_AUDIT_CACHE_ENTRIES) {
+    const oldest = auditFileCache.keys().next().value;
+    if (oldest !== undefined) auditFileCache.delete(oldest);
+  }
+  auditFileCache.set(absPath, { stamp, report });
+  return report;
+}
+
+function auditTargetUncached(targetPath: string): AuditReport {
   const absPath = resolve(targetPath);
   const format = detectArtifactFormat(absPath);
 
