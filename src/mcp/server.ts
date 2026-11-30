@@ -8,7 +8,7 @@ import { auditTarget } from "../engine/auditor.js";
 import { protectTarget, resolveProtectOutputPath } from "../engine/protector.js";
 import { verifyTarget, type VerifyTargetOptions } from "../engine/verifier.js";
 import { defendTarget } from "../engine/defender.js";
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join as joinPath, resolve as resolvePath } from "node:path";
 import {
@@ -151,7 +151,10 @@ export interface McpPropertySchema {
   readonly description?: string;
   readonly enum?: readonly string[];
   /** Present when type is "array" (JSON Schema items). */
-  readonly items?: { readonly type: "string" | "boolean" | "number" };
+  readonly items?: {
+    readonly type: "string" | "boolean" | "number";
+    readonly maxLength?: number;
+  };
   /** Present when type is "array": upper bound on item count (JSON Schema `maxItems`). */
   readonly maxItems?: number;
   /** Present for count-like numbers: reject fractional values. */
@@ -2212,7 +2215,7 @@ export function validateMcpToolCall(
   // Reject unexpected properties when additionalProperties is false
   const allowedProps = tool.inputSchema.properties;
   for (const key of Object.keys(rawArgs)) {
-    if (!(key in allowedProps)) {
+    if (!Object.hasOwn(allowedProps, key)) {
       return {
         ok: false,
         code: -32602,
@@ -2223,7 +2226,7 @@ export function validateMcpToolCall(
 
   // Validate required properties
   for (const reqKey of requiredFields) {
-    if (!(reqKey in rawArgs) || rawArgs[reqKey] === undefined || rawArgs[reqKey] === null) {
+    if (!Object.hasOwn(rawArgs, reqKey) || rawArgs[reqKey] === undefined || rawArgs[reqKey] === null) {
       return {
         ok: false,
         code: -32602,
@@ -2318,12 +2321,20 @@ export function validateMcpToolCall(
         };
       }
       if (propSchema.items?.type === "string") {
+        const maxItemLen = propSchema.items.maxLength ?? MAX_STRING_ARG_CHARS;
         for (let i = 0; i < val.length; i++) {
           if (typeof val[i] !== "string" || (val[i] as string).trim().length === 0) {
             return {
               ok: false,
               code: -32602,
               message: `Invalid params for '${tool.name}': item ${i} in '${key}' must be a non-empty string`,
+            };
+          }
+          if ((val[i] as string).length > maxItemLen) {
+            return {
+              ok: false,
+              code: -32602,
+              message: `Invalid params for '${tool.name}': item ${i} in '${key}' exceeds the ${maxItemLen}-character limit (received ${(val[i] as string).length})`,
             };
           }
         }
@@ -3317,6 +3328,14 @@ export async function handleMcpRequest(
   }
 }
 
+function realpathIfPresent(root: string): string | undefined {
+  try {
+    return realpathSync(root);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Roots whose absolute spellings must never reach an MCP client: engine error
  * messages embed resolved paths, and the client is untrusted relative to the
@@ -3325,21 +3344,41 @@ export async function handleMcpRequest(
 const ERROR_PATH_REDACT_ROOTS: ReadonlySet<string> = new Set(
   [process.cwd(), tmpdir(), homedir()]
     .filter((root): root is string => typeof root === "string")
+    .flatMap((root) => [root, realpathIfPresent(root)])
+    .filter((root): root is string => typeof root === "string")
     .map((root) => resolvePath(root).toLowerCase()),
 );
+
+function isPathTokenStart(char: string | undefined): boolean {
+  return char === undefined || /[\s"'`(\[{:=,;]/.test(char);
+}
+
+function isPathRootEnd(char: string | undefined): boolean {
+  return char === undefined || char === "/" || char === "\\" || /[\s"'`,;:)}\]]/.test(char);
+}
 
 function redactAbsolutePaths(text: string): string {
   let out = text;
   for (const root of ERROR_PATH_REDACT_ROOTS) {
     let searchIndex = out.toLowerCase().indexOf(root);
     while (searchIndex >= 0) {
-      out = out.slice(0, searchIndex) + "<path>" + out.slice(searchIndex + root.length);
-      searchIndex = out.toLowerCase().indexOf(root, searchIndex + "<path>".length);
+      const before = searchIndex > 0 ? out[searchIndex - 1] : undefined;
+      const after = out[searchIndex + root.length];
+      if (isPathTokenStart(before) && isPathRootEnd(after)) {
+        out = out.slice(0, searchIndex) + "<path>" + out.slice(searchIndex + root.length);
+        searchIndex = out.toLowerCase().indexOf(root, searchIndex + "<path>".length);
+      } else {
+        searchIndex = out.toLowerCase().indexOf(root, searchIndex + root.length);
+      }
     }
   }
-  // Windows drive-letter absolute paths outside the known roots (POSIX
-  // absolute paths under the known roots are already covered above).
-  out = out.replace(/[A-Za-z]:[\\/][^\s"'`,;)\]}]*/g, "<path>");
+  // Windows drive-letter and POSIX system-root absolute paths outside the
+  // known roots, anchored at token starts so URLs (https://...) and prose
+  // survive untouched.
+  out = out.replace(
+    /(^|[\s"'`(\[{:=,;])(?:[A-Za-z]:[\\/][^\s"'`,;)\]}]*|\/(?:etc|opt|tmp|private|var|home|users|usr)(?:\/[^\s"'`,;)\]}]*)+)/gi,
+    "$1<path>",
+  );
   return out;
 }
 
