@@ -13,6 +13,7 @@ import {
   isPythonDocstringStatement,
   scanPythonPrologue,
   splitPythonLogicalLines,
+  splitPythonStatements,
   tokenizePythonSource,
   weavePythonDecoyCalls,
   type PythonPrologueScan,
@@ -761,7 +762,7 @@ function encodePythonCustomerStrings(
       isNameToken(first, "import") ||
       isNameToken(first, "from") ||
       isNameToken(first, "case") ||
-      isPythonDocstringStatement(line.tokens)
+      isPythonDocstringStatement(splitPythonStatements(line.tokens)[0])
     ) {
       for (const t of line.tokens) skip.add(t);
       continue;
@@ -769,6 +770,8 @@ function encodePythonCustomerStrings(
     for (const t of annotationTokens(line.tokens)) skip.add(t);
   }
 
+  // CPython concatenates string literals separated only by whitespace/comments.
+  const significant = tokens.filter((t) => t.kind !== "comment" && t.kind !== "newline");
   const isEncodable = (t: PythonToken | undefined): t is PythonToken =>
     t !== undefined &&
     t.kind === "string" &&
@@ -778,30 +781,35 @@ function encodePythonCustomerStrings(
   let out = "";
   let cursor = 0;
   let encodedCount = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
+  for (let i = 0; i < significant.length; i++) {
+    const token = significant[i]!;
     if (!isEncodable(token)) continue;
-    const run: Array<{ readonly hex: string; readonly k: number }> = [];
+    const run: Array<{ readonly decoded: string }> = [];
     let end = token.end;
     let j = i;
-    while (j < tokens.length && isEncodable(tokens[j])) {
-      const t = tokens[j]!;
+    while (j < significant.length && isEncodable(significant[j])) {
+      const t = significant[j]!;
       const decoded = decodePlainPythonStringLiteral(source.slice(t.start, t.end), t.text.length);
       if (decoded === null) break;
-      const plain = Buffer.from(decoded, "utf8");
-      const k = prng.nextInt(1, 255);
-      const cipher = Buffer.alloc(plain.length);
-      for (let b = 0; b < plain.length; b++) {
-        cipher[b] = plain[b]! ^ (((stateSeed ^ k) + b * 73) & 255);
-      }
-      run.push({ hex: cipher.toString("hex"), k });
+      run.push({ decoded });
       end = t.end;
       encodedCount++;
       j++;
     }
     if (run.length === 0) continue;
-    const expr = run.map((r) => `${decodeFnName}("${r.hex}", ${r.k})`).join(" + ");
-    out += source.slice(cursor, token.start) + (run.length > 1 ? `(${expr})` : expr);
+    // Runs bordering an f-string / raw / bytes token participate in a mixed
+    // implicit concatenation (`F"{x}" 'glue'` or `b"..." "..."`): leave them intact.
+    if (significant[i - 1]?.kind === "string" || significant[j]?.kind === "string") continue;
+    // Fold implicitly concatenated plain literals into one call so the decoded AST
+    // has the exact single `Constant` node Python compiles for `"a" "b"`.
+    const combined = run.map((r) => r.decoded).join("");
+    const plain = Buffer.from(combined, "utf8");
+    const k = prng.nextInt(1, 255);
+    const cipher = Buffer.alloc(plain.length);
+    for (let b = 0; b < plain.length; b++) {
+      cipher[b] = plain[b]! ^ (((stateSeed ^ k) + b * 73) & 255);
+    }
+    out += source.slice(cursor, token.start) + `${decodeFnName}("${cipher.toString("hex")}", ${k})`;
     cursor = end;
     i = j - 1;
   }
@@ -1046,11 +1054,14 @@ export function protectPythonSource(
   const stringDecoderBlock =
     decodeFnName !== undefined
       ? [
-          `def ${decodeFnName}(_h, _k):`,
+          `def ${decodeFnName}(_h="", _k=0):`,
           `    if type(${tarpit.sharedSlotName!}.get("warm")) is not type(0):`,
           `        raise RuntimeError("integrity check failed")`,
-          `    _b = bytes.fromhex(_h)`,
-          `    return bytes((_v ^ (((${tarpit.stateVarName!} ^ _k) + _i * 73) & 255) for _i, _v in enumerate(_b))).decode("utf-8")`,
+          `    try:`,
+          `        _b = bytes.fromhex(_h)`,
+          `        return bytes((_v ^ (((${tarpit.stateVarName!} ^ _k) + _i * 73) & 255) for _i, _v in enumerate(_b))).decode("utf-8")`,
+          `    except Exception:`,
+          `        return ""`,
         ].join("\n")
       : "";
 
