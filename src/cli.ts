@@ -304,10 +304,22 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let version = false;
 
   const expandedArgs: string[] = [];
+  const equalsBoundValues = new Set<number>();
+  let flagsEndedInExpand = false;
   for (const raw of argv) {
+    if (flagsEndedInExpand) {
+      expandedArgs.push(raw);
+      continue;
+    }
+    if (raw === "--") {
+      flagsEndedInExpand = true;
+      expandedArgs.push(raw);
+      continue;
+    }
     const eq = raw.startsWith("--") ? raw.indexOf("=") : -1;
     if (eq > 2 && CLI_VALUE_FLAGS.has(raw.slice(0, eq))) {
       expandedArgs.push(raw.slice(0, eq), raw.slice(eq + 1));
+      equalsBoundValues.add(expandedArgs.length - 1);
       continue;
     }
     expandedArgs.push(raw);
@@ -315,20 +327,21 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   // A value flag's value must not be another flag: `bla protect app.js --output
   // --in-place` used to set the output path to the literal string `--in-place`.
-  // Only a `--`-prefixed token counts as a flag here, so a negative number
-  // (`--fail-under=-1`) and a dash-prefixed positional keep their meaning, and
-  // the following flag is still parsed as a flag.
+  // Only a separate `--`-prefixed token counts as a flag here; an explicit
+  // `--flag=--value` binds its value unambiguously, and negative numbers
+  // (`--fail-under=-1`) keep their meaning for the range check.
   const readFlagValue = (flag: string): string | undefined => {
-    const value = expandedArgs[++i];
+    const nextIndex = i + 1;
+    const value = expandedArgs[nextIndex];
     if (value === undefined) {
       argErrors.push(`${flag} requires a value`);
       return undefined;
     }
-    if (value.startsWith("--")) {
+    if (value.startsWith("--") && !equalsBoundValues.has(nextIndex)) {
       argErrors.push(`${flag} requires a value; '${value}' is another flag`);
-      i -= 1;
       return undefined;
     }
+    i = nextIndex;
     return value;
   };
 
@@ -470,7 +483,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       const raw = readFlagValue("--max-artifacts");
       if (raw !== undefined) {
         const n = Number(raw);
-        if (!Number.isSafeInteger(n) || n < 1) {
+        if (raw.trim().length === 0 || !Number.isSafeInteger(n) || n < 1) {
           argErrors.push(`--max-artifacts must be a positive integer (received '${raw}')`);
         } else {
           maxArtifacts = n;
@@ -480,7 +493,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       const raw = readFlagValue("--offset");
       if (raw !== undefined) {
         const n = Number(raw);
-        if (!Number.isSafeInteger(n) || n < 0) {
+        if (raw.trim().length === 0 || !Number.isSafeInteger(n) || n < 0) {
           argErrors.push(`--offset must be a non-negative integer (received '${raw}')`);
         } else {
           offset = n;
@@ -499,7 +512,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     } else if (arg === "--fail-under") {
       const raw = readFlagValue("--fail-under");
       const n = raw === undefined ? Number.NaN : Number(raw);
-      if (raw !== undefined && (!Number.isFinite(n) || n < 0 || n > 100)) {
+      if (raw !== undefined && (raw.trim().length === 0 || !Number.isFinite(n) || n < 0 || n > 100)) {
         argErrors.push(`--fail-under must be a number between 0 and 100 (received '${raw}')`);
       } else if (raw !== undefined) {
         failUnder = n;
