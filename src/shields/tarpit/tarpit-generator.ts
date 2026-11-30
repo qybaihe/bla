@@ -354,9 +354,10 @@ export function generatePythonTarpit(
 
     // Always-executed peer name touch keeps xrefs dense even when depth==0.
     lines.push(
-      // Python randomizes str.__hash__ per process (PYTHONHASHSEED). sum(map(ord, ...))
-      // keeps the name touch (xref density) while making the decoy state reproducible.
-      `    ${slotVar}["peer"] = (${slotVar}.get("peer", 0) ^ sum(map(ord, ${next1}.__name__)) ^ sum(map(ord, ${next2}.__name__))) & 0xFFFFFFFF`,
+      // Python randomizes str.__hash__ per process (PYTHONHASHSEED). A direct-call
+      // generator (`sum(ord(ch) for ch in ...)`) keeps the name touch reproducible
+      // and passes isolateInjectedPythonCode's builtin-call qualification.
+      `    ${slotVar}["peer"] = (${slotVar}.get("peer", 0) ^ sum(ord(ch) for ch in ${next1}.__name__) ^ sum(ord(ch) for ch in ${next2}.__name__)) & 0xFFFFFFFF`,
     );
     lines.push(
       `    if depth > 0 and ${generatePythonOpaqueFalseExpression(prng, stateVar)}:`,
