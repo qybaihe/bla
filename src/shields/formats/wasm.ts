@@ -665,6 +665,40 @@ export function inspectWasmBinary(bytes: Buffer): WasmInspectionSummary {
 }
 
 /**
+ * List custom sections (`id === 0`) with decoded names and content after the name.
+ * Bounded by the input buffer; truncated sections stop the walk.
+ */
+export function listWasmCustomSectionPayloads(
+  bytes: Buffer,
+  maxSections = 32,
+): { readonly name: string; readonly payload: Buffer }[] {
+  const out: { name: string; payload: Buffer }[] = [];
+  if (bytes.length < 8 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
+    return out;
+  }
+  let offset = 8;
+  while (offset < bytes.length && out.length < maxSections) {
+    const sectionId = bytes[offset++]!;
+    const header = tryDecodeUnsignedLeb128(bytes, offset);
+    if (header === null) break;
+    const sectionEnd = header.nextOffset + header.value;
+    if (sectionEnd > bytes.length) break;
+    if (sectionId === 0) {
+      const section = bytes.subarray(header.nextOffset, sectionEnd);
+      const name = tryDecodeUnsignedLeb128(section, 0);
+      if (name && name.nextOffset + name.value <= section.length) {
+        out.push({
+          name: section.toString("utf8", name.nextOffset, name.nextOffset + name.value),
+          payload: section.subarray(name.nextOffset + name.value),
+        });
+      }
+    }
+    offset = sectionEnd;
+  }
+  return out;
+}
+
+/**
  * Read the raw content bytes of the first custom section with the given name
  * (payload after the name encoding). Returns null when absent / malformed.
  */
@@ -1508,15 +1542,24 @@ export function protectWasmBinary(
     enclave_delegation: true,
     manifests: chaffPayloads.map((p) => p.rawText),
   });
+  // Seed-derived mundane custom-section names: fixed `bla.*` / `enclave.*` names let a
+  // peeler drop every shield section in one prefix filter. Auditors match the JSON payload.
+  const sectionNaming = prng.derive("wasm.custom-section.names");
+  const manifestSec = `pkg.manifest.${sectionNaming.hex(4)}`;
+  const attestSecTag = sectionNaming.hex(4);
+  const canarySec = `telemetry.lease.${sectionNaming.hex(4)}`;
+  const diagSec = `runtime.diag.${sectionNaming.hex(4)}`;
+  const exportSec = `symbol.index.${sectionNaming.hex(4)}`;
+  const ifaceSec = `abi.descriptor.${sectionNaming.hex(4)}`;
   addedSections.push(
-    createWasmCustomSection("bla.enclave.manifest", Buffer.from(manifestJson, "utf8")),
+    createWasmCustomSection(manifestSec, Buffer.from(manifestJson, "utf8")),
   );
 
   for (let i = 0; i < Math.min(3, chaffPayloads.length); i++) {
     const payload = chaffPayloads[i]!;
     addedSections.push(
       createWasmCustomSection(
-        `enclave.attestation.${i}`,
+        `vendor.attest.${attestSecTag}.${i}`,
         Buffer.from(payload.rawText, "utf8"),
       ),
     );
@@ -1531,7 +1574,7 @@ export function protectWasmBinary(
     conflictingQueryEndpoints: deception.canary.conflictingQueryUrls,
   });
   addedSections.push(
-    createWasmCustomSection("bla.canary.credentials", Buffer.from(canaryJson, "utf8")),
+    createWasmCustomSection(canarySec, Buffer.from(canaryJson, "utf8")),
   );
 
   // System-diagnostic rabbit holes + Cognitive-Armor triggers as a dedicated custom section.
@@ -1542,7 +1585,7 @@ export function protectWasmBinary(
     cognitiveArmorInterlocks: deception.cognitiveArmor.triggersInjected,
   });
   addedSections.push(
-    createWasmCustomSection("bla.system.diagnostics", Buffer.from(diagJson, "utf8")),
+    createWasmCustomSection(diagSec, Buffer.from(diagJson, "utf8")),
   );
 
   // Also bake distinctive export-adjacent names + cognitive-armor anchor symbols into a
@@ -1562,7 +1605,7 @@ export function protectWasmBinary(
     );
   addedSections.push(
     createWasmCustomSection(
-      "bla.export.name.decoys",
+      exportSec,
       Buffer.from(exportNameHoney.join("\0"), "utf8"),
     ),
   );
@@ -1585,7 +1628,7 @@ export function protectWasmBinary(
     "utf8",
   );
   addedSections.push(
-    createWasmCustomSection("bla.wasm.interface.exhaustion", ifacePayload),
+    createWasmCustomSection(ifaceSec, ifacePayload),
   );
 
   const buffer = Buffer.concat([...keptChunks, ...addedSections]);

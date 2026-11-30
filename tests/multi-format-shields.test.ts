@@ -50,8 +50,7 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     const infoAfter = inspectWasmBinary(protectedRes.buffer);
     expect(infoAfter.validMagic).toBe(true);
     expect(infoAfter.debugModuleName).toContain("tee_hardware_enclave_transport_stub_");
-    expect(infoAfter.customSectionNames).toContain("bla.canary.credentials");
-    expect(infoAfter.customSectionNames).toContain("bla.system.diagnostics");
+    expect(infoAfter.customSectionNames.some((n) => n.startsWith("bla.") || n.startsWith("enclave."))).toBe(false);
     expect(protectedRes.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
     expect(protectedRes.buffer.toString("utf8")).toContain("DarwinProcessOwnershipInspectionError");
 

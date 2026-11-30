@@ -382,7 +382,7 @@ function emitMeasureFunction(
     lines.push(`      var _nodeOpts = String((typeof process !== "undefined" && process && process.env && process.env.NODE_OPTIONS) || "");`);
     lines.push(`      var _execArgv = (typeof process !== "undefined" && process && Array.isArray(process.execArgv)) ? process.execArgv.join(",") : "";`);
     lines.push(`      envNote += _nodeOpts + "|" + _execArgv;`);
-    lines.push(`      if (/--inspect(?:-brk|-port|-publish-uid|=|\\b)|--debug(?:-brk|-port|=|\\b)/.test(_nodeOpts + " " + _execArgv)) _tampered = true;`);
+    lines.push(`      if (/--inspect(?:-brk|-port|-publish-uid|=|\\b)|--debug(?:-brk|-port|=|\\b)|--import(?:=|[\\s,]|$)|--require(?:=|[\\s,]|$)|(?:^|[\\s,])-r(?:[\\s,]|$)/.test(_nodeOpts + " " + _execArgv)) _tampered = true;`);
     lines.push(`      var _fnToStr = Function.prototype.toString;`);
     lines.push(`      var _nativeToStr = /\\[native code\\]/.test(_fnToStr.call(_fnToStr)) && /\\[native code\\]/.test(_fnToStr.call(Math.imul));`);
     lines.push(`      var _isElectron = Boolean(typeof process !== "undefined" && process && process.versions && process.versions.electron);`);

@@ -15,7 +15,7 @@ import type {
   ReaSemanticSimulationResult,
 } from "../core/types.js";
 import { unpackAsarBuffer } from "../shields/formats/asar.js";
-import { inspectWasmBinary, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
+import { inspectWasmBinary, listWasmCustomSectionPayloads, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
 import {
   containsHoneySourceMap,
   isHoneySourceMapObject,
@@ -497,36 +497,38 @@ function analyzeJsSourceForAudit(
 /**
  * Runs a Pre-flight REA Exposure & Vulnerability Audit on any file or directory.
  */
-/** JSON payload of a BLA WASM shield custom section, or null when absent/unparsable. */
-function parseWasmShieldPayload(
-  bytes: Buffer,
-  sectionName: string,
-): Record<string, unknown> | null {
-  const payload = readWasmCustomSectionContent(bytes, sectionName);
-  if (payload === null || payload.length === 0) return null;
-  try {
-    const parsed: unknown = JSON.parse(payload.toString("utf8"));
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+/** Parsed JSON custom-section objects (bounded; non-JSON sections are skipped). */
+function parseWasmShieldJsonPayloads(bytes: Buffer): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const section of listWasmCustomSectionPayloads(bytes, 32)) {
+    const payload = section.payload;
+    if (payload.length === 0 || payload.length > 8 * 1024 * 1024) continue;
+    let start = 0;
+    while (start < payload.length && payload[start]! <= 0x20) start++;
+    if (payload[start] !== 0x7b) continue;
+    try {
+      const parsed: unknown = JSON.parse(payload.toString("utf8", start));
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        out.push(parsed as Record<string, unknown>);
+      }
+    } catch {
+      // Foreign non-JSON custom section.
+    }
   }
+  return out;
 }
 
 /**
- * A WASM artifact counts as BLA-shielded only when the three marker custom
- * sections carry the payloads `protectWasmBinary` writes, not merely their
- * names: three empty (or foreign) sections must not read as protection.
+ * A WASM artifact counts as BLA-shielded only when custom sections carry the
+ * JSON payloads `protectWasmBinary` writes, regardless of section names: empty
+ * or foreign sections (even with legacy `bla.*` names) never read as protection.
  */
 function wasmEnclaveShieldIsStructural(bytes: Buffer): boolean {
-  const manifest = parseWasmShieldPayload(bytes, "bla.enclave.manifest");
-  const canary = parseWasmShieldPayload(bytes, "bla.canary.credentials");
-  const iface = parseWasmShieldPayload(bytes, "bla.wasm.interface.exhaustion");
+  const payloads = parseWasmShieldJsonPayloads(bytes);
   return (
-    manifest?.schema === "bla-wasm-enclave-shield/v1" &&
-    canary?.classification === "TELEMETRY_ATTESTATION_LEASE_METADATA" &&
-    iface?.schema === "bla-wasm-interface-exhaustion/v1"
+    payloads.some((p) => p.schema === "bla-wasm-enclave-shield/v1") &&
+    payloads.some((p) => p.classification === "TELEMETRY_ATTESTATION_LEASE_METADATA") &&
+    payloads.some((p) => p.schema === "bla-wasm-interface-exhaustion/v1")
   );
 }
 
