@@ -133,6 +133,12 @@ export interface AgentCostEstimate {
 export interface AuditReport {
   readonly targetPath: string;
   readonly detectedFormat: ArtifactFormat;
+  /**
+   * Distinct artifact formats discovered while walking a directory target.
+   * Present only when `detectedFormat === "directory"`; consumers that cap a
+   * directory's score use every member format, not the directory sentinel.
+   */
+  readonly detectedFormats?: readonly ArtifactFormat[];
   readonly sha256: string;
   readonly byteSize: number;
   readonly timestamp: string;

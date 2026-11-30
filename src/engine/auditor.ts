@@ -591,6 +591,10 @@ function auditTargetUncached(targetPath: string): AuditReport {
   let skippedBytes = 0;
   const unreadableFiles: string[] = [];
 
+  // Directory targets have no single format; keep every member format so
+  // verify can apply the same honesty caps a single-file run would.
+  const detectedFormats = new Set<ArtifactFormat>();
+
   if (format === "directory") {
     const filesToScan: string[] = [];
     const nonJsFilesToScan: string[] = [];
@@ -637,10 +641,12 @@ function auditTargetUncached(targetPath: string): AuditReport {
         }
         const ext = extname(entry.name).toLowerCase();
         if ([".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx"].includes(ext)) {
+          detectedFormats.add(ext === ".ts" || ext === ".tsx" ? "typescript" : "javascript");
           filesToScan.push(full);
         } else {
           const cf = detectArtifactFormat(full);
           if (cf !== "unknown" && cf !== "directory" && cf !== "sourcemap") {
+            detectedFormats.add(cf);
             nonJsFilesToScan.push(full);
           }
         }
@@ -1745,6 +1751,9 @@ function auditTargetUncached(targetPath: string): AuditReport {
     return {
       targetPath: absPath,
       detectedFormat: format,
+      ...(detectedFormats.size > 0
+        ? { detectedFormats: [...detectedFormats].sort() }
+        : {}),
       sha256,
       byteSize,
       timestamp: new Date().toISOString(),

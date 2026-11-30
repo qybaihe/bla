@@ -40,6 +40,12 @@ export interface DefenseScoreGap {
 
 export interface DefenseScoreHonestyInput {
   readonly detectedFormat: ArtifactFormat;
+  /**
+   * Every member format of a directory target. When present, gaps are collected
+   * per format and the strictest cap wins; a `"directory"` sentinel alone would
+   * match none of the format gates.
+   */
+  readonly detectedFormats?: readonly ArtifactFormat[];
   /** True when protect/harden ran with selfSeal / self_seal opt-in. */
   readonly selfSealEnabled?: boolean;
   /** True when protect/harden ran with sidecarEntangle / sidecar_entangle opt-in. */
@@ -137,7 +143,7 @@ const SIDECAR_ENTANGLE_FORMATS: ReadonlySet<ArtifactFormat> = new Set([
  * Caps are intentionally soft (still allow high Counter-REA scores) so the
  * metric remains useful while staying honest about missing hardness layers.
  */
-export function collectDefenseScoreGaps(
+function collectGapsForFormat(
   input: DefenseScoreHonestyInput,
 ): readonly DefenseScoreGap[] {
   const gaps: DefenseScoreGap[] = [];
@@ -322,6 +328,22 @@ export function collectDefenseScoreGaps(
   }
 
   return Object.freeze(gaps);
+}
+
+export function collectDefenseScoreGaps(
+  input: DefenseScoreHonestyInput,
+): readonly DefenseScoreGap[] {
+  const formats =
+    input.detectedFormats !== undefined && input.detectedFormats.length > 0
+      ? [...new Set(input.detectedFormats)]
+      : [input.detectedFormat];
+  const byId = new Map<string, DefenseScoreGap>();
+  for (const detectedFormat of formats) {
+    for (const gap of collectGapsForFormat({ ...input, detectedFormat })) {
+      if (!byId.has(gap.id)) byId.set(gap.id, gap);
+    }
+  }
+  return Object.freeze([...byId.values()]);
 }
 
 /**

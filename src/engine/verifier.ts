@@ -713,6 +713,9 @@ export function verifyTarget(
   );
   const honesty = applyDefenseScoreHonesty(rawDefenseScore, {
     detectedFormat: afterAudit.detectedFormat,
+    ...(afterAudit.detectedFormats !== undefined
+      ? { detectedFormats: afterAudit.detectedFormats }
+      : {}),
     ...(sqliteTrapMode !== undefined ? { sqliteTrapMode } : {}),
     selfSealEnabled: effectiveSelfSealEnabled,
     sidecarEntangleEnabled: effectiveSidecarEntangleEnabled,
