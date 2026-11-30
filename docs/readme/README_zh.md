@@ -115,7 +115,7 @@ export default defineConfig({
 
 传统混淆器仅做标识符重命名（如 `_0x1a2b`），在大语言模型的控制流归纳能力面前形同虚设；而重型商业虚拟化壳则容易破坏跨平台构建并带来高昂的性能损耗。
 
-**BLA 3.x 将宿主 Agent 的源码级手术织入与 19+ 种格式原生护盾深度结合：**
+**BLA 3.x 将宿主 Agent 的源码级手术织入与 26种格式原生护盾深度结合：**
 
 ```mermaid
 flowchart LR
@@ -128,7 +128,7 @@ flowchart LR
     D --> E["bla_verify_weave"]
   end
   subgraph S3["阶段 3 · 多格式产物护盾"]
-    E --> F["bla_harden / bla_defend\n(19+ 格式护盾 + Self-Seal 自封印)"]
+    E --> F["bla_harden / bla_defend\n(26格式护盾 + Self-Seal 自封印)"]
   end
   subgraph S4["阶段 4 · 对抗与等价门禁"]
     F --> G["bla_verify\n(预算触发验证 + 100% 运行等价)"]

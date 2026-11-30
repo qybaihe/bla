@@ -179,6 +179,7 @@ describe("redteam:rea skip honesty", () => {
 
   it("keeps the Markdown red-team report compact even with huge WASM export arrays", async () => {
     const { readFileSync } = await import("node:fs");
+    // @ts-expect-error report.mjs ships no type declarations; typed by its runtime shape.
     const { buildReportDocument } = await import("../scripts/redteam/lib/report.mjs");
     const recorded = JSON.parse(readFileSync("docs/redteam/empirical-rea-validation.json", "utf8"));
     const md = buildReportDocument(recorded) as string;
