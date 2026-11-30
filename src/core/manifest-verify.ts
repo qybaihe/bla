@@ -1,5 +1,5 @@
 import { createHash, createPublicKey } from "node:crypto";
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { verifyManifestSignature } from "./manifest-signing.js";
 
@@ -9,6 +9,49 @@ import { verifyManifestSignature } from "./manifest-signing.js";
  * the read, so a multi-gigabyte file is never loaded).
  */
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+
+/** Read granularity for artifact hashing; verification must not load the artifact whole. */
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * SHA-256 of a protected artifact, read through one descriptor in fixed chunks.
+ *
+ * `lstat` rejects a final-component symlink (the standalone `bla-readonly`
+ * verifier applies the same rule), and the before/after `fstat` refuses an
+ * artifact that changed while it was being hashed, so the digest always
+ * describes the bytes that were actually observed.
+ */
+function hashArtifactBytesSync(absPath: string): string {
+  const linkStats = lstatSync(absPath, { throwIfNoEntry: false });
+  if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
+    throw new Error(`${absPath} is not a regular file (symlinks are not followed)`);
+  }
+  const fd = openSync(absPath, "r");
+  try {
+    const before = fstatSync(fd);
+    if (!before.isFile()) throw new Error(`${absPath} is not a regular file`);
+    const hash = createHash("sha256");
+    const chunk = Buffer.allocUnsafe(Math.min(HASH_CHUNK_BYTES, Math.max(1, before.size)));
+    let offset = 0;
+    for (;;) {
+      const read = readSync(fd, chunk, 0, chunk.length, offset);
+      if (read <= 0) break;
+      hash.update(chunk.subarray(0, read));
+      offset += read;
+    }
+    const after = fstatSync(fd);
+    if (
+      after.size !== before.size ||
+      offset !== before.size ||
+      after.mtimeMs !== before.mtimeMs
+    ) {
+      throw new Error("artifact changed while it was being hashed");
+    }
+    return hash.digest("hex");
+  } finally {
+    closeSync(fd);
+  }
+}
 
 export interface ManifestVerifyResult {
   /** Signature bytes (and artifact digest, when checked) are valid. */
@@ -198,19 +241,7 @@ export function verifyManifestFile(
       };
     }
     try {
-      const st = statSync(resolvedArtifactPath);
-      if (!st.isFile()) {
-        return {
-          ok: false,
-          signed: true,
-          pinned,
-          artifactVerified: false,
-          reason: `cannot read artifact: ${resolvedArtifactPath} is not a regular file`,
-        };
-      }
-      const actualSha = createHash("sha256")
-        .update(readFileSync(resolvedArtifactPath))
-        .digest("hex");
+      const actualSha = hashArtifactBytesSync(resolvedArtifactPath);
       if (actualSha !== expectedSha.toLowerCase()) {
         return {
           ok: false,
