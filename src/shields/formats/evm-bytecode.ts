@@ -147,8 +147,8 @@ const EIP_170_MAX_CODE_BYTES = 24_576;
 /**
  * Protects EVM contract bytecode by appending Solidity-compatible terminal
  * CBOR metadata packed with canary/diagnostic strings. Optional bankrupt
- * padding inserts JUMPDEST filler before the metadata (runtime-equivalent for
- * contracts that never fall through into the padding). Pass `enforceEip170Cap: true`
+ * padding inserts STOP filler before the metadata, so a fallthrough halts just
+ * like reaching the original end of code. Pass `enforceEip170Cap: true`
  * when deploying on networks that enforce the 24,576-byte EIP-170 runtime code ceiling.
  */
 export function protectEvmBytecodeBuffer(
@@ -201,14 +201,15 @@ export function protectEvmBytecodeBuffer(
       ? EIP_170_MAX_CODE_BYTES
       : REA_INTERNAL_LIMITS.EVM_INPUT_BYTES - 4096;
     const need = Math.max(0, target - base.length - metadata.length);
-    // 0x5b = JUMPDEST; inert when never jumped to (runtime-equivalent).
-    padding = Buffer.alloc(need, 0x5b);
+    // 0x00 = STOP: reaching the end of code already halts the EVM, so a
+    // fallthrough into the padding halts exactly like the original would.
+    padding = Buffer.alloc(need, 0x00);
   } else if (intensity === "maximum") {
     const rawNeed = 64 * 1024;
     const need = options.enforceEip170Cap
       ? Math.max(0, Math.min(rawNeed, EIP_170_MAX_CODE_BYTES - base.length - metadata.length))
       : rawNeed;
-    padding = Buffer.alloc(need, 0x5b);
+    padding = Buffer.alloc(need, 0x00);
   }
   // balanced stays lean: metadata only, no JUMPDEST padding.
 
