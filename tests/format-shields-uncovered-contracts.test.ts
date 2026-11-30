@@ -25,6 +25,7 @@ import {
 } from "../src/shields/formats/model.js";
 import { inspectPcapCapture, protectPcapCaptureBuffer } from "../src/shields/formats/pcap-capture.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
+import { hasManagedClrMetadata } from "../src/core/detector.js";
 import { UnsupportedDotnetManagedError } from "../src/shields/formats/dotnet-managed.js";
 import { buildPeFixture } from "./helpers/managed-pe.js";
 
@@ -142,6 +143,20 @@ describe("dotnet managed shield", () => {
     expect(() =>
       protectDotnetManagedBuffer(nativePe, { intensity: "balanced", seed: "dotnet-seed" }),
     ).toThrow(UnsupportedDotnetManagedError);
+  });
+
+  it("returns false instead of throwing RangeError on truncated PE headers", () => {
+    for (const sizeOfOptionalHeader of [0, 1, 2]) {
+      const truncated = Buffer.alloc(0x40 + 24 + sizeOfOptionalHeader, 0);
+      truncated.write("MZ", 0, "ascii");
+      truncated.writeUInt32LE(0x40, 0x3c);
+      truncated.write("PE\0\0", 0x40, "ascii");
+      truncated.writeUInt16LE(1, 0x46);
+      truncated.writeUInt16LE(sizeOfOptionalHeader, 0x54);
+      expect(() => hasManagedClrMetadata(truncated)).not.toThrow();
+      expect(hasManagedClrMetadata(truncated)).toBe(false);
+    }
+    expect(hasManagedClrMetadata(Buffer.from("MZ"))).toBe(false);
   });
 
   it("refuses a buffer that is not a managed CLR assembly instead of appending to it", () => {
