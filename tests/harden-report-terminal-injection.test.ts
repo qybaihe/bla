@@ -38,6 +38,7 @@ function hostileReport(): HardenProjectReport {
     dryRun: false,
     truncated: false,
     maxArtifacts: 100,
+    offset: 0,
     wouldOverwrite: [],
     discoveryReadErrors: [`unreadable${osc}:EACCES`],
     runId: "run-0000",
