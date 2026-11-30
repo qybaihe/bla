@@ -36,7 +36,17 @@ class AuditedLedger extends Ledger { constructor(tag) { super(); this.tag = tag;
 class LicenseError extends Error { constructor(msg) { super(msg); this.name = new.target.name; } }
 function verifyLicense(key) { if (typeof key !== 'string') throw new LicenseError('bad key'); return key.length === 4; }
 const formatTotal = (l) => 'total=' + l.total;
-module.exports = { Ledger, AuditedLedger, LicenseError, verifyLicense, formatTotal };
+function outerCaller() { return innerCallee(); }
+function innerCallee() {
+  return { self: arguments.callee.name, caller: innerCallee.caller ? innerCallee.caller.name : null };
+}
+const inferredFn = function () { return arguments.callee.name; };
+function reflectNames() {
+  const pair = outerCaller();
+  const iife = (function namedIife() { return arguments.callee.name; })();
+  return [pair.self, pair.caller, inferredFn(), iife];
+}
+module.exports = { Ledger, AuditedLedger, LicenseError, verifyLicense, formatTotal, reflectNames };
 `;
 const MOD_MJS = `export function verifyToken(t) { return t === 'ok'; }
 export class Session { constructor(id) { this.id = id; } }
@@ -64,6 +74,7 @@ console.log(JSON.stringify({
   formatted: m.formatTotal(a),
   error: [err.name, err.message, err instanceof m.LicenseError, err instanceof Error],
   exports: Object.keys(m).sort(),
+  sloppyReflection: m.reflectNames(),
 }));`;
 const ESM_PROBE = `import { api, Client } from './esm/index.mjs';
 const c = new Client();
@@ -112,7 +123,8 @@ describe.each(["stealth", "balanced", "maximum", "bankrupt"] as const)(
         verdict: true,
         formatted: "total=5",
         error: ["LicenseError", "bad key", true, true],
-        exports: ["AuditedLedger", "Ledger", "LicenseError", "formatTotal", "verifyLicense"],
+        exports: ["AuditedLedger", "Ledger", "LicenseError", "formatTotal", "reflectNames", "verifyLicense"],
+        sloppyReflection: ["innerCallee", "outerCaller", "inferredFn", "namedIife"],
       });
 
       const esm = node(out, ["--input-type=module", "-e", ESM_PROBE]);
