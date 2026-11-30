@@ -15,7 +15,7 @@ import type {
   ReaSemanticSimulationResult,
 } from "../core/types.js";
 import { unpackAsarBuffer } from "../shields/formats/asar.js";
-import { inspectWasmBinary, listWasmCustomSectionPayloads, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
+import { inspectWasmBinary, listWasmCustomSectionPayloads } from "../shields/formats/wasm.js";
 import {
   containsHoneySourceMap,
   isHoneySourceMapObject,
