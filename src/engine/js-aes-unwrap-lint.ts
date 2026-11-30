@@ -47,6 +47,8 @@ export interface JsAesUnwrapReport {
   readonly hasWrapKeyMaterial: boolean;
   readonly hasCreateCipherIv: boolean;
   readonly hasFixedSealedHdr: boolean;
+  /** True when the source exceeded the scan window and only its head was linted. */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -169,7 +171,8 @@ export function lintJsAesUnwrapSource(
   options: { readonly path?: string } = {},
 ): JsAesUnwrapReport {
   const pathLabel = options.path ?? "<memory>";
-  const text = source.length > MAX_SCAN_CHARS ? source.slice(0, MAX_SCAN_CHARS) : source;
+  const truncated = source.length > MAX_SCAN_CHARS;
+  const text = truncated ? source.slice(0, MAX_SCAN_CHARS) : source;
   const sha256Prefix = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
   const signals = detectSignals(text);
   const findings: JsAesUnwrapFinding[] = [];
@@ -247,9 +250,12 @@ export function lintJsAesUnwrapSource(
     hasWrapKeyMaterial: signals.hasWrapKeyMaterial,
     hasCreateCipherIv: signals.hasCreateCipherIv,
     hasFixedSealedHdr: signals.hasFixedSealedHdr,
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice:
       deduped.length === 0
-        ? "No JS AES wrap-key + create*iv + fixed-hdr sealed-blob unwrap footgun detected (heuristic)."
+        ? truncated
+          ? `No JS AES wrap-key + create*iv + fixed-hdr sealed-blob unwrap footgun detected in the first ${MAX_SCAN_CHARS} characters; the scan window was truncated and the rest of the source was not linted.`
+          : "No JS AES wrap-key + create*iv + fixed-hdr sealed-blob unwrap footgun detected (heuristic)."
         : shouldRefuseBankrupt
           ? "ERROR: JS holds recoverable AES wrap key + createDecipheriv/createCipheriv + fixed sealed hdr. Move unwrap out of JS or stop shipping key material; bankrupt refuses unless allowJsAesUnwrap / --allow-js-aes-unwrap / allow_js_aes_unwrap. Not white-box AES — defensive gate only."
           : "WARNING: Partial JS AES unwrap signals — avoid hex wrap keys and fixed hdr beacons next to create*iv for entitlement params.",
