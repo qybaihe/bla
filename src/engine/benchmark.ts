@@ -611,12 +611,30 @@ export async function runShowcaseBenchmark(
         "EnterpriseVault.Core.LicenseGuard\0VerifyOfflineLease\0",
         "utf8",
       );
-      const peClr = Buffer.alloc(160 + clrMetadataSym.length, 0);
+      const peClr = Buffer.alloc(0x400, 0);
       peClr.write("MZ", 0, "ascii");
-      peClr.writeUInt32LE(0x40, 0x3c);
-      peClr.write("PE\0\0", 0x40, "ascii");
-      peClr.write("BSJB", 96, "ascii");
-      clrMetadataSym.copy(peClr, 160);
+      peClr.writeUInt32LE(0x80, 0x3c);
+      peClr.write("PE\0\0", 0x80, "ascii");
+      peClr.writeUInt16LE(0x14c, 0x84);
+      peClr.writeUInt16LE(1, 0x86);
+      peClr.writeUInt16LE(0xe0, 0x94);
+      peClr.writeUInt16LE(0x10b, 0x98);
+      peClr.writeUInt32LE(16, 0x98 + 92);
+      peClr.writeUInt32LE(0x2000, 0x98 + 96 + 14 * 8);
+      peClr.writeUInt32LE(0x48, 0x98 + 96 + 14 * 8 + 4);
+      peClr.write(".text\0\0\0", 0x178, "latin1");
+      peClr.writeUInt32LE(0x200, 0x178 + 8);
+      peClr.writeUInt32LE(0x2000, 0x178 + 12);
+      peClr.writeUInt32LE(0x200, 0x178 + 16);
+      peClr.writeUInt32LE(0x200, 0x178 + 20);
+      peClr.writeUInt32LE(0x48, 0x200);
+      peClr.writeUInt16LE(2, 0x204);
+      peClr.writeUInt16LE(5, 0x206);
+      peClr.writeUInt32LE(0x2048, 0x208);
+      peClr.writeUInt32LE(0x40 + clrMetadataSym.length, 0x20c);
+      peClr.writeUInt32LE(0x01, 0x210);
+      peClr.write("BSJB", 0x248, "ascii");
+      clrMetadataSym.copy(peClr, 0x260);
       writeFileSync(dllPath, peClr);
       const res = protectTarget({ inputPath: dllPath, outputPath: outDllPath, intensity: "bankrupt", seed });
       const protDll = readFileSync(outDllPath);

@@ -1422,7 +1422,7 @@ export function auditTarget(targetPath: string): AuditReport {
       const pinvokeCount = pinvokeMatches ? pinvokeMatches.length : 0;
       const isProtected =
         hasMzHeader &&
-        text.includes("BLA_DOTNET_CLR_SHIELD_V1") &&
+        text.includes(`maxRepresentationBytes:`) &&
         pinvokeCount >= 8;
       const dotnetLimits: string[] = [];
       if (isProtected) {

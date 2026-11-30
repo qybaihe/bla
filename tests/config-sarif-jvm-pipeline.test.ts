@@ -90,7 +90,7 @@ describe("BLA Config, SARIF 2.1.0, JVM Bytecode & 22-Format Directory Pipeline",
       const nativeOut = join(dir, "NativeApp.shielded.exe");
       const nativeRes = protectTarget({ inputPath: nativePath, outputPath: nativeOut, intensity: "balanced", seed: "pe" });
       expect(nativeRes.detectedFormat).toBe("native-pe");
-      expect(nativeRes.counteredVectors).not.toContain("dotnet-managed-budget");
+      expect(nativeRes.counteredReaVectors).not.toContain("dotnet-managed-budget");
 
       // 4. Apple Binary PropertyList (bplist00)
       const bplistPath = join(dir, "Embedded.bin");

@@ -16,6 +16,7 @@ import { protectEvmBytecodeBuffer } from "../src/shields/formats/evm-bytecode.js
 import { UF2_BLOCK_BYTES, protectUf2FirmwareBuffer } from "../src/shields/formats/firmware-uf2.js";
 import { auditTarget } from "../src/engine/auditor.js";
 import { verifyTarget } from "../src/engine/verifier.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 const u32 = (n: number): Buffer => {
   const b = Buffer.alloc(4);
@@ -105,9 +106,7 @@ describe("parser shields fail closed on malformed input", () => {
     const ptx = "hello world   \n\n";
     expect(protectGpuPtxText(ptx, { intensity: "balanced" }).text.startsWith(ptx)).toBe(true);
 
-    // A managed-assembly fixture: `MZ` plus the CLR metadata root, the same shape
-    // the detector routes on.
-    const managed = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.from("BSJB", "ascii")]);
+    const managed = buildPeFixture({ managed: true });
     const out = protectDotnetManagedBuffer(managed, { intensity: "balanced" });
     expect(out.buffer.subarray(0, managed.length).equals(managed)).toBe(true);
   });
