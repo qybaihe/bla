@@ -242,6 +242,27 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
       ).toHaveLength(5);
     });
 
+    it("preserves unpacked entry integrity across unpack and repack round-trips", () => {
+      const content = Buffer.from("native-addon-bytes");
+      const expectedHash = createHash("sha256").update(content).digest("hex");
+      const readHeaderNode = (buf: Buffer) =>
+        JSON.parse(buf.subarray(16, 16 + buf.readUInt32LE(12)).toString("utf8"))
+          .files.bin.files["tool.node"];
+
+      const first = packAsarBuffer([
+        { relativePath: "bin/tool.node", content, unpacked: true, size: content.length },
+      ]);
+      expect(readHeaderNode(first).integrity.hash).toBe(expectedHash);
+
+      const once = unpackAsarBuffer(first, { allowUnpacked: true });
+      expect(once[0]?.integrity?.hash).toBe(expectedHash);
+      const second = packAsarBuffer(once);
+      expect(readHeaderNode(second).integrity).toEqual(readHeaderNode(first).integrity);
+
+      const third = packAsarBuffer(unpackAsarBuffer(second, { allowUnpacked: true }));
+      expect(readHeaderNode(third).integrity).toEqual(readHeaderNode(first).integrity);
+    });
+
     it("rejects invalid offsets (undefined, NaN, negative, non-numeric, out-of-bounds) and escaping symlinks with UnsupportedAsarError", () => {
       const payload = Buffer.from("hello world", "utf8");
 
