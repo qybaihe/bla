@@ -89,7 +89,7 @@ describe("walkBounded read-error surfacing", () => {
       onError: (path, error) => seen.push({ path, code: (error as NodeJS.ErrnoException).code }),
     });
     expect(files).toEqual([join(dir, "top.js")]);
-    expect(seen).toEqual([{ path: join(dir, "d1"), code: "EMAXDEPTH" }]);
+    expect(seen).toEqual([{ path: join(dir, "d1", "d2"), code: "EMAXDEPTH" }]);
   });
 
   it("surfaces deep build artifacts in discovery readErrors and refuses apply", () => {
