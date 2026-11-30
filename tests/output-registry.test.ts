@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,6 +74,22 @@ describe("registry of files BLA wrote", () => {
     // Another state root knows nothing.
     expect(isKnownBlaOutput(copy, tempDir("bla-registry-other-"))).toBe(false);
     expect(listKnownBlaOutputs(dir, { stateRoot })).toEqual(["copy.js"]);
+  });
+
+  it("rehashes a same-length rewrite even when its mtime is restored", () => {
+    const stateRoot = tempDir("bla-registry-state-");
+    const dir = tempDir("bla-registry-files-");
+    const file = join(dir, "out.js");
+    const timestamp = Math.floor(Date.now() / 1000) - 100;
+    writeFileSync(file, "AAAA", "utf8");
+    utimesSync(file, timestamp, timestamp);
+    registerBlaOutput(file, stateRoot);
+    expect(isKnownBlaOutput(file, stateRoot)).toBe(true);
+
+    writeFileSync(file, "BBBB", "utf8");
+    utimesSync(file, timestamp, timestamp);
+
+    expect(isKnownBlaOutput(file, stateRoot)).toBe(false);
   });
 
   it("never throws and never registers directories or missing paths", () => {
