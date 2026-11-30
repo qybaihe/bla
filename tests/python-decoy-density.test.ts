@@ -39,7 +39,9 @@ describe("Python decoy density + vocabulary diversification (WorkBuddy peel)", (
     const tarpit = generatePythonTarpit(prng, "balanced", chaff);
     expect(tarpit.code).toMatch(/^\w+ = \{"epoch":/m);
     expect(tarpit.code).toMatch(/\["warm"\]\s*=/);
-    expect(tarpit.code).toMatch(/hash\(\w+\.__name__\)/);
+    // Peer touch reads sibling decoy __name__s (PYTHONHASHSEED-independent sum(ord(...))).
+    expect(tarpit.code).toMatch(/\["peer"\][^\n]*\w+\.__name__/);
+    expect(tarpit.code).not.toMatch(/\bhash\(\w+\.__name__\)/);
     // At least two distinct body shapes (bytearray / nested _fold / window)
     const shapes = [
       /bytearray\(8\)/,
