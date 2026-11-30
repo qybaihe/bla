@@ -998,12 +998,12 @@ export function protectPythonSource(
           `    self_expected = ${JSON.stringify(SELF_DIGEST_PLACEHOLDER)}`,
           `    _ph = "~self-digest-" + "pending-finalize" + ("~" * 35)`,
           `    if self_expected == _ph:`,
-          `        return`,
+          `        return True`,
           `    if len(self_expected) != 64 or any(c not in "0123456789abcdef" for c in self_expected):`,
           `        raise RuntimeError("integrity check failed")`,
           `    _fp = globals().get("__file__")`,
           `    if type(_fp) is not type("") or not _fp or _fp.endswith((".pyc", ".pyo")):`,
-          `        return`,
+          `        return True`,
           `    _sha256 = None`,
           `    try:`,
           `        _sha256 = getattr(__import__("_hashlib"), "openssl_sha256", None)`,
@@ -1024,6 +1024,7 @@ export function protectPythonSource(
           `    _canon = _raw.replace(self_expected.encode("latin-1"), b"0" * 64)`,
           `    if _sha256(_canon).hexdigest() != self_expected:`,
           `        raise RuntimeError("integrity check failed")`,
+          `    return True`,
           `${selfSealFnName}()`,
         ].join("\n")
       : "";
@@ -1057,6 +1058,12 @@ export function protectPythonSource(
           `def ${decodeFnName}(_h="", _k=0):`,
           `    if type(${tarpit.sharedSlotName!}.get("warm")) is not type(0):`,
           `        raise RuntimeError("integrity check failed")`,
+          ...(selfSealFnName !== undefined
+            ? [
+                `    if ${selfSealFnName}() is not True:`,
+                `        raise RuntimeError("integrity check failed")`,
+              ]
+            : []),
           `    try:`,
           `        _b = bytes.fromhex(_h)`,
           `        return bytes((_v ^ (((${tarpit.stateVarName!} ^ _k) + _i * 73) & 255) for _i, _v in enumerate(_b))).decode("utf-8")`,

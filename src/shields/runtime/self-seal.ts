@@ -389,8 +389,13 @@ function emitMeasureFunction(
     lines.push(`      var _bf = (typeof process !== "undefined" && process && typeof process.getBuiltinModule === "function") ? process.getBuiltinModule("node:fs") : null;`);
     lines.push(`      var _rfKey = "read" + "FileSync";`);
     lines.push(`      var _nativeFs = _isElectron || !_bf || (_fs.openSync === _bf.openSync && _fs.readSync === _bf.readSync && _fs.fstatSync === _bf.fstatSync && _fs[_rfKey] === _bf[_rfKey]);`);
-    lines.push(`      if (!_nativeToStr || !_nativeFs) _tampered = true;`);
-    lines.push(`      envNote += (_nativeToStr && _nativeFs ? "N" : "T");`);
+    // `getBuiltinModule("node:fs")` returns the same mutable object, so a Proxy hook installed
+    // by an external ESM wrapper (which can clear execArgv/NODE_OPTIONS) aliases both sides.
+    lines.push(`      var _isProxy = null;`);
+    lines.push(`      try { var _ut = (typeof process !== "undefined" && process && typeof process.getBuiltinModule === "function") ? process.getBuiltinModule("node:util") : _req("node:util"); _isProxy = _ut && _ut.types && _ut.types.isProxy; } catch (_eu) {}`);
+    lines.push(`      var _proxyOk = !_isProxy || !/\\[native code\\]/.test(_fnToStr.call(_isProxy)) || (!_isProxy(_fs.openSync) && !_isProxy(_fs.readSync) && !_isProxy(_fs.fstatSync) && !_isProxy(_fs[_rfKey]));`);
+    lines.push(`      if (!_nativeToStr || !_nativeFs || !_proxyOk) _tampered = true;`);
+    lines.push(`      envNote += (_nativeToStr && _nativeFs && _proxyOk ? "N" : "T");`);
     lines.push(`      try { var _ins = _req("node:inspector"); if (_ins && typeof _ins.url === "function" && _ins.url()) { envNote += "I"; _tampered = true; } } catch (_ei) {}`);
     lines.push(hardFailOnSiblingMismatch
       ? `    } catch (_e3) { throw _e3; }`
