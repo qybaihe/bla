@@ -85,7 +85,7 @@ export interface HardenApplyReport {
   readonly added?: readonly string[];
   /** Project-relative files put back by `restore`. */
   readonly restored?: readonly string[];
-  /** Project-relative files `restore` deleted because apply had created them. */
+  /** Project-relative created files deleted by `restore` or dropped from state by a re-apply. */
   readonly removed?: readonly string[];
   /** Files `restore` left alone because they changed after the promotion. */
   readonly skippedModified?: readonly string[];
@@ -439,7 +439,13 @@ function restoreAppliedOriginalsLocked(
     const plan: { file: HardenApplyFileState; destination: string; backup?: string }[] = [];
     for (const file of state.files) {
       const destination = confinedPath(root, file.relativePath);
-      if (!fileAt(destination)) continue;
+      if (!fileAt(destination)) {
+        if (file.originalSha256 === null) continue;
+        const backup = confinedPath(originalsDir, file.relativePath);
+        requireBackup(backup, file.originalSha256);
+        plan.push({ file, destination, backup });
+        continue;
+      }
       const current = sha256OfFile(destination);
       if (current === file.originalSha256) continue;
       if (current !== file.hardenedSha256) {
@@ -582,6 +588,7 @@ export function applyHardenedOutputs(params: {
   const originalsDir = originalsDirectory(params.stateDirectory, generation);
   const rollbackDir = join(params.stateDirectory, `rollback-${generation}`);
   const entries: HardenApplyFileState[] = [];
+  const removed: string[] = [];
   const promoted: { destination: string; rollbackPath?: string }[] = [];
   let previousOriginals: string | undefined;
   try {
@@ -611,12 +618,21 @@ export function applyHardenedOutputs(params: {
       return { candidate, destination, rollbackPath };
     });
 
-    const carried = [...previousByPath.values()];
-    for (const file of carried) {
-      if (file.originalSha256 === null) continue;
+    const carried: HardenApplyFileState[] = [];
+    for (const file of previousByPath.values()) {
+      if (file.originalSha256 === null) {
+        const destination = confinedPath(projectRoot, file.relativePath);
+        if (fileAt(destination) && sha256OfFile(destination) === file.hardenedSha256) {
+          carried.push(file);
+        } else {
+          removed.push(file.relativePath);
+        }
+        continue;
+      }
       const previousBackup = confinedPath(previousOriginals!, file.relativePath);
       requireBackup(previousBackup, file.originalSha256);
       backupFile(previousBackup, confinedPath(originalsDir, file.relativePath));
+      carried.push(file);
     }
 
     for (const step of plan) {
@@ -666,6 +682,7 @@ export function applyHardenedOutputs(params: {
     ...(entries.some((e) => e.originalSha256 === null)
       ? { added: entries.filter((e) => e.originalSha256 === null).map((e) => e.relativePath) }
       : {}),
+    ...(removed.length > 0 ? { removed } : {}),
     backupDirectory: originalsDir,
   };
 }
