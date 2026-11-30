@@ -25,6 +25,8 @@ import {
 } from "../src/shields/formats/model.js";
 import { inspectPcapCapture, protectPcapCaptureBuffer } from "../src/shields/formats/pcap-capture.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
+import { UnsupportedDotnetManagedError } from "../src/shields/formats/dotnet-managed.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 /**
  * The shields below are reachable from `protectTarget` (`src/engine/protector.ts`)
@@ -124,20 +126,22 @@ describe("dotnet managed shield", () => {
     }
   });
 
-  it("appends its metadata without touching the original bytes", () => {
-    // `MZ` plus a CLR metadata root (`BSJB`) is what the detector routes on, and
-    // what the shield's own admission gate now requires.
-    const input = Buffer.concat([
-      Buffer.from([0x4d, 0x5a, 0x90, 0x00]),
-      Buffer.alloc(64, 7),
-      Buffer.from("BSJB", "ascii"),
-    ]);
+  it("appends its metadata without touching the original bytes or adding a BLA banner", () => {
+    const input = buildPeFixture({ managed: true });
     const result = protectDotnetManagedBuffer(input, {
       intensity: "balanced",
       seed: "dotnet-seed",
     });
     expect(result.buffer.subarray(0, input.length).equals(input)).toBe(true);
     expect(result.buffer.length).toBeGreaterThan(input.length);
+    expect(result.buffer.toString("latin1")).not.toContain("BLA_DOTNET_CLR_SHIELD_V1");
+  });
+
+  it("refuses a native PE whose .text happens to contain BSJB bytes", () => {
+    const nativePe = buildPeFixture({ managed: false });
+    expect(() =>
+      protectDotnetManagedBuffer(nativePe, { intensity: "balanced", seed: "dotnet-seed" }),
+    ).toThrow(UnsupportedDotnetManagedError);
   });
 
   it("refuses a buffer that is not a managed CLR assembly instead of appending to it", () => {
