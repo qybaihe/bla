@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,5 +74,34 @@ describe("esbuild plugin dependency skipping", () => {
     const result = await loadCallback()({ path: file });
 
     expect(result).toBeNull();
+  });
+
+  it("preserves import.meta ESM and CJS files whose comments mention export default", async () => {
+    const dir = createTempDir();
+    const load = loadCallback();
+
+    const esmFile = join(dir, "esm-entry.js");
+    writeFileSync(esmFile, 'console.log(typeof import.meta.url === "string" ? "esm-ok" : "bad");\n');
+    const esmRes = await load({ path: esmFile });
+    expect(esmRes).not.toBeNull();
+    const esmOut = join(dir, "esm-out.mjs");
+    writeFileSync(esmOut, esmRes!.contents);
+    const esmRun = spawnSync(process.execPath, [esmOut], { encoding: "utf8" });
+    expect(esmRun.status, esmRun.stderr).toBe(0);
+    expect(esmRun.stdout).toBe("esm-ok\n");
+
+    const cjsFile = join(dir, "cjs-entry.js");
+    writeFileSync(cjsFile, "/*\nexport default 1;\n*/\nmodule.exports = 42;\n");
+    const cjsRes = await load({ path: cjsFile });
+    expect(cjsRes).not.toBeNull();
+    const cjsOut = join(dir, "cjs-out.cjs");
+    writeFileSync(cjsOut, cjsRes!.contents);
+    const cjsRun = spawnSync(
+      process.execPath,
+      ["-e", `console.log(require(${JSON.stringify(cjsOut)}))`],
+      { encoding: "utf8" },
+    );
+    expect(cjsRun.status, cjsRun.stderr).toBe(0);
+    expect(cjsRun.stdout).toBe("42\n");
   });
 });

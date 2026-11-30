@@ -470,14 +470,6 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         const fs = await import("node:fs/promises");
         const source = await fs.readFile(args.path, "utf8");
         const loader = inferEsbuildLoader(args.path);
-        const pathCarrier = inferJsCarrierFromPath(args.path);
-        const sourceType: JsCarrierType =
-          pathCarrier === "script" &&
-          /(?:^|\n)\s*(?:import\s+(?:[\w*{]|["'])|export\s+(?:default\b|const\b|let\b|var\b|function\b|async\b|class\b|type\b|interface\b|enum\b|\{|\*))/m.test(
-            source,
-          )
-            ? "module"
-            : pathCarrier;
         const shieldedCode = shieldOrPassThrough(
           () =>
             transformJavaScriptWithBlaShield(source, {
@@ -485,7 +477,8 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
               seed: deriveSeedLabel(options.seed ?? "bla-esbuild", args.path),
               filename: args.path,
               loader,
-              sourceType,
+              // AST carrier detection under "auto" ignores comments and strings.
+              sourceType: inferJsCarrierFromPath(args.path),
             }),
           { fileName: args.path, failBuildOnError, onSkip: (f) => skips.note(f) },
         );
