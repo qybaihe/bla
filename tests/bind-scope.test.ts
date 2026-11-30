@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -175,5 +176,38 @@ describe("bind-scope (Direction-4 honest code lock)", () => {
     const content = (lint!.result as { structuredContent: { shouldRefuseBankrupt: boolean } })
       .structuredContent;
     expect(content.shouldRefuseBankrupt).toBe(false);
+  });
+
+  it("runs the expiration check before other statements on the use strict line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-bind-sameline-"));
+    const entry = join(dir, "index.cjs");
+    writeFileSync(entry, '#!/usr/bin/env node\n"use strict"; console.log("SIDE_EFFECT_RAN");\n');
+    const report = applyBindScope({
+      directory: dir,
+      entryPath: entry,
+      validUntil: "2000-01-01T00:00:00.000Z",
+    });
+    expect(report.status).toBe("ok");
+
+    const run = spawnSync(process.execPath, [entry], { encoding: "utf8" });
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("after validUntil");
+  });
+
+  it("preserves strict mode in a single-line use strict file without a newline", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-bind-nolb-"));
+    const entry = join(dir, "index.cjs");
+    writeFileSync(entry, '"use strict"; console.log(function () { return this === undefined; })();');
+    const report = applyBindScope({
+      directory: dir,
+      entryPath: entry,
+      validUntil: "2099-01-01T00:00:00.000Z",
+    });
+    expect(report.status).toBe("ok");
+
+    const run = spawnSync(process.execPath, [entry], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("true\n");
   });
 });
