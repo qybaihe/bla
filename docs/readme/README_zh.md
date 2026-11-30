@@ -54,7 +54,7 @@ AI 逆向代理（`REA` + 编程 Agent）可在单条命令内解包 `.asar`、�
 <td width="33%" valign="top">
 
 ### 🛡️ 接入 BLA（`bla harden .`）后
-REA 的默认分析流程直接撞上它自己的资源配额（`primitive-candidates > 256`、`ASAR > 16 MiB`、`WASM > Wabt 上限`、`SQLite 虚拟生成列陷阱`），陷入高拟真影子状态机，模型化估算 Token 消耗放大 **300×–2,800×**（基于 `token-estimator.ts` 内部成本模型）。这些配额大多可由调用方调高，含义见[实测结果](#真机对抗实测结果vs-真实-rea)。
+REA 的默认分析流程直接撞上它自己的资源配额（`primitive-candidates > 256`、`ASAR > 16 MiB`、`WASM > Wabt 上限`、`SQLite 虚拟生成列陷阱`），陷入高拟真影子状态机，16 项基准的模型化估算 Token 消耗放大 **105.6×–4,817.7×**（基于 `token-estimator.ts` 内部成本模型）。这些配额大多可由调用方调高，含义见[实测结果](#真机对抗实测结果vs-真实-rea)。
 
 </td>
 <td width="33%" valign="top">
@@ -146,6 +146,15 @@ flowchart LR
 
 ## 🔬 真机对抗实测结果（vs. 真实 REA）
 
+BLA 将评测证据明确划分为四个层级，避免把模型估算与真实进程测量混为一谈：
+
+| 证据层级 | 执行内容 | 测量指标 | 原始数据位置 |
+| :--- | :--- | :--- | :--- |
+| **1. 真实 REA 进程探针** | 直接调用真实 `morluto/rea`（`05be423`）分析 14 个格式样本（`npm run redteam:rea`） | 进程级预算超限 / 容量拒绝 / 脱敏结果 | [`docs/redteam/empirical-rea-validation.md`](../redteam/empirical-rea-validation.md) · [`.json`](../redteam/empirical-rea-validation.json) |
+| **2. 黑盒 Agent 红蓝对抗** | 独立编程 Agent 仅接触加固后产物（无源码、无密钥） | 静态密钥还原、授权绕过、运行时钩子逃逸与自动剥层（共两轮） | [下方红蓝对抗矩阵](#黑盒-agent-红蓝对抗实测) · PR [#345](https://github.com/qybaihe/bla/pull/345) |
+| **3. 真实 Shell Agent 独立实验** | 带 Shell 权限的 Agent 实测 BLA v3.6.0（[issue #319](https://github.com/qybaihe/bla/issues/319)） | 真实输入 Token 消耗与功能还原通过率 | [实测 Agent 基线](#真实-shell-agent-还原实验) |
+| **4. 确定性基准与工程开销** | `node dist/cli.js benchmark --json` + [`scripts/bench-harden.mjs`](../../scripts/bench-harden.mjs) | 暴露分下降、义务节点膨胀、模型化 REA 成本、功能等价、构建/运行时开销 | [16 项基准与工程开销](#-基准测试16-个目标产物) |
+
 以下数据来自在标准硬件上直接运行**真实 `morluto/rea`** 分析 BLA 加固产物的实测记录（`npm run redteam:rea`）。完整机器可读报告见 [`docs/redteam/empirical-rea-validation.md`](../redteam/empirical-rea-validation.md) / [`.json`](../redteam/empirical-rea-validation.json)。
 
 > **REA 的预算大多是调用方可以调高的默认值。** 截至 REA `05be423`（2026-11-17），这些上限是每次调用的入参或设置项，REA 自己的报错会告诉 Agent 该调哪一个（`asar.max_header_bytes` 最高 256 MiB、`max_interface_bytes` 最高 512 MiB、`max_chunks`、`semantic_precision`）。因此下表的 ❌ 表示 *REA 按默认配置运行时在此止步*：靠体积触发的诱饵只让攻击者多重试一次，并不能把 REA 挡在门外。最后一列标明哪些上限在 REA 中是写死的；**JavaScript 字符串**是唯一在调高预算后实测的一行。
@@ -168,30 +177,54 @@ flowchart LR
 | **Electron Fuses** | 50 KiB → 1.17 MiB | ❌ 预算超限拒绝 | `ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice` (>32) | 不能 — 固定 32 |
 | **Flutter 常量池** | 50 KiB → 1.17 MiB | ⚠️ 触发截断上限 | `MAX_POOL_URIS` / `MAX_POOL_TOKENS`（REA 输出被截断） | 能 — `uri_limit` / `token_limit` |
 
+### 黑盒 Agent 红蓝对抗实测
+
+测量时间：**2026-11-30**，BLA `main`（`37dddd4`，Node v24.22.3，macOS arm64）。我们构建了 3 个自有测试目标——3 文件 Node CJS 授权套件（`node-suite`）、ESM 加载器 + WASM 保险库（`wasm-vault`）、2 文件 Python 订阅门禁（`py-gate`）——以 `bankrupt` + `weaveDecoys: true` + `selfSeal: true` + `sidecarEntangle: true` + `apply: true` 加固，三者均通过 `bla verify`（防御分 **99 / 93 / 98**），且标准输出与退出码和原程序完全一致。
+
+**第一轮**派出 4 个仅接触加固产物的独立黑盒红队 Agent，全部成功还原密钥，并在保持行为一致的前提下去除了 **97.6%–99.98%** 的注入防护层。蓝方据此修复了 4 处结构性弱点（`ast-shield.ts`、`python.ts`、`self-seal.ts`、`wasm.ts`）。**第二轮**更换随机种子重新加固，并派出全新的黑盒 Agent 复测：
+
+| 攻击手段 | 第一轮（修复前） | 第二轮（修复后） |
+| :--- | :--- | :--- |
+| **JS 固定低 1 字节种子 / 修改高 24 位（8..31）** | 100% 还原 `whsec_…` / `vk_live_…` 密钥 | **已阻断** —— **0/24** 次还原成功，输出乱码或诱饵 URL |
+| **调试 / 预加载参数**（`--inspect`、`--import`、`--require`、`-r`、`NODE_OPTIONS`） | 在完整性检查前注入钩子 | **已阻断** —— 进程退出码 1（`integrity check failed`） |
+| **外部 ESM 包装模块注入 `fs` `Proxy` 钩子** | 绕过 `getBuiltinModule("node:fs")` 同一性检查 | **已阻断** —— 原生 `util.types.isProxy` 识别 `fs` 代理钩子 |
+| **Python 明文密钥 grep 与自校验/warm-up 剥离** | 明文读出 `sk_live_…`，剥层后照常运行 | **已阻断** —— 零明文残留；删除或打桩自校验 / warm-up 即失败关闭 |
+| **WASM 按 `bla.*` / `enclave.*` 段名前缀剥段** | 按前缀删掉 3.87 MB 防护段 | **已阻断** —— 种子派生普通段名；删段触发 sidecar 摘要不匹配 |
+| **单文件 / 兄弟文件直接篡改不重签** | 部分场景可绕过 | **已阻断** —— SHA-256 校验失败关闭（离线 `bla verify` 退出码 2） |
+| **完整静态常量折叠种子 + 带内无密钥 SHA-256 重签** | 剥除 **97.6%–99.98%** 防护字节 | **仍可突破（白盒天花板）** —— 带内盐与无密钥摘要可被攻击者重算 |
+
+> **诚实结论：** BLA 能阻断低成本的剥层、常规调试/预加载捷径和直接篡改，并迫使 REA 默认分析器进入预算受限状态。但它**不提供白盒密码学保密性**：愿意完整常量折叠运行时种子、重算带内无密钥 SHA-256 摘要、或用 `node -e` 在内存中钩住 `Module.prototype._compile` 的系统性攻击者，仍能剥离客户端防护层并还原业务逻辑。核心签名密钥与最高价值机密请始终保存在服务端。
+
+### 真实 Shell Agent 还原实验
+
+真实带 Shell 权限的编程 Agent 实际消耗是多少？[针对 BLA v3.6.0 的独立实验](https://github.com/qybaihe/bla/issues/319)（每目标 3 次运行，仅 Stage 1）测得：在通过默认分数门禁的 4 个目标上，基线调整后的输入 Token 中位数放大 **1.86×–3.58×**（第 5 个目标 SQLite 未过门禁，为 **1.18×**）；全部 15 次加固运行的还原结果均通过 **12/12 项功能检查**。
+
+这才是现实预期的校准基准：BLA 会显著增加侦察成本并降级默认静态分析，但如果核心机密随客户端一起发布，能力较强的 Shell Agent 仍能还原未受保护的业务不变量。下方 16 项表格中的模型化倍率描述的是 **REA 静态分析器预算**投影，而不是实际计费的 LLM Token 账单。
+
 ---
 
 ## 🛡️ 支持的产物格式与覆盖矩阵
 
-全部 19+ 种格式护盾均内置于 `bla-agents`，无需安装任何外部加壳器或编译器：
+全部 26 种格式护盾均内置于 `bla-agents`，无需安装任何外部加壳器或编译器：
 
-| 产物格式 | 蜜罐凭据 + 诊断诱饵 | 资源预算爆破 | 真机 REA 验证 | 说明 |
+| 产物格式 | 蜜罐凭据 + 诊断诱饵 | 资源预算爆破 | 验证层级 | 说明 |
 | :--- | :---: | :---: | :---: | :--- |
-| **JavaScript / TypeScript** | ✓ | ✓ 语义预算爆破 | **已验证** | 内置 Babel AST；AST 安全字符串加密；自封印校验 |
-| **Electron `.asar`** | ✓ | ✓ 16 MiB 头部爆破 | **已验证** | IPC 通道去字面量化 + Chromium Pickle 重打包 |
-| **Electron Fuses** | ✓ | ✓ >32 哨兵填充 | **已验证** | V1 Fuse 位加固 + 哨兵预算爆破 |
-| **WebAssembly (`.wasm`)** | ✓ 自定义段 | ✓ 导出符号诱饵 | **已验证** (Wabt) | 内置 LEB128 解析器，保持 `WebAssembly.validate` 通过 |
-| **SQLite (`.sqlite` / `.db`)** | ✓ 蜜罐表 + 虚拟列 | ✓ 生成列求值阻断 | **已验证** (Node 24) | 魔数精准校验；支持 `WITHOUT ROWID` 业务表 |
-| **Safetensors (`.safetensors`)** | ✓ 元数据诱饵 | ✓ JSON 嵌套 >32 层 | **已验证** | 兼容 HuggingFace 加载，张量数据零改动 |
-| **GGUF (`.gguf`)** | ✓ | ✓ 数组嵌套 >32 层 | **已验证** | 保持模型权重与 KV 张量完整 |
-| **Go buildinfo (ELF)** | ✓ | ✓ >1 MiB 构建信息 | **已验证**（格式拒绝） | 映射 ELF 节区注入 |
-| **Windows PE (`.exe` / `.dll`)** | ✓ | ✓ `.enclave` COFF 映射节区 + Fuse/Rust/Dart | **已验证** | 注入映射 `.enclave` 节区、x86-64 函数序言岛、MSVC RTTI 与 CodeView RSDS 调试记录 |
-| **Flutter / Dart Pool** | ✓ | ✓ URI/Token 阈值填充 | **已验证** | 快照魔数与工具链标识填充 |
-| **Erlang BEAM (`.beam`)** | ✓ | ✓ Chunk / Atom 填充 | **已验证** | 突破 64-chunk 预算上限 |
-| **EVM + Solidity 元数据** | ✓ | ✓ 逼近 4 MiB 上限 | **已验证** | CBOR 元数据与字节码致密化 |
-| **PCAP (`.pcap`)** | ✓ | ✓ REA 的 tshark 字段输出 >8 MiB（固定上限） | **已验证**（tshark 4.4.1） | 合成流量包与金丝雀凭据注入；bankrupt 下追加 DNS 应答洪泛 |
-| **Python (`.py` / `.pyc`)** | ✓ | ✓ | 设计支持 | 支持 CPython 3.7–3.14 字节码与源码保护 |
+| **JavaScript / TypeScript** | ✓ | ✓ 语义预算爆破 | **REA 实测 + 红蓝对抗** | 内置 Babel AST；32 位种子耦合字符串掩码；自封印校验 |
+| **Electron `.asar`** | ✓ | ✓ 16 MiB 头部爆破 | **REA 实测** | IPC 通道去字面量化 + Chromium Pickle 重打包 |
+| **Electron Fuses** | ✓ | ✓ >32 哨兵填充 | **REA 实测** | V1 Fuse 位加固 + 内嵌 ASAR 哈希校验 + 哨兵预算爆破 |
+| **WebAssembly (`.wasm`)** | ✓ 自定义段 | ✓ 导出符号诱饵 | **REA 实测 + 红蓝对抗** | 内置 LEB128 解析器；普通化段名；保持 `WebAssembly.validate` 通过 |
+| **SQLite (`.sqlite` / `.db`)** | ✓ 蜜罐表 + 虚拟列 | ✓ 生成列求值阻断 | **REA 实测** (Node 24) | 魔数精准校验；支持 `WITHOUT ROWID` 业务表 |
+| **Safetensors (`.safetensors`)** | ✓ 元数据诱饵 | ✓ JSON 嵌套 >32 层 | **REA 实测** | 兼容 HuggingFace 加载，张量数据零改动 |
+| **GGUF (`.gguf`)** | ✓ | ✓ 数组嵌套 >32 层 | **REA 实测** | 保持模型权重与 KV 张量完整 |
+| **Go buildinfo (ELF)** | ✓ | ✓ >1 MiB 构建信息 | **REA 实测**（格式拒绝） | 映射 ELF 节区注入 |
+| **Windows PE (`.exe` / `.dll`)** | ✓ | ✓ `.enclave` COFF 映射节区 + Fuse/Rust/Dart | 单元测试覆盖 | 注入映射 `.enclave` 节区、x86-64 函数序言岛、MSVC RTTI 与 CodeView RSDS 调试记录 |
+| **Flutter / Dart Pool** | ✓ | ✓ URI/Token 阈值填充 | **REA 实测**（投影截断） | 快照魔数与工具链标识填充 |
+| **Erlang BEAM (`.beam`)** | ✓ | ✓ Chunk / Atom 填充 | **REA 实测** | 突破 64-chunk 预算上限 |
+| **EVM + Solidity 元数据** | ✓ | ✓ 逼近 4 MiB 上限 | **REA 实测**（逼近上限） | CBOR 元数据与字节码致密化 |
+| **PCAP (`.pcap`)** | ✓ | ✓ REA 的 tshark 字段输出 >8 MiB（固定上限） | **REA 实测**（tshark 4.4.1） | 合成流量包与金丝雀凭据注入；bankrupt 下追加 DNS 应答洪泛 |
+| **Python (`.py` / `.pyc`)** | ✓ | ✓ AST 织入 + 字符串 XOR | 单元测试 + 红蓝对抗 | CPython 3.7–3.14 字节码与源码；CR/CRLF 归一化；实时自校验耦合 |
 | **NVIDIA PTX (`.ptx`)** | ✓ | 入口洪泛 | 基准测试验证 | GPU PTX 文本核函数洪泛 |
-| **DEX / IL2CPP / bplist / .NET / JVM / ZIP** | ✓ | 格式专属护盾 | 设计支持 | 自动重算 DEX SHA-1 与 Adler32 校验和 |
+| **DEX / IL2CPP / bplist / .NET / JVM / ZIP** | ✓ | 格式专属护盾 | 单元测试覆盖 | 自动重算 DEX SHA-1 与 Adler32；.NET 结构化 PE CLR 头准入校验 |
 
 ---
 
@@ -201,26 +234,47 @@ flowchart LR
 
 > **说明：** 下表中的 Token 与美元成本列为基于 `token-estimator.ts` 静态公式推导的**内部模型估算值**（用于横向对比不同格式下的义务节点膨胀倍率）；真实 `morluto/rea` 进程级预算爆破结果请参见上方[真机对抗实测结果](#真机对抗实测结果vs-真实-rea)。
 
-**汇总结果：** 模型估算 Token 消耗放大 **~1,293.6×** · 估算成本放大 **~600.3×** · **16/16 (100%)** 内置基准样本通过执行/查询/结构等价校验。
+**汇总结果（在 `main` `37dddd4` 上重测）：** 模型估算 Token 消耗放大 **~1,293.6×** · 估算成本放大 **~600.3×** · **16/16 (100%)** 内置基准样本通过执行/查询/结构等价校验。
 
-| 基准测试目标 | 未保护基线（估算） | BLA 加固后（估算） | Token 放大倍率 | 运行时等价 |
-| :--- | :--- | :--- | ---: | :---: |
-| **1. DX-Ball 声道平移计算 (`.js`)** | 84/100 · 4,800 tok · $0.20 | 2/100 · 15.2M tok · $238.02 · `LIMITED` | **3,172.7×** | ✅ 100% |
-| **2. Notion Electron 剪贴板桥 (`.asar`)** | 98/100 · 9,132 tok · $0.34 | 2/100 · 23.1M tok · $358.57 · `LIMITED` | **2,532.3×** | ✅ 100% |
-| **3. 企业级离线授权校验模块 (`.ts`)** | 87/100 · 4,800 tok · $0.20 | 2/100 · 15.2M tok · $238.02 · `LIMITED` | **3,172.7×** | ✅ 100% |
-| **4. NVIDIA PTX 计算核 (`.ptx`)** | 81/100 · 4,800 tok · $0.20 | 7/100 · 23.1M tok · $358.20 · `LIMITED` | **4,814×** | ✅ 100% |
-| **5. Erlang BEAM 模块 (`.beam`)** | 81/100 · 8,900 tok · $0.34 | 5/100 · 3.86M tok · $62.08 · `LIMITED` | **433.2×** | ✅ 100% |
-| **6. WebAssembly 密码学核 (`.wasm`)** | 81/100 · 4,800 tok · $0.20 | 6/100 · 1.83M tok · $30.23 · `LIMITED` | **381.5×** | ✅ 100% |
-| **7. 端侧 AI 权重文件 (`.safetensors`)** | 81/100 · 4,800 tok · $0.20 | 6/100 · 1.81M tok · $29.90 · `LIMITED` | **376.8×** | ✅ 100% |
-| **8. libpcap 网络抓包 (`.pcap`)** | 81/100 · 4,800 tok · $0.20 | 7/100 · 23.1M tok · $359.27 · `LIMITED` | **4,817.7×** | ✅ 100% |
-| **9. Android Dalvik 字节码 (`.dex`)** | 81/100 · 8,900 tok · $0.34 | 7/100 · 13.4M tok · $209.39 · `LIMITED` | **1,510.5×** | ✅ 100% |
-| **10. EVM Solidity 元数据 (`.bin`)** | 81/100 · 6,440 tok · $0.26 | 6/100 · 1.78M tok · $29.40 · `LIMITED` | **276.3×** | ✅ 100% |
-| **11. .NET 托管程序集 (`.dll`)** | 81/100 · 8,900 tok · $0.34 | 6/100 · 2.01M tok · $33.22 · `LIMITED` | **226.3×** | ✅ 100% |
-| **12. Apple 二进制属性表 (`.plist`)** | 81/100 · 6,440 tok · $0.26 | 8/100 · 1.79M tok · $29.54 · `LIMITED` | **277.6×** | ✅ 100% |
-| **13. SQLite 授权数据库 (`.sqlite`)** | 81/100 · 10,568 tok · $0.29 | 7/100 · 1.71M tok · $28.39 · `LIMITED` | **162.1×** | ✅ 100% |
-| **14. Native ELF64 二进制 (Rust/Go/Fuse/Dart)** | 81/100 · 35,222 tok · $0.73 | 2/100 · 3.72M tok · $60.03 · `LIMITED` | **105.6×** | ✅ 100% |
-| **15. JavaScript 授权字符串表 (`.js`)** | 81/100 · 4,964 tok · $0.19 | 2/100 · 23.1M tok · $358.71 · `LIMITED` | **4,658.5×** | ✅ 100% |
-| **16. GGUF 模型元数据 (`.gguf`)** | 81/100 · 4,800 tok · $0.20 | 8/100 · 1.65M tok · $27.39 · `LIMITED` | **344.4×** | ✅ 100% |
+| 基准测试目标 | 暴露分（前 → 后） | 义务节点（前 → 后） | 模型化 Token（前 → 后） | Token 放大倍率 | 运行时等价 |
+| :--- | :---: | :---: | :--- | ---: | :---: |
+| **1. DX-Ball 声道平移计算 (`.js`)** | 84 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 通过 |
+| **2. Notion Electron 剪贴板桥 (`.asar`)** | 98 → 2 | 9 → 1,310 | 9,132 → 23,125,000 | **2,532.3×** | ✅ 通过 |
+| **3. 企业级离线授权校验模块 (`.ts`)** | 87 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 通过 |
+| **4. WebAssembly 密码学核 (`.wasm`)** | 81 → 6 | 2 → 38 | 4,800 → 1,831,000 | **381.5×** | ✅ 通过 |
+| **5. Native ELF64 二进制 (Rust/Go/Fuse/Dart)** | 81 → 2 | 8 → 56 | 35,222 → 3,718,600 | **105.6×** | ✅ 通过 |
+| **6. SQLite 授权数据库 (`.sqlite`)** | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ 通过 |
+| **7. 端侧 AI 权重文件 (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ 通过 |
+| **8. Android Dalvik 字节码 (`.dex`)** | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ 通过 |
+| **9. Apple 二进制属性表 (`.plist`)** | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ 通过 |
+| **10. .NET 托管程序集 (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ 通过 |
+| **11. Erlang BEAM 模块 (`.beam`)** | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ 通过 |
+| **12. EVM Solidity 元数据 (`.bin`)** | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ 通过 |
+| **13. libpcap 网络抓包 (`.pcap`)** | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 通过 |
+| **14. NVIDIA PTX 计算核 (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ 通过 |
+| **15. JavaScript 授权字符串表 (`.js`)** | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ 通过 |
+| **16. GGUF 模型元数据 (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ 通过 |
+
+### 工程开销实测
+
+测量环境：`main`（`37dddd4`，Node v24.22.3，Apple M5 Pro / macOS arm64），21 模块 JavaScript 夹具（`dist/` 共 61,142 B 源码）。构建提速数据来自 PR [#344](https://github.com/qybaihe/bla/pull/344) 的同负载交替 A/B 测试（每侧 25 次计时）；运行时开销为每侧 9 次交替运行：
+
+| 指标 | 基线 | BLA 加固后 | 变化 / 倍率 | 说明 |
+| :--- | ---: | ---: | ---: | :--- |
+| **构建耗时 — `bankrupt`（p50）** | 2,169.73 ms（#344 前 `main`） | 1,381.48 ms | **−36.3%** | 全部运行输出 SHA-256 逐字节一致 |
+| **构建耗时 — `balanced`（p50）** | 981.79 ms（#344 前 `main`） | 628.92 ms | **−35.9%** | 全部运行输出 SHA-256 逐字节一致 |
+| **进程启动 + 执行 — `balanced`（p50）** | 52.5 ms（未加固） | 64.6 ms | **配对开销比 1.16×** | 短生命周期 CLI 一次性序言/解析开销约 12 ms |
+| **进程启动 + 执行 — `bankrupt`（p50）** | 52.5 ms（未加固） | 63.9 ms | **配对开销比 1.32×** | 一次性开销约 11 ms；长驻服务启动后即摊销 |
+| **加固产物体积（`bankrupt`）** | 61,142 B | 5,000,060 B | **81.8× 字节数** | 每模块注入完整影子堆、诱饵调用图与蜜罐 SourceMap |
+| **自动化验证规模** | — | **249 个测试文件 · 1,725+ 项测试** | **4 个 CI 目标全绿** | Ubuntu（Node 22.23.4 & 24）、macOS（Node 24）、Windows（Node 24）+ CrackMe v6–v9 |
+
+本地复现构建基准：
+
+```bash
+npm run build
+node scripts/bench-harden.mjs --intensity=bankrupt --runs=5
+node scripts/bench-harden.mjs --intensity=balanced --runs=5
+```
 
 ---
 
@@ -248,13 +302,13 @@ flowchart LR
 <details>
 <summary><strong>BLA 会影响软件运行速度或改变原有的运行结果吗？</strong></summary>
 
-不会。BLA 注入的静态分析预算守卫与扩展调用图均位于 $O(1)$ 数论不透明谓词（$7x^2 - 1 \neq y^2 \pmod 7$）保护的不可达分支或惰性节区内，不会在正常热路径上执行。全部 16 个基准测试目标均通过了 100% 输入/输出一致性校验。
+业务热循环不受影响：静态分析预算守卫与扩展调用图均位于 $O(1)$ 不透明谓词保护的不可达分支或惰性节区内，全部 16 个基准测试目标均通过 100% 输入/输出一致性校验。但短生命周期 CLI 进程需承担一次性的注入序言解析开销（21 模块 JS 夹具实测进程启动+执行为未加固的 **1.16×–1.32×**，约 11–12 ms，详见[工程开销实测](#工程开销实测)）。
 </details>
 
 <details>
 <summary><strong>保护文件时需要安装 Hopper、Ghidra、IDA 或 WABT 吗？</strong></summary>
 
-不需要。BLA 的全部 19+ 种格式处理模块均内置在 `bla-agents` 中，无外部工具依赖。
+不需要。BLA 的全部 26 种格式处理模块均内置在 `bla-agents` 中，无外部工具依赖。
 </details>
 
 <details>
@@ -269,7 +323,7 @@ flowchart LR
 
 - [⚖️ 免责声明 (DISCLAIMER.md)](../../DISCLAIMER.md)
 - [🚀 安装与 Agent 配置指南](../installation.md)
-- [🛠️ CLI 与 25 项 MCP 工具完整手册](../cli-and-mcp.md)
+- [🛠️ CLI 与 31 项 MCP 工具完整手册](../cli-and-mcp.md)
 - [🤖 一键式 Agent 闭环防御指南](../one-click-agent-defense.md)
 - [🧬 Weave-Decoy 源码织入说明](../weave-decoy-mcp.md)
 - [🔬 真机 REA 对抗验证报告](../redteam/empirical-rea-validation.md)

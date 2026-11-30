@@ -176,4 +176,15 @@ describe("redteam:rea skip honesty", () => {
     expect(payload.schema).toBe("bla-redteam-rea/v1");
     expect(payload.status).toBe("unverified");
   });
+
+  it("keeps the Markdown red-team report compact even with huge WASM export arrays", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { buildReportDocument } = await import("../scripts/redteam/lib/report.mjs");
+    const recorded = JSON.parse(readFileSync("docs/redteam/empirical-rea-validation.json", "utf8"));
+    const md = buildReportDocument(recorded) as string;
+    const lines = md.split("\n");
+    expect(Buffer.byteLength(md)).toBeLessThan(100_000);
+    expect(Math.max(...lines.map((l) => l.length))).toBeLessThan(2_000);
+    expect(md).toContain("more items (full list in .json)");
+  });
 });

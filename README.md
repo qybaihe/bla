@@ -54,7 +54,7 @@ AI reverse-engineering agents (`REA` + coding agents) unpack `.asar` archives, r
 <td width="33%" valign="top">
 
 ### 🛡️ With BLA (`bla harden .`)
-REA's default pass stops on its own resource budgets (`primitive-candidates > 256`, `ASAR > 16 MiB`, `WASM > Wabt cap`, `SQLite virtual trap`), follows realistic shadow state machines, and projects **300×–2,800× modeled token amplification** (`token-estimator.ts`). Most of those budgets can be raised by the caller — [what that means](#empirical-results-vs-real-rea).
+REA's default pass stops on its own resource budgets (`primitive-candidates > 256`, `ASAR > 16 MiB`, `WASM > Wabt cap`, `SQLite virtual trap`), follows realistic shadow state machines, and projects **105.6×–4,817.7× modeled token amplification** across the 16-target showcase (`token-estimator.ts`). Most of those budgets can be raised by the caller — [what that means](#empirical-results-vs-real-rea).
 
 </td>
 <td width="33%" valign="top">
@@ -146,9 +146,16 @@ flowchart LR
 
 ## 🔬 Empirical Results vs. Real REA
 
-These numbers come from running **real `morluto/rea`** against BLA-hardened samples on commodity hardware (`npm run redteam:rea`). Full machine-readable report: [`docs/redteam/empirical-rea-validation.md`](docs/redteam/empirical-rea-validation.md) / [`.json`](docs/redteam/empirical-rea-validation.json).
+BLA publishes four distinct tiers of evaluation evidence so modeled projections are never confused with live measurements:
 
-> **How to read this:** “Empirically verified” means the live REA analyzer path returned the listed budget / capacity / redaction failure in this environment. It is **not** a claim about Ghidra/Frida/LLDB/Rizin/JADX sessions we did not run here.
+| Tier | What runs | What it measures | Where the raw data lives |
+| :--- | :--- | :--- | :--- |
+| **1. Live REA probes** | Real `morluto/rea` (`05be423`) analyzers on 14 format samples (`npm run redteam:rea`) | Process-level budget / capacity / redaction outcomes | [`docs/redteam/empirical-rea-validation.md`](docs/redteam/empirical-rea-validation.md) · [`.json`](docs/redteam/empirical-rea-validation.json) |
+| **2. Black-box agent red team** | Independent coding agents given only hardened first-party artifacts (no source or secrets) | Static secret recovery, entitlement bypass, runtime-hook evasion, and automated layer stripping across 2 rounds | [Red-blue evaluation below](#tier-2-black-box-agent-red-blue-evaluation) · PR [#345](https://github.com/qybaihe/bla/pull/345) |
+| **3. Real shell-agent study** | Independent shell-enabled agent on BLA v3.6.0 ([issue #319](https://github.com/qybaihe/bla/issues/319)) | Actual agent input tokens and functional reconstruction rate | [Measured agent baseline](#tier-3-real-shell-agent-reconstruction-study) |
+| **4. Deterministic showcase & overhead** | `node dist/cli.js benchmark --json` + [`scripts/bench-harden.mjs`](scripts/bench-harden.mjs) | Per-target exposure drop, obligation growth, modeled REA cost, functional equivalence, build/runtime overhead | [16-target benchmark & overhead](#-benchmark-16-targets-internal-estimates) |
+
+> **How to read this:** “Empirically verified” means the live REA analyzer path returned the listed budget / capacity / redaction failure in this environment. It is **not** a claim about Ghidra/Frida/LLDB/Rizin/JADX sessions we did not run here, nor a claim of white-box cryptographic secrecy against a systematic human or agent attacker.
 
 > **Most of REA's budgets are defaults the caller can raise.** As of REA `05be423` (2026-11-17) its limits are per-call inputs or settings, and REA's own error tells the agent which one to raise (`asar.max_header_bytes` up to 256 MiB, `max_interface_bytes` up to 512 MiB, `max_chunks`, `semantic_precision`). A ❌ below therefore means *REA stops here as it runs by default*: a size-based plant costs an attacker one retry, it does not lock REA out. The last column says which limits REA keeps fixed, and **JavaScript strings** is the one row measured with the budgets raised.
 
@@ -181,6 +188,30 @@ npm run build && npm run redteam:rea
 
 `npm run verify:rea` checks BLA's catalogue of REA limits against the same checkout (74 checks at `05be423`) and says which of them are per-call defaults.
 
+### Tier 2: Black-Box Agent Red-Blue Evaluation
+
+Measured **2026-11-30** on BLA `main` (`37dddd4`, Node v24.22.3, macOS arm64). We built three first-party targets — a 3-file Node CJS entitlement suite (`node-suite`), an ESM loader + WASM vault (`wasm-vault`), and a 2-file Python subscription gate (`py-gate`) — hardened them at `bankrupt` with `weaveDecoys: true`, `selfSeal: true`, `sidecarEntangle: true`, and `apply: true`, and verified all three passed `bla verify` (scores **99 / 93 / 98**) with stdout and exit codes identical to the unhardened originals.
+
+**Round 1** dispatched four independent black-box red-team agents with access to the hardened outputs only. All four recovered the protected secrets and peeled **97.6%–99.98%** of the injected shield bytes while preserving behavior. Their reports isolated four structural weaknesses, which we fixed in `ast-shield.ts`, `python.ts`, `self-seal.ts`, and `wasm.ts`. **Round 2** re-hardened every target with fresh seeds and dispatched fresh black-box agents:
+
+| Attack vector | Round 1 (before fixes) | Round 2 (after fixes) |
+| :--- | :--- | :--- |
+| **JS low-byte seed pinning / high-bit (8..31) edits** | Recovered the `whsec_…` / `vk_live_…` secrets every time | **Blocked** — **0/24** recovery attempts succeeded; tampering yields garbage or decoy URLs |
+| **Debug / preload flags** (`--inspect`, `--import`, `--require`, `-r`, `NODE_OPTIONS`) | Preloaded hooks ran before BLA's integrity gate | **Blocked** — process exits 1 with `integrity check failed` |
+| **External ESM wrapper installing an `fs` `Proxy` hook** | Evaded `getBuiltinModule("node:fs")` identity check | **Blocked** — native `util.types.isProxy` detects hooked `fs` functions |
+| **Python plaintext secret grep & seal/warm-up stripping** | Read `sk_live_…` in cleartext; stripped file ran cleanly | **Blocked** — zero plaintext secrets; deleting or stubbing self-seal / warm-up fails closed |
+| **WASM `bla.*` / `enclave.*` custom-section prefix stripping** | Dropped 3.87 MB of shield sections by name prefix | **Blocked** — seed-derived mundane section names; removing sections trips the sidecar digest |
+| **Naive single-file / sibling tampering** | Partial bypass before sibling checks | **Blocked** — fail-closed SHA-256 mismatch (`bla verify` also exits 2 offline) |
+| **Full static seed constant-folding + unkeyed SHA-256 re-seal** | Peeled **97.6%–99.98%** of shield bytes | **Still succeeds (white-box ceiling)** — in-band salts and unkeyed digests are attacker-recomputable |
+
+> **Honest bottom line:** BLA blocks low-effort stripping, standard debug/preload shortcuts, and naive tampering, and forces REA's default analyzers into budget-limited examination. It **does not** provide white-box cryptographic secrecy: an attacker willing to constant-fold the intact runtime seed, recompute unkeyed in-band SHA-256 seals, or hook `Module.prototype._compile` in memory (`node -e`) can still peel the client-side layer and reconstruct business logic. Keep signing keys and crown-jewel secrets on a server you control.
+
+### Tier 3: Real Shell-Agent Reconstruction Study
+
+What did a real shell-capable coding agent actually spend? An [independent experiment on BLA v3.6.0](https://github.com/qybaihe/bla/issues/319) (3 runs per target, Stage 1 only) measured **1.86×–3.58×** baseline-adjusted median input tokens on the four targets that passed the default score gate (**1.18×** on the fifth, SQLite, which did not). The agent's reconstruction passed **12/12 functional checks in all 15 hardened runs**.
+
+That study is the right calibration for real-world expectations: BLA inflates recon cost and degrades default static analysis, but a capable shell-enabled agent can still reconstruct unprotected business invariants if the underlying secrets ship in the client. The modeled multipliers in the [16-target table](#-benchmark-16-targets-internal-estimates) describe REA's *static analyzer budget* projection, not metered LLM token bills.
+
 <details>
 <summary><strong>Designed-for paths not empirically run on this machine (click to expand)</strong></summary>
 
@@ -207,24 +238,24 @@ These shields exist in-tree and are covered by unit tests / catalog drift checks
 
 All 26 format shields are built directly into `bla-agents` with zero external packer dependencies:
 
-| Format | Canary + Diagnostic | Exhaustion / Budget Trip | Empirically vs. REA | Notes |
+| Format | Canary + Diagnostic | Exhaustion / Budget Trip | Verification Level | Notes |
 | :--- | :---: | :---: | :---: | :--- |
-| **JavaScript / TypeScript** | ✓ | ✓ semantic budgets | **verified** (in-process) | Babel AST; AST-safe string encryption; self-seal |
-| **Electron `.asar`** | ✓ | ✓ header 16 MiB | **verified** | IPC de-literalization + Pickle repackaging |
-| **Electron fuses** | ✓ | ✓ >32 sentinels | **verified** | V1 fuse hardening + sentinel flood |
-| **WebAssembly (`.wasm`)** | ✓ custom sections | ✓ export decoys → Wabt | **verified** (Wabt) | LEB128 parser; preserves `WebAssembly.validate` |
-| **SQLite (`.sqlite` / `.db`)** | ✓ honey + trap cols | ✓ column eval | **verified** (Node 24) | Magic-byte verified; supports `WITHOUT ROWID` |
-| **Safetensors (`.safetensors`)** | ✓ string metadata | ✓ JSON nesting >32 | **verified** | HuggingFace-loadable; tensor bytes preserved |
-| **GGUF (`.gguf`)** | ✓ | ✓ ARRAY nesting >32 | **verified** | Preserves model weights and KV tensors |
-| **Go buildinfo (ELF)** | ✓ | ✓ >1 MiB | **verified** (format rejection) | Mapped ELF section |
-| **Windows PE (`.exe` / `.dll`)** | ✓ | ✓ `.enclave` COFF section + fuses/rustc/Dart | **verified** | Mapped `.enclave` section, x86-64 ABI function islands, MSVC RTTI, CodeView RSDS PDB |
-| **Flutter / Dart pool** | ✓ | ✓ URI/token caps | **verified** (projected) | Snapshot magic & toolchain flood |
-| **Erlang BEAM (`.beam`)** | ✓ | ✓ chunks / atoms | **verified** | Exceeds 64-chunk budget |
-| **EVM + Solidity meta** | ✓ | ✓ → 4 MiB input | **verified** (approach) | CBOR metadata + bytecode densification |
-| **PCAP (`.pcap`)** | ✓ | ✓ REA's tshark field pass > 8 MiB (fixed) | **verified** (tshark 4.4.1) | Synthetic packet + canary injection; a DNS answer flood at bankrupt |
-| **Python (`.py` / `.pyc`)** | ✓ | ✓ | designed-for | CPython 3.7–3.14 marshal & AST support |
-| **NVIDIA PTX (`.ptx`)** | ✓ | entry flood | benchmark only | Kernel entry & canary flood |
-| **DEX / IL2CPP / bplist / .NET / JVM / ZIP** | ✓ | format-specific | designed-for | Recomputes DEX SHA-1 & Adler32 checksums |
+| **JavaScript / TypeScript** | ✓ | ✓ semantic budgets | **REA verified + red-teamed** | Babel AST; 32-bit seed-coupled string masking; self-seal |
+| **Electron `.asar`** | ✓ | ✓ header 16 MiB | **REA verified** | IPC de-literalization + Pickle repackaging |
+| **Electron fuses** | ✓ | ✓ >32 sentinels | **REA verified** | V1 fuse hardening + embedded ASAR hash check + sentinel flood |
+| **WebAssembly (`.wasm`)** | ✓ custom sections | ✓ export decoys → Wabt | **REA verified + red-teamed** | LEB128 parser; mundane section names; preserves `WebAssembly.validate` |
+| **SQLite (`.sqlite` / `.db`)** | ✓ honey + trap cols | ✓ column eval | **REA verified** (Node 24) | Magic-byte verified; supports `WITHOUT ROWID` |
+| **Safetensors (`.safetensors`)** | ✓ string metadata | ✓ JSON nesting >32 | **REA verified** | HuggingFace-loadable; tensor bytes preserved |
+| **GGUF (`.gguf`)** | ✓ | ✓ ARRAY nesting >32 | **REA verified** | Preserves model weights and KV tensors |
+| **Go buildinfo (ELF)** | ✓ | ✓ >1 MiB | **REA verified** (format rejection) | Mapped ELF section |
+| **Windows PE (`.exe` / `.dll`)** | ✓ | ✓ `.enclave` COFF section + fuses/rustc/Dart | Unit-tested (designed-for) | Mapped `.enclave` section, x86-64 ABI function islands, MSVC RTTI, CodeView RSDS PDB |
+| **Flutter / Dart pool** | ✓ | ✓ URI/token caps | **REA verified** (projected) | Snapshot magic & toolchain flood |
+| **Erlang BEAM (`.beam`)** | ✓ | ✓ chunks / atoms | **REA verified** | Exceeds 64-chunk budget |
+| **EVM + Solidity meta** | ✓ | ✓ → 4 MiB input | **REA verified** (approach) | CBOR metadata + bytecode densification |
+| **PCAP (`.pcap`)** | ✓ | ✓ REA's tshark field pass > 8 MiB (fixed) | **REA verified** (tshark 4.4.1) | Synthetic packet + canary injection; a DNS answer flood at bankrupt |
+| **Python (`.py` / `.pyc`)** | ✓ | ✓ AST weave + string XOR | Unit-tested + red-teamed | CPython 3.7–3.14 marshal & AST; CR/CRLF normalization; live self-seal coupling |
+| **NVIDIA PTX (`.ptx`)** | ✓ | entry flood | Benchmark only | Kernel entry & canary flood |
+| **DEX / IL2CPP / bplist / .NET / JVM / ZIP** | ✓ | format-specific | Unit-tested (designed-for) | Recomputes DEX SHA-1 & Adler32; structural PE CLR-header (.NET) admission |
 
 ---
 
@@ -236,30 +267,49 @@ Run `npx bla-agents benchmark` to execute the 16-target showcase locally:
 npx bla-agents benchmark
 ```
 
-> **Note:** Token and USD columns below are **internal estimates** derived from BLA's catalog of REA limits to illustrate relative amplification across formats — for actual process-level REA errors, see the [Empirical Results](#empirical-results-vs-real-rea) table above.
+> **Note:** Token and USD columns below are **internal estimates** derived from BLA's catalog of REA limits to illustrate relative amplification across formats — for actual process-level REA errors, see the [Empirical Results](#empirical-results-vs-real-rea) table above, and for metered shell-agent behavior see [Tier 3](#tier-3-real-shell-agent-reconstruction-study).
 
-**Aggregate Showcase Result (modeled):** **~1,293.6×** modeled token amplification · **~600.3×** modeled cost amplification · **16/16 bundled showcase targets** passed runtime-equivalence checks. Figures are internal estimator projections on the benchmark fixtures, not metered live agent billing.
+**Aggregate Showcase Result (modeled, re-measured on `main` `37dddd4`):** **~1,293.6×** modeled token amplification · **~600.3×** modeled cost amplification · **16/16 bundled showcase targets** passed runtime-equivalence checks. Figures are internal estimator projections on the benchmark fixtures, not metered live agent billing.
 
-**What did a shell-capable agent actually use?** An [independent experiment on BLA v3.6.0](https://github.com/qybaihe/bla/issues/319) reported **1.86×–3.58×** baseline-adjusted median input tokens on the four targets that passed the default score gate (**1.18×** on the fifth, SQLite, which did not). The agent's reconstruction passed all 12 functional checks in each of the 15 hardened runs. That measures one shell-enabled agent setup, three runs per target, and Stage 1 only. It is neither a calibration of the 16-target estimator nor a guarantee for other programs.
+| Target Artifact | Exposure Before → After | Obligation Nodes Before → After | Modeled Tokens (Before → After) | Token Multiplier | Runtime Equivalence |
+| :--- | :---: | :---: | :--- | ---: | :---: |
+| **DX-Ball sound-pan (`.js`)** | 84 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |
+| **Notion Electron clipboard (`.asar`)** | 98 → 2 | 9 → 1,310 | 9,132 → 23,125,000 | **2,532.3×** | ✅ Pass |
+| **Enterprise license validator (`.ts`)** | 87 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |
+| **WASM crypto kernel (`.wasm`)** | 81 → 6 | 2 → 38 | 4,800 → 1,831,000 | **381.5×** | ✅ Pass |
+| **Native ELF64 (Rust/Go/Fuse/Dart)** | 81 → 2 | 8 → 56 | 35,222 → 3,718,600 | **105.6×** | ✅ Pass |
+| **SQLite entitlement DB (`.sqlite`)** | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ Pass |
+| **Edge AI Safetensors (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Pass |
+| **Android Dalvik bytecode (`.dex`)** | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ Pass |
+| **Apple binary plist (`.plist`)** | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Pass |
+| **.NET managed assembly (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ Pass |
+| **Erlang BEAM module (`.beam`)** | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Pass |
+| **EVM Solidity metadata (`.bin`)** | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Pass |
+| **libpcap network capture (`.pcap`)** | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |
+| **NVIDIA PTX compute kernel (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ Pass |
+| **JavaScript entitlement string table (`.js`)** | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ Pass |
+| **GGUF model metadata (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ Pass |
 
-| Target Artifact | Unprotected Baseline (est.) | BLA Protected (est.) | Token Multiplier | Runtime Equivalence |
-| :--- | :--- | :--- | ---: | :---: |
-| **DX-Ball sound-pan (`.js`)** | 84/100 · 4,800 tok · $0.20 | 2/100 · 15.2M tok · $238.02 · `LIMITED` | **3,172.7×** | ✅ 100% |
-| **Notion Electron clipboard (`.asar`)** | 98/100 · 9,132 tok · $0.34 | 2/100 · 23.1M tok · $358.57 · `LIMITED` | **2,532.3×** | ✅ 100% |
-| **Enterprise license validator (`.ts`)** | 87/100 · 4,800 tok · $0.20 | 2/100 · 15.2M tok · $238.02 · `LIMITED` | **3,172.7×** | ✅ 100% |
-| **NVIDIA PTX compute kernel (`.ptx`)** | 81/100 · 4,800 tok · $0.20 | 7/100 · 23.1M tok · $358.20 · `LIMITED` | **4,814×** | ✅ 100% |
-| **Erlang BEAM module (`.beam`)** | 81/100 · 8,900 tok · $0.34 | 5/100 · 3.86M tok · $62.08 · `LIMITED` | **433.2×** | ✅ 100% |
-| **WASM crypto kernel (`.wasm`)** | 81/100 · 4,800 tok · $0.20 | 6/100 · 1.83M tok · $30.23 · `LIMITED` | **381.5×** | ✅ 100% |
-| **Edge AI Safetensors (`.safetensors`)** | 81/100 · 4,800 tok · $0.20 | 6/100 · 1.81M tok · $29.90 · `LIMITED` | **376.8×** | ✅ 100% |
-| **libpcap network capture (`.pcap`)** | 81/100 · 4,800 tok · $0.20 | 7/100 · 23.1M tok · $359.27 · `LIMITED` | **4,817.7×** | ✅ 100% |
-| **Android Dalvik bytecode (`.dex`)** | 81/100 · 8,900 tok · $0.34 | 7/100 · 13.4M tok · $209.39 · `LIMITED` | **1,510.5×** | ✅ 100% |
-| **EVM Solidity metadata (`.bin`)** | 81/100 · 6,440 tok · $0.26 | 6/100 · 1.78M tok · $29.40 · `LIMITED` | **276.3×** | ✅ 100% |
-| **.NET managed assembly (`.dll`)** | 81/100 · 8,900 tok · $0.34 | 6/100 · 2.01M tok · $33.22 · `LIMITED` | **226.3×** | ✅ 100% |
-| **Apple binary plist (`.plist`)** | 81/100 · 6,440 tok · $0.26 | 8/100 · 1.79M tok · $29.54 · `LIMITED` | **277.6×** | ✅ 100% |
-| **SQLite entitlement DB (`.sqlite`)** | 81/100 · 10,568 tok · $0.29 | 7/100 · 1.71M tok · $28.39 · `LIMITED` | **162.1×** | ✅ 100% |
-| **Native ELF64 (Rust/Go/Fuse/Dart)** | 81/100 · 35,222 tok · $0.73 | 2/100 · 3.72M tok · $60.03 · `LIMITED` | **105.6×** | ✅ 100% |
-| **JavaScript entitlement string table (`.js`)** | 81/100 · 4,964 tok · $0.19 | 2/100 · 23.1M tok · $358.71 · `LIMITED` | **4,658.5×** | ✅ 100% |
-| **GGUF model metadata (`.gguf`)** | 81/100 · 4,800 tok · $0.20 | 8/100 · 1.65M tok · $27.39 · `LIMITED` | **344.4×** | ✅ 100% |
+### Engineering Overhead (Measured)
+
+Measured on `main` (`37dddd4`, Node v24.22.3, Apple M5 Pro / macOS arm64) using a 21-module JavaScript fixture (61,142 B source across `dist/`). Build-time speedups come from the interleaved A/B benchmark in PR [#344](https://github.com/qybaihe/bla/pull/344) (25 timed runs per side, alternating `main` and PR under identical host load); runtime overhead uses 9 interleaved runs per side:
+
+| Metric | Baseline | BLA Hardened | Delta / Ratio | Notes |
+| :--- | ---: | ---: | ---: | :--- |
+| **Build wall time — `bankrupt` (p50)** | 2,169.73 ms (`main` pre-#344) | 1,381.48 ms | **−36.3%** | Byte-identical output SHA-256 across all runs |
+| **Build wall time — `balanced` (p50)** | 981.79 ms (`main` pre-#344) | 628.92 ms | **−35.9%** | Byte-identical output SHA-256 across all runs |
+| **Process startup + execution — `balanced` (p50)** | 52.5 ms (unhardened) | 64.6 ms | **1.16× paired ratio** | ≈12 ms one-time preamble/module-parse cost per short-lived CLI process |
+| **Process startup + execution — `bankrupt` (p50)** | 52.5 ms (unhardened) | 63.9 ms | **1.32× paired ratio** | ≈11 ms one-time preamble/module-parse cost; amortized in long-lived services |
+| **Emitted artifact size (`bankrupt`)** | 61,142 B | 5,000,060 B | **81.8× bytes** | Full shadow-heap, decoy labyrinth, and honey SourceMap suite per module |
+| **Automated verification scale** | — | **249 test files · 1,725+ tests** | **4 CI targets green** | Ubuntu (Node 22.23.4 & 24), macOS (Node 24), Windows (Node 24) + CrackMe v6–v9 |
+
+Reproduce the build benchmark locally:
+
+```bash
+npm run build
+node scripts/bench-harden.mjs --intensity=bankrupt --runs=5
+node scripts/bench-harden.mjs --intensity=balanced --runs=5
+```
 
 ---
 
@@ -296,7 +346,7 @@ Any coding agent supporting MCP or `SKILL.md` workflows. `npx bla-agents setup` 
 <details>
 <summary><strong>Does BLA slow down my app or change runtime output?</strong></summary>
 
-No on the hot path. Exhaustion graphs sit behind $O(1)$ number-theoretic opaque predicates, and binary/model/database decoys live in inert metadata or honey tables. Every benchmark target verifies 100% input/output equivalence against the original build.
+No on business-logic hot loops: exhaustion graphs sit behind $O(1)$ opaque predicates, and binary/model/database decoys live in inert metadata or honey tables. Every benchmark target verifies 100% input/output equivalence against the original build. A short-lived CLI process does pay a small one-time startup/parse cost for the injected preamble (measured **1.16×–1.32×** process startup on a 21-module JS fixture; see [Engineering Overhead](#engineering-overhead-measured)).
 </details>
 
 <details>

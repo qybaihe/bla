@@ -19,14 +19,39 @@ function outcomeLine(o) {
   return bits.join("; ");
 }
 
+const MAX_MD_VALUE_CHARS = 600;
+const MAX_MD_ARRAY_ITEMS = 8;
+
+/**
+ * Human-readable Markdown preview of a metric value. Large arrays (e.g. 251
+ * 12 KB WASM export names) and long strings are truncated so the Markdown
+ * report stays reviewable; the full untruncated values live in the `.json`.
+ */
+function truncateMdText(text, limit = MAX_MD_VALUE_CHARS) {
+  return text.length > limit
+    ? `${text.slice(0, limit)}… [truncated ${text.length - limit} chars; full value in .json]`
+    : text;
+}
+
+function previewMetricValue(value, depth = 0) {
+  if (Array.isArray(value)) {
+    const head = value.slice(0, MAX_MD_ARRAY_ITEMS).map((item) => previewMetricValue(item, depth + 1));
+    if (value.length > MAX_MD_ARRAY_ITEMS) {
+      head.push(`… +${value.length - MAX_MD_ARRAY_ITEMS} more items (full list in .json)`);
+    }
+    return `[${head.join(", ")}]`;
+  }
+  const limit = depth > 0 ? 120 : MAX_MD_VALUE_CHARS;
+  if (value !== null && typeof value === "object") {
+    return truncateMdText(JSON.stringify(value), limit);
+  }
+  return truncateMdText(String(value ?? "null"), limit);
+}
+
 function metricsBlock(metrics) {
   if (!metrics || Object.keys(metrics).length === 0) return "_no metrics_";
   return Object.entries(metrics)
-    .map(([k, v]) => {
-      const val =
-        typeof v === "object" ? JSON.stringify(v) : String(v ?? "null");
-      return `- \`${k}\`: ${val}`;
-    })
+    .map(([k, v]) => `- \`${k}\`: ${previewMetricValue(v)}`)
     .join("\n");
 }
 
