@@ -1915,6 +1915,12 @@ function withNextSteps(
 ): HardenProjectReport {
   const steps: string[] = [];
   const failed = report.artifacts.filter((a) => !a.success && a.error !== undefined);
+  const paged = report.truncated && report.nextOffset !== undefined;
+  if (paged && report.apply?.status !== "refused" && report.apply?.status !== "failed") {
+    steps.push(
+      `More targets exist beyond this page (offset ${report.offset}, maxArtifacts ${report.maxArtifacts}). Harden the next page by calling bla_harden with "offset": ${report.nextOffset} and "max_artifacts": ${report.maxArtifacts} (CLI: --offset ${report.nextOffset} --max-artifacts ${report.maxArtifacts}) and the same options, repeating until truncated is false. Do not ship until every page is hardened; apply refuses a truncated tree or a non-zero offset.`,
+    );
+  }
   if (report.apply?.status === "refused" || report.apply?.status === "failed") {
     steps.push(`apply did not promote anything: ${report.apply.reason ?? "see apply.reason"}`);
   }
@@ -1972,12 +1978,14 @@ function withNextSteps(
       `Not shipped yet: ${report.outputDirectory} is a partial mirror holding only the ${report.hardenedCount} hardened file(s). The build output is unchanged and still unprotected, and the mirror cannot run on its own (untouched assets are not copied into it).`,
     );
     steps.push(
-      allInBuildOutput
-        ? 'Promote it: call bla_harden again with "apply": true and "confirm_overwrite": true (CLI: bla harden . --apply). That overwrites the build output in place, keeps the originals outside the project, and is undone by "restore": true.'
-        : "Some hardened files are source files, so apply will not overwrite them. Copy the project to a staging directory and overlay the mirror on top before packaging; never replace your source with hardened output.",
+      paged
+        ? "Finish every page first (until truncated is false), then copy the project to a staging directory and overlay the hardened mirror on top before packaging. To promote in place with apply instead, re-run once with max_artifacts / --max-artifacts above the total artifact count and no offset."
+        : allInBuildOutput
+          ? 'Promote it: call bla_harden again with "apply": true and "confirm_overwrite": true (CLI: bla harden . --apply). That overwrites the build output in place, keeps the originals outside the project, and is undone by "restore": true.'
+          : "Some hardened files are source files, so apply will not overwrite them. Copy the project to a staging directory and overlay the mirror on top before packaging; never replace your source with hardened output.",
     );
     steps.push(
-      allInBuildOutput
+      allInBuildOutput && !paged
         ? "Then run the project's own tests or a smoke run against the promoted build before shipping — BLA checks structure, not your behaviour. If something breaks or a hot path is too slow: restore, then harden again at a lower intensity or with that one file in exclude, and say so."
         : "Then run the project's own tests or a smoke run against that staged copy before shipping — BLA checks structure, not your behaviour. If something breaks or a hot path is too slow: harden again at a lower intensity or with that one file in exclude, and say so.",
     );
@@ -4607,7 +4615,9 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
   }
   if (report.truncated) {
     lines.push(
-      `  ⚠ discovery truncated at ${report.maxArtifacts} artifacts; more targets exist (raise maxArtifacts or harden a narrower directory)`,
+      report.nextOffset !== undefined
+        ? `  ⚠ discovery truncated after offset ${report.offset} + ${report.maxArtifacts} artifacts; more targets exist (next page: --offset ${report.nextOffset} --max-artifacts ${report.maxArtifacts}, or harden a narrower directory)`
+        : `  ⚠ discovery truncated at ${report.maxArtifacts} artifacts; more targets exist (raise maxArtifacts or harden a narrower directory)`,
     );
   }
   if (report.discoveryReadErrors && report.discoveryReadErrors.length > 0) {

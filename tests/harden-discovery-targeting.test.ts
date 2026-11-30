@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isDevToolingFile } from "../src/core/dev-tooling.js";
-import { discoverHardenTargets, hardenProject } from "../src/engine/harden.js";
+import { discoverHardenTargets, formatHardenProjectReport, hardenProject } from "../src/engine/harden.js";
 
 /**
  * Discovery decides what `bla_harden` touches. Two mistakes are expensive:
@@ -97,6 +97,11 @@ describe("harden artifact paging", () => {
     expect(first.maxArtifacts).toBe(2);
     expect(first.offset).toBe(0);
     expect(first.nextOffset).toBe(2);
+    expect(first.nextSteps?.[0]).toContain('"offset": 2');
+    expect(first.nextSteps?.[0]).toContain("--offset 2 --max-artifacts 2");
+    expect(first.nextSteps?.join("\n")).toMatch(/Finish every page first/);
+    expect(first.nextSteps?.join("\n")).not.toMatch(/Promote it: call bla_harden again with "apply": true/);
+    expect(formatHardenProjectReport(first)).toContain("next page: --offset 2 --max-artifacts 2");
 
     // Pass the reported nextOffset back: the next page never repeats or drops a target.
     const second = page({ maxArtifacts: 2, offset: 2 });
@@ -111,6 +116,7 @@ describe("harden artifact paging", () => {
     expect(last.artifacts.map((a) => a.relativePath)).toEqual(["dist/asset-4.js"]);
     expect(last.truncated).toBe(false);
     expect(last.nextOffset).toBeUndefined();
+    expect(last.nextSteps?.join("\n")).not.toContain("--offset");
   }, 240000);
 });
 
