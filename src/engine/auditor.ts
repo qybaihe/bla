@@ -139,6 +139,7 @@ function analyzeJsSourceForAudit(
     }
 
     traverse(ast, {
+      noScope: true,
       enter() {
         visitedAstNodes++;
       },
