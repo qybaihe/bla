@@ -1,14 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
-import { verifySidecarTarget } from "../src/engine/verify-sidecar.js";
+import { MAX_SIDECAR_ENTRY_BYTES, verifySidecarTarget } from "../src/engine/verify-sidecar.js";
 import {
   BUN_SIDECAR_COMPANION_SUFFIX,
   bindBunSidecarEntanglement,
+  bindSqliteSidecarEntanglement,
   bindWasmSidecarEntanglement,
 } from "../src/shields/runtime/sidecar-entangle.js";
+import { buildSampleSqliteDatabase } from "../src/shields/formats/sqlite.js";
 
 /** Minimal WASM exporting compute_score(i32)->i32 = x*42+7 */
 function fixtureComputeScore(): Buffer {
@@ -37,6 +39,15 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function makeSparseFile(path: string, size: number): void {
+  const fd = openSync(path, "w");
+  try {
+    ftruncateSync(fd, size);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 describe("verifySidecarTarget", () => {
   it("reports an intact wasm binding as valid", () => {
@@ -96,6 +107,69 @@ describe("verifySidecarTarget", () => {
     const bad = verifySidecarTarget(join(dir, "app"));
     expect(bad.ok).toBe(false);
     expect(bad.reason).toMatch(/mismatch/);
+  });
+
+  it("refuses to read an entry past the verify ceiling instead of loading it whole", () => {
+    const dir = makeTempDir();
+    const huge = join(dir, "huge.wasm");
+    makeSparseFile(huge, MAX_SIDECAR_ENTRY_BYTES + 1);
+
+    const result = verifySidecarTarget(huge);
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("entry-too-large");
+    expect(result.reason).toContain(String(MAX_SIDECAR_ENTRY_BYTES));
+  });
+
+  it("refuses a sibling sidecar past the verify ceiling under marker policy (wasm/bun)", () => {
+    const dir = makeTempDir();
+    const bound = bindWasmSidecarEntanglement({
+      entryPath: "core.wasm",
+      sidecarPaths: ["sib.bin"],
+      seedTag: "verify-sibling-ceiling-wasm",
+      entryBytes: fixtureComputeScore(),
+      sidecarBytes: [new TextEncoder().encode("x")],
+    });
+    writeFileSync(join(dir, "core.wasm"), bound.bytes);
+    makeSparseFile(join(dir, "sib.bin"), MAX_SIDECAR_ENTRY_BYTES + 1);
+
+    const result = verifySidecarTarget(join(dir, "core.wasm"));
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("wasm-custom-section");
+    expect(result.reason).toContain(`sidecar sib.bin is ${MAX_SIDECAR_ENTRY_BYTES + 1} bytes`);
+    expect(result.reason).toContain(`${MAX_SIDECAR_ENTRY_BYTES}-byte offline-verify ceiling`);
+  });
+
+  it("refuses a sibling sidecar past the verify ceiling under fail policy (sqlite/pyc/gguf)", () => {
+    const dir = makeTempDir();
+    const bound = bindSqliteSidecarEntanglement({
+      entryPath: "cache.sqlite",
+      sidecarPaths: ["sib.bin"],
+      seedTag: "verify-sibling-ceiling-sqlite",
+      entryBytes: buildSampleSqliteDatabase(),
+      sidecarBytes: [Buffer.from("x")],
+    });
+    writeFileSync(join(dir, "cache.sqlite"), bound.bytes);
+    makeSparseFile(join(dir, "sib.bin"), MAX_SIDECAR_ENTRY_BYTES + 1);
+
+    const result = verifySidecarTarget(join(dir, "cache.sqlite"));
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("sqlite-schema-comment");
+    expect(result.reason).toContain("offline-verify ceiling");
+  });
+
+  it("refuses a bun companion note past the 8 MiB note ceiling", () => {
+    const dir = makeTempDir();
+    const entryBytes = Buffer.concat([
+      Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]),
+      Buffer.alloc(120, 0),
+    ]);
+    writeFileSync(join(dir, "app"), entryBytes);
+    makeSparseFile(join(dir, `app${BUN_SIDECAR_COMPANION_SUFFIX}`), 8 * 1024 * 1024 + 1);
+
+    const result = verifySidecarTarget(join(dir, "app"));
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("bun-companion-note");
+    expect(result.reason).toContain("companion note is 8388609 bytes");
   });
 
   it("labels formats without an offline verifier as runtime-only", () => {

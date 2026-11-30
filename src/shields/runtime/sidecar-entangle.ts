@@ -348,6 +348,14 @@ type SidecarPartsCollection =
   | { readonly ok: false; readonly reason: string };
 
 /**
+ * Ceiling on a single sibling sidecar read during offline verification. The
+ * verifiers hash every part in memory, so a small entry naming a multi-gigabyte
+ * sibling (a sparse file, a mistyped path) must fail closed instead of loading
+ * it whole.
+ */
+export const MAX_SIDECAR_VERIFY_PART_BYTES = 256 * 1024 * 1024;
+
+/**
  * Shared sidecar-part resolution for the `verify*Sidecar*` host checks.
  *
  * - `missingPolicy: "marker"` hashes a `missing:<label>` stand-in so the
@@ -389,6 +397,23 @@ function collectSidecarVerifyParts(options: {
       if (!existsSync(abs)) {
         if (options.missingPolicy === "fail") {
           return { ok: false, reason: `sidecar ${label} missing on disk` };
+        }
+        parts.push({
+          pathLabel: label,
+          bytes: new TextEncoder().encode(`missing:${label}`),
+        });
+        continue;
+      }
+      const st = statSync(abs);
+      if (st.isFile() && st.size > MAX_SIDECAR_VERIFY_PART_BYTES) {
+        return {
+          ok: false,
+          reason: `sidecar ${label} is ${st.size} bytes, above the ${MAX_SIDECAR_VERIFY_PART_BYTES}-byte offline-verify ceiling; refusing to read it whole`,
+        };
+      }
+      if (!st.isFile()) {
+        if (options.missingPolicy === "fail") {
+          return { ok: false, reason: `sidecar ${label} unreadable` };
         }
         parts.push({
           pathLabel: label,
