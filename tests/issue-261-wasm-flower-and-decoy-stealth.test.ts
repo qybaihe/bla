@@ -11,6 +11,7 @@ import { generateBpeTokenAmplifier } from "../src/shields/exhaustion/bpe-token-a
 import {
   createWasmCustomSection,
   injectWasmBytecodeFlowerInstructions,
+  parseWasmExportSectionPayload,
   protectWasmBinary,
 } from "../src/shields/formats/wasm.js";
 import { transformJavaScriptWithBlaShield } from "../src/shields/javascript/ast-shield.js";
@@ -140,6 +141,75 @@ describe("Issue #261: WASM Code-section flower bytecode injection", () => {
 
       expect(constZero()).toBe(42);
     }
+  });
+
+  it("targets arity-2 defined exports with decoy aliases when imports precede defined functions", async () => {
+    const typeSection = Buffer.from([
+      0x01, 0x0c, 0x02,
+      0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+      0x60, 0x01, 0x7e, 0x01, 0x7e,
+    ]);
+    const impLog = Buffer.from([0x03, ...Buffer.from("env"), 0x03, ...Buffer.from("log"), 0x00, 0x00]);
+    const impMem = Buffer.from([0x03, ...Buffer.from("env"), 0x03, ...Buffer.from("mem"), 0x02, 0x00, 0x01]);
+    const importBody = Buffer.concat([Buffer.from([0x02]), impLog, impMem]);
+    const importSection = Buffer.concat([Buffer.from([0x02, importBody.length]), importBody]);
+    const funcSection = Buffer.from([0x03, 0x03, 0x02, 0x00, 0x01]);
+    const expPair = Buffer.from([0x04, ...Buffer.from("pair"), 0x00, 0x01]);
+    const expSingle = Buffer.from([0x06, ...Buffer.from("single"), 0x00, 0x02]);
+    const exportBody = Buffer.concat([Buffer.from([0x02]), expPair, expSingle]);
+    const exportSection = Buffer.concat([Buffer.from([0x07, exportBody.length]), exportBody]);
+    const body0 = Buffer.from([0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b]);
+    const body1 = Buffer.from([0x00, 0x20, 0x00, 0x0b]);
+    const codeBody = Buffer.concat([
+      Buffer.from([0x02, body0.length]), body0,
+      Buffer.from([body1.length]), body1,
+    ]);
+    const codeSection = Buffer.concat([Buffer.from([0x0a, codeBody.length]), codeBody]);
+    const raw = Buffer.concat([
+      Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+      typeSection,
+      importSection,
+      funcSection,
+      exportSection,
+      codeSection,
+    ]);
+    expect(WebAssembly.validate(raw)).toBe(true);
+
+    const res = protectWasmBinary(raw, {
+      intensity: "bankrupt",
+      seed: "import-offset-arity",
+      preserveExports: ["pair", "single"],
+    });
+    let exportPayload: Buffer | undefined;
+    let offset = 8;
+    while (offset < res.buffer.length) {
+      const id = res.buffer[offset++]!;
+      let size = 0;
+      let shift = 0;
+      for (;;) {
+        const b = res.buffer[offset++]!;
+        size |= (b & 0x7f) << shift;
+        if ((b & 0x80) === 0) break;
+        shift += 7;
+      }
+      if (id === 7) {
+        exportPayload = res.buffer.subarray(offset, offset + size);
+        break;
+      }
+      offset += size;
+    }
+    const entries = parseWasmExportSectionPayload(exportPayload!);
+    const decoyIndices = new Set(
+      entries.filter((e) => e.name.startsWith("enclave_export_")).map((e) => e.index),
+    );
+    expect(decoyIndices.size).toBeGreaterThan(0);
+    expect([...decoyIndices]).toEqual([1]);
+
+    const { instance } = await WebAssembly.instantiate(res.buffer, {
+      env: { log: (a: number, b: number) => a - b, mem: new WebAssembly.Memory({ initial: 1 }) },
+    });
+    expect((instance.exports.pair as (a: number, b: number) => number)(3, 4)).toBe(7);
+    expect((instance.exports.single as (x: bigint) => bigint)(9n)).toBe(9n);
   });
 
   it("skips Code-section mutation safely when reloc.* custom sections exist or input is malformed", () => {
