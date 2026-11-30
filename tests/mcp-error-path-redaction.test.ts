@@ -47,7 +47,7 @@ describe("MCP error text path redaction", () => {
     const text = result.content.map((c) => c.text).join("\n");
     expect(text).not.toContain(realDir);
     expect(text).toBe(
-      `Unsupported or missing target path: <path>/${basename(dir)}/does-not-exist.js`,
+      `Unsupported or missing target path: ${join("<path>", basename(dir), "does-not-exist.js")}`,
     );
   });
 

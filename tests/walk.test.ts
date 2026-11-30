@@ -105,7 +105,7 @@ describe("walkBounded read-error surfacing", () => {
     );
 
     const discovery = discoverHardenTargets(dir, { maxArtifacts: 50 });
-    expect(discovery.artifacts.map((a) => a.relativePath)).toEqual([join("dist", "index.js")]);
+    expect(discovery.artifacts.map((a) => a.relativePath)).toEqual(["dist/index.js"]);
     expect(discovery.readErrors.some((e) => e.includes("EMAXDEPTH"))).toBe(true);
 
     const report = hardenProject({
