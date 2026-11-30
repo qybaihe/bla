@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,5 +37,21 @@ describe("directory audit completeness", () => {
 
     expect(report.unreadableFiles).toBeUndefined();
     expect(report.reaSimulation.parseStatus).toBe("complete");
+  });
+
+  it("keeps project-relative locations for same-named nested JavaScript files", () => {
+    const dir = scratch();
+    mkdirSync(join(dir, "a"));
+    mkdirSync(join(dir, "b"));
+    writeFileSync(join(dir, "a", "util.js"), "function alpha() { return 1; }\n", "utf8");
+    writeFileSync(join(dir, "b", "util.js"), "function beta() { return 2; }\n", "utf8");
+
+    const report = auditTarget(dir);
+    const locations = report.exposedItems
+      .filter((item) => item.kind === "function")
+      .map((item) => item.location)
+      .sort();
+
+    expect(locations).toEqual(["a/util.js:1", "b/util.js:1"]);
   });
 });

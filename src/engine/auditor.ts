@@ -668,7 +668,8 @@ function auditTargetUncached(targetPath: string): AuditReport {
       const content = readFileSync(f);
       byteSize += content.length;
       hash.update(content);
-      const sub = analyzeJsSourceForAudit(content.toString("utf8"), basename(f));
+      const fileLabel = relative(absPath, f).split(sep).join("/");
+      const sub = analyzeJsSourceForAudit(content.toString("utf8"), fileLabel);
       sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
       sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
       visitedAstNodes += sub.sim.visitedAstNodes;
