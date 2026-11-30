@@ -105,7 +105,9 @@ describe("parser shields fail closed on malformed input", () => {
     const ptx = "hello world   \n\n";
     expect(protectGpuPtxText(ptx, { intensity: "balanced" }).text.startsWith(ptx)).toBe(true);
 
-    const managed = Buffer.from([0x4d, 0x5a]);
+    // A managed-assembly fixture: `MZ` plus the CLR metadata root, the same shape
+    // the detector routes on.
+    const managed = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.from("BSJB", "ascii")]);
     const out = protectDotnetManagedBuffer(managed, { intensity: "balanced" });
     expect(out.buffer.subarray(0, managed.length).equals(managed)).toBe(true);
   });

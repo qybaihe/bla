@@ -21,6 +21,28 @@ export function isTypeScriptDeclarationPath(targetPath: string): boolean {
  * Format-aware detector that inspects both magic bytes and file extensions
  * to route targets accurately across all 26 artifact formats.
  */
+/**
+ * Bytes a format shield or the detector may inspect to recognise a PE image and
+ * its optional CLR metadata root.
+ */
+export const MANAGED_HEADER_SCAN_BYTES = 4096;
+
+const CLR_METADATA_ROOT = Buffer.from("BSJB", "ascii");
+
+/**
+ * `true` for a PE image (`MZ`) whose header slice carries the CLR metadata root
+ * (`BSJB`). The detector and the `dotnet-managed` shield share this one predicate
+ * so routing and the shield's own admission gate cannot drift apart.
+ */
+export function hasManagedClrMetadata(header: Buffer): boolean {
+  return (
+    header.length >= 2 &&
+    header[0] === 0x4d &&
+    header[1] === 0x5a &&
+    header.includes(CLR_METADATA_ROOT)
+  );
+}
+
 export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   let stats;
   try {
@@ -36,8 +58,8 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
 
   const ext = extname(targetPath).toLowerCase();
 
-  // Read up to 4096 header bytes for binary magic & CLR metadata inspection
-  let header = Buffer.alloc(Math.min(4096, stats.size));
+  // Read up to MANAGED_HEADER_SCAN_BYTES header bytes for binary magic & CLR metadata inspection
+  let header = Buffer.alloc(Math.min(MANAGED_HEADER_SCAN_BYTES, stats.size));
   if (header.length > 0) {
     const fd = openSync(targetPath, "r");
     try {
@@ -142,7 +164,7 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
 
   // 8. PE binary (`MZ`) or .NET Managed CLR assembly (contains `BSJB` metadata root)
   if (header.length >= 2 && header[0] === 0x4d && header[1] === 0x5a) {
-    if (header.includes(Buffer.from("BSJB", "ascii"))) {
+    if (hasManagedClrMetadata(header)) {
       return "dotnet-managed";
     }
     return "native-pe";
