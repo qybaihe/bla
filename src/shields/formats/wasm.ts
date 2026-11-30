@@ -337,6 +337,64 @@ function parseWasmFunctypeParamCounts(typeSectionPayload: Buffer): number[] {
   }
 }
 
+function skipWasmName(buf: Buffer, offset: number): number {
+  const { value: len, nextOffset } = decodeUnsignedLeb128(buf, offset);
+  const end = nextOffset + len;
+  if (end > buf.length) throw new Error("Truncated WASM name");
+  return end;
+}
+
+function skipWasmLimits(buf: Buffer, offset: number): number {
+  const flags = decodeUnsignedLeb128(buf, offset);
+  const min = decodeUnsignedLeb128(buf, flags.nextOffset);
+  return (flags.value & 0x01) !== 0
+    ? decodeUnsignedLeb128(buf, min.nextOffset).nextOffset
+    : min.nextOffset;
+}
+
+function skipWasmValType(buf: Buffer, offset: number): number {
+  const b = buf[offset];
+  if (b === undefined) throw new Error("Truncated WASM value type");
+  return b === 0x63 || b === 0x64
+    ? decodeUnsignedLeb128(buf, offset + 1).nextOffset
+    : offset + 1;
+}
+
+/** Type indices of imported functions in import order (function index space starts with imports). */
+function parseWasmImportedFuncTypeIndices(importSectionPayload: Buffer): number[] | null {
+  try {
+    const { value: count, nextOffset } = decodeUnsignedLeb128(importSectionPayload, 0);
+    let p = nextOffset;
+    const out: number[] = [];
+    for (let i = 0; i < count; i++) {
+      p = skipWasmName(importSectionPayload, p);
+      p = skipWasmName(importSectionPayload, p);
+      const kind = importSectionPayload[p++];
+      if (kind === 0x00) {
+        const typeIdx = decodeUnsignedLeb128(importSectionPayload, p);
+        out.push(typeIdx.value);
+        p = typeIdx.nextOffset;
+      } else if (kind === 0x01) {
+        p = skipWasmLimits(importSectionPayload, skipWasmValType(importSectionPayload, p));
+      } else if (kind === 0x02) {
+        p = skipWasmLimits(importSectionPayload, p);
+      } else if (kind === 0x03) {
+        p = skipWasmValType(importSectionPayload, p);
+        if (p >= importSectionPayload.length) return null;
+        p += 1; // mutability byte
+      } else if (kind === 0x04) {
+        p = decodeUnsignedLeb128(importSectionPayload, p + 1).nextOffset;
+      } else {
+        return null;
+      }
+      if (p > importSectionPayload.length) return null;
+    }
+    return p === importSectionPayload.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Parse WASM function-section → type indices per function index.
  */
@@ -380,6 +438,7 @@ function collectExportedFuncIndices(bytes: Buffer): number[] {
   }
   let offset = 8;
   let typeParamCounts: number[] | null = null;
+  let importedFuncTypeIndices: number[] | null = null;
   let funcTypeIndices: number[] | null = null;
   let exportEntries: WasmExportEntry[] | null = null;
   while (offset < bytes.length) {
@@ -392,6 +451,8 @@ function collectExportedFuncIndices(bytes: Buffer): number[] {
     const payload = bytes.subarray(nextOffset, sectionEnd);
     if (sectionId === 1) {
       typeParamCounts = parseWasmFunctypeParamCounts(payload);
+    } else if (sectionId === 2) {
+      importedFuncTypeIndices = parseWasmImportedFuncTypeIndices(payload);
     } else if (sectionId === 3) {
       funcTypeIndices = parseWasmFuncTypeIndices(payload);
     } else if (sectionId === 7) {
@@ -400,6 +461,7 @@ function collectExportedFuncIndices(bytes: Buffer): number[] {
     offset = sectionEnd;
   }
   if (!exportEntries) return [];
+  const importedFuncCount = importedFuncTypeIndices?.length ?? 0;
   const seen = new Set<number>();
   const all: number[] = [];
   const arity2: number[] = [];
@@ -408,11 +470,17 @@ function collectExportedFuncIndices(bytes: Buffer): number[] {
     if (seen.has(e.index)) continue;
     seen.add(e.index);
     all.push(e.index);
-    if (typeParamCounts && funcTypeIndices && e.index < funcTypeIndices.length) {
-      const typeIdx = funcTypeIndices[e.index]!;
-      if (typeIdx < typeParamCounts.length && typeParamCounts[typeIdx] === 2) {
-        arity2.push(e.index);
-      }
+    const typeIdx =
+      e.index < importedFuncCount
+        ? importedFuncTypeIndices![e.index]
+        : funcTypeIndices?.[e.index - importedFuncCount];
+    if (
+      typeParamCounts &&
+      typeIdx !== undefined &&
+      typeIdx < typeParamCounts.length &&
+      typeParamCounts[typeIdx] === 2
+    ) {
+      arity2.push(e.index);
     }
   }
   // Prefer host-visible arity-2 when available (round-12 alias budget hygiene).

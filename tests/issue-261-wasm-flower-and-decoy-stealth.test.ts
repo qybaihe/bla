@@ -205,7 +205,7 @@ describe("Issue #261: WASM Code-section flower bytecode injection", () => {
     expect(decoyIndices.size).toBeGreaterThan(0);
     expect([...decoyIndices]).toEqual([1]);
 
-    const { instance } = await WebAssembly.instantiate(res.buffer, {
+    const { instance } = await WebAssembly.instantiate(new Uint8Array(res.buffer), {
       env: { log: (a: number, b: number) => a - b, mem: new WebAssembly.Memory({ initial: 1 }) },
     });
     expect((instance.exports.pair as (a: number, b: number) => number)(3, 4)).toBe(7);
