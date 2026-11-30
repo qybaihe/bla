@@ -280,7 +280,8 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
     if (
       magicLE === 0xa1b2c3d4 ||
       magicLE === 0xa1b23c4d ||
-      magicLE === 0xd4c3b2a1
+      magicLE === 0xd4c3b2a1 ||
+      magicLE === 0x4d3cb2a1
     ) {
       return "pcap-capture";
     }
