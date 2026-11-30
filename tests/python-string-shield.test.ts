@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { protectPythonSource } from "../src/shields/formats/python.js";
 import { python3 } from "./helpers/python-interpreter.js";
 
@@ -12,11 +15,20 @@ const PY3 = (() => {
   }
 })();
 
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
 function runPy(code: string): string {
-  return execFileSync(python3(), ["-c", code], {
+  const dir = mkdtempSync(join(tmpdir(), "bla-py-str-"));
+  dirs.push(dir);
+  const file = join(dir, "prog.py");
+  writeFileSync(file, code, "utf8");
+  return execFileSync(python3(), [file], {
     encoding: "utf8",
     env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-  });
+  }).replace(/\r\n/g, "\n");
 }
 
 const SOURCE = `"""Module docstring stays visible."""
@@ -50,6 +62,19 @@ describe.skipIf(!PY3)("Python customer string encryption at maximum/bankrupt", (
     expect(out.code).not.toContain("sk_live_internal_test_9d4e77a2");
     expect(out.code).not.toContain("internal-settlement.test/v4/hook");
     expect(out.code).toContain("Function docstring must stay intact.");
+    expect(runPy(out.code)).toBe(expected);
+  });
+
+  it("normalizes CRLF inside multi-line literals like CPython's universal newlines", () => {
+    const crlfSource = 'SECRET = """line one\r\nline two\rline three"""\r\nprint(repr(SECRET))\r\n';
+    const expected = runPy(crlfSource);
+    expect(expected).toBe("'line one\\nline two\\nline three'\n");
+    const out = protectPythonSource(crlfSource, {
+      intensity: "bankrupt",
+      seed: "py-string-crlf",
+      weaveDecoys: true,
+    });
+    expect(out.code).not.toContain("line one");
     expect(runPy(out.code)).toBe(expected);
   });
 

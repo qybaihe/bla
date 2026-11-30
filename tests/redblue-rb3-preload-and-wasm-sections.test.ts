@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditTarget } from "../src/engine/auditor.js";
 import { protectTarget } from "../src/engine/protector.js";
@@ -45,7 +46,7 @@ describe("RB-3: preload flag detection and WASM custom-section fingerprint remov
     writeFileSync(cjsHook, 'const fs = require("node:fs");\nfs.readFileSync = new Proxy(fs.readFileSync, { apply(t, self, a) { return Reflect.apply(t, self, a); } });\n');
 
     for (const args of [
-      ["--import", esmHook, output],
+      ["--import", pathToFileURL(esmHook).href, output],
       ["--require", cjsHook, output],
     ]) {
       const run = spawnSync(process.execPath, args, { encoding: "utf8", env: cleanEnv });

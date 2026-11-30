@@ -80,5 +80,5 @@ function runPyText(code: string, dir: string): string {
   return execFileSync(python3(), [p], {
     encoding: "utf8",
     env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-  });
+  }).replace(/\r\n/g, "\n");
 }
