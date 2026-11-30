@@ -953,7 +953,7 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
           embedElectronFuse: true,
           asarIntegrityJson: buildAsarIntegrityJson(asarHash),
         });
-        const wire = [
+        const wire: number[] = [
           ELECTRON_FUSE_STATE.ENABLED,
           ELECTRON_FUSE_STATE.DISABLED,
           ELECTRON_FUSE_STATE.ENABLED,

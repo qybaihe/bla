@@ -344,13 +344,20 @@ export function hardenAndOverflowElectronFuses(
 
   if (inspection.status === "verified" && inspection.realFuseOffset >= 0) {
     const wireStart =
-      inspection.realFuseOffset + ELECTRON_FUSE_SENTINEL_BYTES.length;
-    bytes[wireStart + 2 + 0] = ELECTRON_FUSE_STATE.DISABLED;
-    bytes[wireStart + 2 + 1] = ELECTRON_FUSE_STATE.ENABLED;
-    bytes[wireStart + 2 + 2] = ELECTRON_FUSE_STATE.DISABLED;
-    bytes[wireStart + 2 + 3] = ELECTRON_FUSE_STATE.DISABLED;
-    bytes[wireStart + 2 + 4] = ELECTRON_FUSE_STATE.ENABLED;
-    bytes[wireStart + 2 + 5] = ELECTRON_FUSE_STATE.ENABLED;
+      inspection.realFuseOffset + ELECTRON_FUSE_SENTINEL_BYTES.length + 2;
+    const desiredBytes = [
+      ELECTRON_FUSE_STATE.DISABLED,
+      ELECTRON_FUSE_STATE.ENABLED,
+      ELECTRON_FUSE_STATE.DISABLED,
+      ELECTRON_FUSE_STATE.DISABLED,
+      ELECTRON_FUSE_STATE.ENABLED,
+      ELECTRON_FUSE_STATE.ENABLED,
+    ] as const;
+    for (let i = 0; i < desiredBytes.length; i++) {
+      if (bytes[wireStart + i] !== ELECTRON_FUSE_STATE.REMOVED) {
+        bytes[wireStart + i] = desiredBytes[i]!;
+      }
+    }
     patchedInPlaceCount = 1;
   }
 
@@ -365,6 +372,142 @@ export function hardenAndOverflowElectronFuses(
     decoySentinelsBuffer,
     decoySentinelsInjected: decoyCount,
   };
+}
+
+const ASAR_INTEGRITY_ALGORITHM_KEY = Buffer.from('"algorithm"', "ascii");
+const ASAR_INTEGRITY_SHA256 = Buffer.from('"SHA256"', "ascii");
+const MAX_ASAR_INTEGRITY_JSON_BYTES = 1024 * 1024;
+const MAX_ASAR_INTEGRITY_CANDIDATES = 256;
+const SHA256_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
+
+interface EmbeddedAsarIntegrityBlock {
+  readonly algorithm: "SHA256";
+  readonly hash: string;
+  readonly blockSize: 4194304;
+  readonly blocks: readonly string[];
+}
+
+function isJsonWhitespace(byte: number): boolean {
+  return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
+}
+
+function skipJsonWhitespace(bytes: Buffer, from: number): number {
+  let i = from;
+  while (i < bytes.length && isJsonWhitespace(bytes[i]!)) i++;
+  return i;
+}
+
+function findIntegrityObjectStart(bytes: Buffer, marker: number): number {
+  const minStart = Math.max(0, marker - MAX_ASAR_INTEGRITY_JSON_BYTES);
+  for (let i = marker - 1; i >= minStart; i--) {
+    const b = bytes[i]!;
+    if (b === 0x7b) return i;
+    if (
+      !isJsonWhitespace(b) &&
+      b !== 0x22 &&
+      b !== 0x2c &&
+      b !== 0x3a &&
+      b !== 0x5b &&
+      b !== 0x5d &&
+      !(b >= 0x30 && b <= 0x39) &&
+      !(b >= 0x41 && b <= 0x5a) &&
+      !(b >= 0x61 && b <= 0x7a)
+    ) {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+function findJsonObjectEnd(bytes: Buffer, objStart: number): number {
+  const maxEnd = Math.min(
+    bytes.length,
+    objStart + MAX_ASAR_INTEGRITY_JSON_BYTES,
+  );
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = objStart; i < maxEnd; i++) {
+    const b = bytes[i]!;
+    if (b === 0x00) return -1;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (b === 0x5c) escaped = true;
+      else if (b === 0x22) inString = false;
+    } else if (b === 0x22) {
+      inString = true;
+    } else if (b === 0x7b) {
+      depth++;
+    } else if (b === 0x7d && --depth === 0) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+function isEmbeddedAsarIntegrityBlock(
+  value: unknown,
+): value is EmbeddedAsarIntegrityBlock {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    record.algorithm === "SHA256" &&
+    typeof record.hash === "string" &&
+    SHA256_HEX_PATTERN.test(record.hash) &&
+    record.blockSize === 4194304 &&
+    Array.isArray(record.blocks) &&
+    record.blocks.every(
+      (block) => typeof block === "string" && SHA256_HEX_PATTERN.test(block),
+    )
+  );
+}
+
+function hasMatchingEmbeddedAsarIntegrity(
+  bytes: Buffer,
+  expectedHash: string,
+): boolean {
+  let searchFrom = 0;
+  for (
+    let candidates = 0;
+    candidates < MAX_ASAR_INTEGRITY_CANDIDATES;
+    candidates++
+  ) {
+    const marker = bytes.indexOf(ASAR_INTEGRITY_ALGORITHM_KEY, searchFrom);
+    if (marker < 0) return false;
+    searchFrom = marker + ASAR_INTEGRITY_ALGORITHM_KEY.length;
+
+    let cursor = skipJsonWhitespace(bytes, searchFrom);
+    if (bytes[cursor] !== 0x3a) continue;
+    cursor = skipJsonWhitespace(bytes, cursor + 1);
+    if (
+      !bytes
+        .subarray(cursor, cursor + ASAR_INTEGRITY_SHA256.length)
+        .equals(ASAR_INTEGRITY_SHA256)
+    ) {
+      continue;
+    }
+
+    const objStart = findIntegrityObjectStart(bytes, marker);
+    if (objStart < 0) continue;
+    const objEnd = findJsonObjectEnd(bytes, objStart);
+    if (objEnd < 0) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bytes.toString("utf8", objStart, objEnd));
+    } catch {
+      continue;
+    }
+    if (
+      isEmbeddedAsarIntegrityBlock(parsed) &&
+      parsed.hash.toLowerCase() === expectedHash
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -424,6 +567,17 @@ export function hardenElectronFusesWithContext(
   ) {
     throw new UnsupportedElectronFuseContextError(
       "Cannot enable EnableEmbeddedAsarIntegrityValidation or OnlyLoadAppFromAsar without verified embedded ASAR integrity metadata (hasEmbeddedAsarIntegrity=true and 64-hex SHA-256 asarHeaderHash)",
+    );
+  }
+
+  if (
+    !hasMatchingEmbeddedAsarIntegrity(
+      bytes,
+      context.asarHeaderHash.toLowerCase(),
+    )
+  ) {
+    throw new UnsupportedElectronFuseContextError(
+      "Cannot enable EnableEmbeddedAsarIntegrityValidation or OnlyLoadAppFromAsar: no embedded ASAR integrity block in the executable matches asarHeaderHash",
     );
   }
 
@@ -489,11 +643,21 @@ export function hardenElectronFusesWithContext(
   const mutatedNames: ElectronFuseName[] = [];
 
   for (const item of desiredPlan) {
-    const currentByte = working[wireStart + 2 + item.index]!;
-    const fromVal = decodeFuseByte(currentByte);
+    const currentByte = bytes[wireStart + 2 + item.index]!;
+    if (currentByte === ELECTRON_FUSE_STATE.REMOVED) {
+      if (item.index === 4 || item.index === 5) {
+        throw new UnsupportedElectronFuseContextError(
+          `Cannot enforce ASAR integrity because fuse ${item.name} is REMOVED ('r')`,
+        );
+      }
+      continue;
+    }
     if (currentByte !== item.byte) {
       working[wireStart + 2 + item.index] = item.byte;
-      mutatedMap[item.name] = { from: fromVal, to: item.value };
+      mutatedMap[item.name] = {
+        from: decodeFuseByte(currentByte),
+        to: item.value,
+      };
       mutatedNames.push(item.name);
     }
   }
