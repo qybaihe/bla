@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { detectArtifactFormat } from "../core/detector.js";
 import {
   BUN_SIDECAR_COMPANION_SUFFIX,
+  MAX_SIDECAR_VERIFY_PART_BYTES,
   verifyAsarSidecarArchiveNote,
   verifyBunSidecarCompanionNote,
   verifyGgufSidecarMetadataNote,
@@ -20,7 +21,7 @@ import {
  * realistic entangled artifact — a JS bundle, an `.asar`, a `.wasm`, a native
  * executable — inside the bound.
  */
-export const MAX_SIDECAR_ENTRY_BYTES = 256 * 1024 * 1024;
+export const MAX_SIDECAR_ENTRY_BYTES = MAX_SIDECAR_VERIFY_PART_BYTES;
 
 /** Ceiling on the `<entry>.bla-sidecar.v1.json` companion note (a small JSON note). */
 const MAX_SIDECAR_COMPANION_BYTES = 8 * 1024 * 1024;
