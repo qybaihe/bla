@@ -189,4 +189,21 @@ describe("verify checks bound sidecar sibling bytes offline", () => {
     writeFileSync(sibling, "wasm-tampered\n");
     expectSiblingIntegrityFailure(verifyTarget(entry, undefined, { autoDetectBindings: true }));
   });
+
+  it("fails closed when sidecarEntangleEnabled is required but the JS preamble is absent", () => {
+    const base = dir();
+    const original = join(base, "app.cjs");
+    const entry = join(base, "app.out.cjs");
+    writeFileSync(original, "module.exports = { ok: 1 };\n");
+    protectTarget({
+      inputPath: original,
+      outputPath: entry,
+      intensity: "bankrupt",
+      seed: "verify-missing-preamble",
+      honeySourceMaps: false,
+      sidecarEntangle: false,
+    });
+
+    expectSiblingIntegrityFailure(verifyTarget(entry, original, { sidecarEntangleEnabled: true }));
+  });
 });
