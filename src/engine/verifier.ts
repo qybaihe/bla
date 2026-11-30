@@ -645,6 +645,15 @@ export function verifyTarget(
           details: siblingCheck.reason,
         });
       }
+    } else if (options.sidecarEntangleEnabled === true) {
+      effectiveSidecarEntangleEnabled = false;
+      checks.push({
+        id: "sidecar-sibling-digest-integrity",
+        name: "Sidecar Sibling Digest Integrity",
+        targetReaComponent: "runtime/sidecar-entangle.ts / engine/verify-sidecar.ts",
+        passed: false,
+        details: "Required sidecar-entangle binding is absent or unsupported for this artifact",
+      });
     }
   }
 
