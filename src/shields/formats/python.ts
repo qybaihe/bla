@@ -707,6 +707,12 @@ function decodePlainPythonStringLiteral(raw: string, prefixLength: number): stri
   let out = "";
   for (let i = 0; i < body.length; i++) {
     const ch = body[i]!;
+    if (ch === "\r") {
+      // CPython normalizes physical CR and CRLF to LF inside every string literal.
+      if (body[i + 1] === "\n") i++;
+      out += "\n";
+      continue;
+    }
     if (ch !== "\\") {
       out += ch;
       continue;
