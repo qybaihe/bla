@@ -714,22 +714,25 @@ function previewHardenRestore(directory: string): HardenApplyReport {
   const missingBackups: string[] = [];
   for (const file of state.files) {
     const path = join(root, file.relativePath);
-    let current: string;
+    let current: string | undefined;
+    let missing = false;
     try {
       if (!statSync(path).isFile()) continue;
       current = sha256File(path);
-    } catch {
-      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || file.originalSha256 === null) continue;
+      missing = true;
     }
-    if (current === file.originalSha256) continue;
-    if (current !== file.hardenedSha256) {
-      skippedModified.push(file.relativePath);
-      continue;
-    }
-
-    if (file.originalSha256 === null) {
-      removed.push(file.relativePath);
-      continue;
+    if (!missing) {
+      if (current === file.originalSha256) continue;
+      if (current !== file.hardenedSha256) {
+        skippedModified.push(file.relativePath);
+        continue;
+      }
+      if (file.originalSha256 === null) {
+        removed.push(file.relativePath);
+        continue;
+      }
     }
     try {
       if (sha256File(join(backupDirectory, file.relativePath)) === file.originalSha256) {
