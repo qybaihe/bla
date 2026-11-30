@@ -360,6 +360,7 @@ function injectRuntimeIntoEntry(
     const nl = source.indexOf("\n");
     insertAt = nl < 0 ? source.length : nl + 1;
   }
+  let directiveNeedsSemicolon = false;
   try {
     const ast = parse(source, {
       sourceType: "unambiguous",
@@ -370,13 +371,19 @@ function injectRuntimeIntoEntry(
     if (directives.length > 0) {
       let end = directives[directives.length - 1]!.end ?? insertAt;
       while (end < source.length && (source[end] === " " || source[end] === "\t")) end++;
-      if (source[end] === ";") end++;
+      if (source[end] === ";") {
+        end++;
+      } else {
+        directiveNeedsSemicolon = true;
+      }
       insertAt = end;
     }
   } catch {
     // Unparseable input still gets the check right after any shebang.
   }
-  const prefix = insertAt > 0 && source[insertAt - 1] !== "\n" ? "\n" : "";
+  const prefix =
+    (directiveNeedsSemicolon ? ";" : "") +
+    (insertAt > 0 && source[insertAt - 1] !== "\n" ? "\n" : "");
   return source.slice(0, insertAt) + prefix + snippet + source.slice(insertAt);
 }
 

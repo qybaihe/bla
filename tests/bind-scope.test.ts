@@ -210,4 +210,54 @@ describe("bind-scope (Direction-4 honest code lock)", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toBe("true\n");
   });
+
+  it("runs semicolonless directive entries cleanly when valid and throws the expiration error when expired", () => {
+    const cases = [
+      {
+        name: "asi-strict",
+        source: '"use strict"\nconsole.log((function () { return this === undefined; })());\n',
+        validStdout: "true\n",
+      },
+      {
+        name: "asi-use-client",
+        source: `'use client'\nconsole.log("SIDE_EFFECT_RAN");\n`,
+        validStdout: "SIDE_EFFECT_RAN\n",
+      },
+      {
+        name: "single-no-semi",
+        source: '"use strict"',
+        validStdout: "",
+      },
+    ];
+    for (const item of cases) {
+      const validDir = mkdtempSync(join(tmpdir(), `bla-bind-asi-valid-${item.name}-`));
+      const validEntry = join(validDir, "index.cjs");
+      writeFileSync(validEntry, item.source);
+      expect(
+        applyBindScope({
+          directory: validDir,
+          entryPath: validEntry,
+          validUntil: "2099-01-01T00:00:00.000Z",
+        }).status,
+      ).toBe("ok");
+      const validRun = spawnSync(process.execPath, [validEntry], { encoding: "utf8" });
+      expect(validRun.status, validRun.stderr).toBe(0);
+      expect(validRun.stdout).toBe(item.validStdout);
+
+      const expiredDir = mkdtempSync(join(tmpdir(), `bla-bind-asi-expired-${item.name}-`));
+      const expiredEntry = join(expiredDir, "index.cjs");
+      writeFileSync(expiredEntry, item.source);
+      expect(
+        applyBindScope({
+          directory: expiredDir,
+          entryPath: expiredEntry,
+          validUntil: "2000-01-01T00:00:00.000Z",
+        }).status,
+      ).toBe("ok");
+      const expiredRun = spawnSync(process.execPath, [expiredEntry], { encoding: "utf8" });
+      expect(expiredRun.status).not.toBe(0);
+      expect(expiredRun.stdout).toBe("");
+      expect(expiredRun.stderr).toContain("after validUntil");
+    }
+  });
 });
