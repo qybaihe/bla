@@ -68,7 +68,7 @@ export function hasManagedClrMetadata(header: Buffer): boolean {
   const sizeOfOptionalHeader = header.readUInt16LE(coff + 16);
   if (numberOfSections < 1 || numberOfSections > 96) return false;
   const opt = peOffset + 24;
-  if (opt + sizeOfOptionalHeader > header.length) return false;
+  if (sizeOfOptionalHeader < 2 || opt + sizeOfOptionalHeader > header.length) return false;
   const magic = header.readUInt16LE(opt);
   const dataDirsOffset = magic === 0x10b ? 96 : magic === 0x20b ? 112 : -1;
   if (dataDirsOffset < 0 || sizeOfOptionalHeader < dataDirsOffset + 15 * 8) return false;
