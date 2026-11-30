@@ -3114,13 +3114,19 @@ export function transformJavaScriptWithBlaShield(
         }
       },
     });
+    // Sloppy-mode code can reach direct-call-only functions through
+    // `arguments.callee`, `Function.prototype.caller`, and `CallSite#getFunction`.
+    // ES modules and `"use strict"` prologues poison those reflection paths.
+    const sloppyStackReflection =
+      effectiveCarrier !== "module" &&
+      !ast.program.directives.some((d) => d.value.value === "use strict");
     traverse(ast, {
       Scope(path) {
         for (const binding of Object.values(path.scope.bindings)) {
           if (binding.scope !== path.scope) continue;
           const decision = decideNameRestore(
             binding,
-            escapingBindings.has(binding.identifier),
+            escapingBindings.has(binding.identifier) || sloppyStackReflection,
           );
           if (decision === "pin") namePinnedBindings.add(binding.identifier);
           else if (decision !== "none") nameRestorePlans.set(binding.identifier, decision);
