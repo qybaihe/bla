@@ -16,6 +16,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { parse } from "@babel/parser";
 import { writeFileAtomicSync } from "./protector.js";
 
 export const BIND_SCOPE_SCHEMA = "bla-bind-scope/v1" as const;
@@ -354,24 +355,29 @@ function injectRuntimeIntoEntry(
       }
     }
   }
-  let shebang = "";
-  let rest = source;
+  let insertAt = 0;
   if (source.startsWith("#!")) {
     const nl = source.indexOf("\n");
-    if (nl >= 0) {
-      shebang = source.slice(0, nl + 1);
-      rest = source.slice(nl + 1);
-    }
+    insertAt = nl < 0 ? source.length : nl + 1;
   }
-  let strict = "";
-  if (rest.startsWith('"use strict"') || rest.startsWith("'use strict'")) {
-    const nl = rest.indexOf("\n");
-    if (nl >= 0) {
-      strict = rest.slice(0, nl + 1);
-      rest = rest.slice(nl + 1);
+  try {
+    const ast = parse(source, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      plugins: ["jsx", "decorators-legacy"],
+    });
+    const directives = ast.program.directives;
+    if (directives.length > 0) {
+      let end = directives[directives.length - 1]!.end ?? insertAt;
+      while (end < source.length && (source[end] === " " || source[end] === "\t")) end++;
+      if (source[end] === ";") end++;
+      insertAt = end;
     }
+  } catch {
+    // Unparseable input still gets the check right after any shebang.
   }
-  return shebang + strict + snippet + rest;
+  const prefix = insertAt > 0 && source[insertAt - 1] !== "\n" ? "\n" : "";
+  return source.slice(0, insertAt) + prefix + snippet + source.slice(insertAt);
 }
 
 function findDefaultEntry(dir: string): string | undefined {

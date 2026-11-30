@@ -198,7 +198,7 @@ describe("bind-scope (Direction-4 honest code lock)", () => {
   it("preserves strict mode in a single-line use strict file without a newline", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-bind-nolb-"));
     const entry = join(dir, "index.cjs");
-    writeFileSync(entry, '"use strict"; console.log(function () { return this === undefined; })();');
+    writeFileSync(entry, '"use strict"; console.log((function () { return this === undefined; })());');
     const report = applyBindScope({
       directory: dir,
       entryPath: entry,
