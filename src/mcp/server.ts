@@ -1082,6 +1082,12 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Treat leaked SOLUTION/writeup notes, populated .env secrets, private keys, or .pdb/.dSYM/.dwp debug symbols as non-blocking (lab only)",
         },
+        exclude: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Project-relative paths or globs to leave out of the report and the exit decision, with the same syntax as bla_harden's exclude (CLI: bla lint . --exclude). Matching files are listed in excluded.",
+        },
       },
       additionalProperties: false,
     },
@@ -2061,6 +2067,9 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
       : {}),
     ...(args.allow_release_hygiene_leak === true
       ? { allowReleaseHygieneLeak: true }
+      : {}),
+    ...(stringListArg(args.exclude) !== undefined
+      ? { exclude: stringListArg(args.exclude)! }
       : {}),
   });
 }
