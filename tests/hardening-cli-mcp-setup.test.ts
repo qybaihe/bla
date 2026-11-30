@@ -411,6 +411,23 @@ describe("restore and setup writes", () => {
     expect(existsSync(manifest)).toBe(false);
   });
 
+  it("previews restoring a promoted file that was deleted from disk", () => {
+    const root = scratch();
+    const input = write(join(root, "dist", "app.cjs"), "exports.result = 'original';\n");
+    const hardened = hardenProject({ directory: root, apply: true, intensity: "stealth", emitManifest: true });
+    expect(hardened.apply?.status).toBe("applied");
+    rmSync(join(root, "dist"), { recursive: true, force: true });
+
+    const preview = runBuiltCli(["harden", root, "--restore", "--dry-run", "--json"]);
+    expect(preview.status).toBe(0);
+    expect(JSON.parse(preview.stdout)).toMatchObject({
+      status: "planned", restored: ["dist/app.cjs"], removed: [],
+    });
+    expect(existsSync(input)).toBe(false);
+    expect(runBuiltCli(["harden", root, "--restore"]).status).toBe(0);
+    expect(readFileSync(input, "utf8")).toBe("exports.result = 'original';\n");
+  });
+
   it("rejects inline Codex server tables without touching the file and removes descendant tables on uninstall", () => {
     const home = scratch();
     const configPath = join(home, ".codex", "config.toml");

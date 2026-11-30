@@ -23,9 +23,10 @@ export interface BoundedWalkOptions {
   /** Final filter; called only for regular files before they are pushed. */
   readonly accept?: (fullPath: string, name: string) => boolean;
   /**
-   * Called when a directory listing or per-file stat fails. Without this
-   * callback those errors are still treated as an empty directory, so scans
-   * that must stay honest about incomplete inventories should pass a collector.
+   * Called when a directory listing or per-file stat fails, or when a
+   * subdirectory is skipped because it exceeds `maxDepth` (`code: "EMAXDEPTH"`).
+   * Without this callback those cutoffs are still treated as an empty directory,
+   * so scans that must stay honest about incomplete inventories should pass a collector.
    */
   readonly onError?: (path: string, error: Error) => void;
 }
@@ -68,9 +69,18 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
       if (entry.isDirectory()) {
         if (skipDirs?.has(entry.name)) continue;
         if (skipHiddenDirs && entry.name.startsWith(".")) continue;
-        if (!descendAtMaxDepth && depth >= maxDepth) continue;
-        if (skipDir?.(join(dir, entry.name), entry.name) === true) continue;
-        visit(join(dir, entry.name), depth + 1);
+        const fullDir = join(dir, entry.name);
+        if ((!descendAtMaxDepth && depth >= maxDepth) || depth + 1 > maxDepth) {
+          onError?.(
+            fullDir,
+            Object.assign(new Error(`Directory depth exceeds maxDepth (${maxDepth})`), {
+              code: "EMAXDEPTH",
+            }),
+          );
+          continue;
+        }
+        if (skipDir?.(fullDir, entry.name) === true) continue;
+        visit(fullDir, depth + 1);
         continue;
       }
       if (!entry.isFile()) continue;

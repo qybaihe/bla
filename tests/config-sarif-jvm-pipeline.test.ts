@@ -13,6 +13,7 @@ import {
   protectTarget,
   verifyTarget,
 } from "../src/index.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 describe("BLA Config, SARIF 2.1.0, JVM Bytecode & 22-Format Directory Pipeline", () => {
   it("initializes and loads bla.config.json cleanly", () => {
@@ -72,13 +73,24 @@ describe("BLA Config, SARIF 2.1.0, JVM Bytecode & 22-Format Directory Pipeline",
       writeFileSync(fatPath, fatBuf);
       expect(detectArtifactFormat(fatPath)).toBe("native-macho");
 
-      // 3. .NET Managed CLR assembly (MZ + BSJB)
-      const clrBuf = Buffer.alloc(128, 0);
-      clrBuf.write("MZ", 0, "ascii");
-      clrBuf.write("BSJB", 48, "ascii");
+      // 3. .NET Managed CLR assembly (PE32 with CLR header and BSJB metadata root)
       const clrPath = join(dir, "ManagedCore.dll");
-      writeFileSync(clrPath, clrBuf);
+      writeFileSync(clrPath, buildPeFixture({ managed: true }));
       expect(detectArtifactFormat(clrPath)).toBe("dotnet-managed");
+
+      const clrOut = join(dir, "ManagedCore.shielded.dll");
+      const clrRes = protectTarget({ inputPath: clrPath, outputPath: clrOut, intensity: "balanced", seed: "clr" });
+      expect(clrRes.detectedFormat).toBe("dotnet-managed");
+      expect(auditTarget(clrOut).protectionStatus).toBe("BLA_PROTECTED");
+
+      // Native PE with BSJB bytes in .text must stay native-pe, not dotnet-managed.
+      const nativePath = join(dir, "NativeApp.exe");
+      writeFileSync(nativePath, buildPeFixture({ managed: false }));
+      expect(detectArtifactFormat(nativePath)).toBe("native-pe");
+      const nativeOut = join(dir, "NativeApp.shielded.exe");
+      const nativeRes = protectTarget({ inputPath: nativePath, outputPath: nativeOut, intensity: "balanced", seed: "pe" });
+      expect(nativeRes.detectedFormat).toBe("native-pe");
+      expect(nativeRes.counteredReaVectors).not.toContain("dotnet-managed-budget");
 
       // 4. Apple Binary PropertyList (bplist00)
       const bplistPath = join(dir, "Embedded.bin");

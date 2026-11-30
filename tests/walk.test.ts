@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { walkBounded } from "../src/core/walk.js";
-import { discoverHardenTargets } from "../src/engine/harden.js";
+import { discoverHardenTargets, hardenProject } from "../src/engine/harden.js";
 
 const tempDirs: string[] = [];
 
@@ -75,5 +75,46 @@ describe("walkBounded read-error surfacing", () => {
     writeFileSync(join(dir, "app.js"), "module.exports = {};\n", "utf8");
     const result = discoverHardenTargets(dir, { maxArtifacts: 10 });
     expect(result.readErrors).toEqual([]);
+  });
+
+  it("reports EMAXDEPTH when a directory exceeds maxDepth instead of dropping it silently", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, "top.js"), "1\n", "utf8");
+    mkdirSync(join(dir, "d1", "d2"), { recursive: true });
+    writeFileSync(join(dir, "d1", "d2", "deep.js"), "1\n", "utf8");
+    const seen: Array<{ path: string; code?: string }> = [];
+    const files = walkBounded(dir, {
+      maxDepth: 1,
+      maxFiles: 10,
+      onError: (path, error) => seen.push({ path, code: (error as NodeJS.ErrnoException).code }),
+    });
+    expect(files).toEqual([join(dir, "top.js")]);
+    expect(seen).toEqual([{ path: join(dir, "d1", "d2"), code: "EMAXDEPTH" }]);
+  });
+
+  it("surfaces deep build artifacts in discovery readErrors and refuses apply", () => {
+    const dir = makeTempDir();
+    const deepDir = join(dir, "dist", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9");
+    mkdirSync(deepDir, { recursive: true });
+    writeFileSync(join(dir, "dist", "index.js"), "module.exports = 1;\n", "utf8");
+    writeFileSync(join(deepDir, "deep.js"), "module.exports = 2;\n", "utf8");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "deep-fixture", version: "1.0.0", main: "dist/index.js" }),
+      "utf8",
+    );
+
+    const discovery = discoverHardenTargets(dir, { maxArtifacts: 50 });
+    expect(discovery.artifacts.map((a) => a.relativePath)).toEqual(["dist/index.js"]);
+    expect(discovery.readErrors.some((e) => e.includes("EMAXDEPTH"))).toBe(true);
+
+    const report = hardenProject({
+      directory: dir,
+      apply: true,
+      intensity: "stealth",
+      applyStateRoot: makeTempDir(),
+    });
+    expect(report.discoveryReadErrors?.some((e) => e.includes("EMAXDEPTH"))).toBe(true);
+    expect(report.apply?.status).toBe("refused");
   });
 });

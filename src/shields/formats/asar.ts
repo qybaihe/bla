@@ -55,6 +55,7 @@ export interface VirtualAsarFile {
   readonly unpacked?: boolean;
   readonly link?: string;
   readonly size?: number;
+  readonly integrity?: AsarFileIntegrity;
   readonly directory?: true;
   readonly [ASAR_DECOY_DIRECTORY]?: string;
 }
@@ -170,6 +171,35 @@ function computeAsarIntegrity(content: Buffer): AsarFileIntegrity {
     hash,
     blockSize: ASAR_BLOCK_SIZE,
     blocks,
+  };
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+function validateAsarIntegrityShape(
+  value: unknown,
+  relativePath: string,
+): AsarFileIntegrity | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !isPlainObject(value) ||
+    value.algorithm !== "SHA256" ||
+    typeof value.hash !== "string" ||
+    !SHA256_HEX_RE.test(value.hash) ||
+    typeof value.blockSize !== "number" ||
+    !Number.isSafeInteger(value.blockSize) ||
+    value.blockSize <= 0 ||
+    !Array.isArray(value.blocks) ||
+    value.blocks.length > 1_000_000 ||
+    !value.blocks.every((b) => typeof b === "string" && SHA256_HEX_RE.test(b))
+  ) {
+    throw new UnsupportedAsarError(`Invalid ASAR unpacked integrity at ${relativePath}`);
+  }
+  return {
+    algorithm: "SHA256",
+    hash: value.hash.toLowerCase(),
+    blockSize: value.blockSize,
+    blocks: value.blocks.map((b) => b.toLowerCase()),
   };
 }
 
@@ -323,12 +353,14 @@ export function unpackAsarBuffer(
             `ASAR unpacked node at ${nextPath} requires companion .asar.unpacked directory preservation`,
           );
         }
+        const integrity = validateAsarIntegrityShape(child.integrity, nextPath);
         files.push({
           relativePath: nextPath,
           content: Buffer.alloc(0),
           unpacked: true,
           size: child.size,
           ...(child.executable ? { executable: true } : {}),
+          ...(integrity ? { integrity } : {}),
         });
         continue;
       }
@@ -496,11 +528,16 @@ export function packAsarBuffer(files: readonly VirtualAsarFile[]): Buffer {
       if (!Number.isSafeInteger(unpackedSize) || unpackedSize < 0) {
         throw new UnsupportedAsarError(`Invalid unpacked file size for ${normalizedPath}`);
       }
+      const preservedIntegrity = validateAsarIntegrityShape(file.integrity, normalizedPath);
       currentDir.files[leafName] = {
         size: unpackedSize,
         unpacked: true,
         ...(file.executable ? { executable: true } : {}),
-        ...(file.content.length > 0 ? { integrity: computeAsarIntegrity(file.content) } : {}),
+        ...(preservedIntegrity
+          ? { integrity: preservedIntegrity }
+          : file.content.length > 0
+            ? { integrity: computeAsarIntegrity(file.content) }
+            : {}),
       };
       continue;
     }

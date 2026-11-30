@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { leadingAgentEstimate } from "../core/token-estimator.js";
 import type {
+  ArtifactFormat,
   VerificationAgentAction,
   VerificationCheck,
   VerificationReport,
@@ -12,6 +13,8 @@ import {
   applyDefenseScoreHonesty,
   DEFENSE_SCORE_DISCLAIMER,
 } from "./defense-score-honesty.js";
+import { sha256Hex } from "./integrity-coverage.js";
+import { verifySidecarTarget } from "./verify-sidecar.js";
 import { inspectNativeBinary } from "../shields/formats/native.js";
 import { inspectSqliteBuffer } from "../shields/formats/sqlite.js";
 import { inspectWasmBinary, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
@@ -19,7 +22,9 @@ import { canonicalSelfDigest } from "../shields/runtime/self-seal.js";
 import { jsModuleHasHoistedDependencyGraph } from "../shields/javascript/ast-shield.js";
 import {
   BUN_SIDECAR_COMPANION_SUFFIX,
+  MAX_SIDECAR_VERIFY_PART_BYTES,
   WASM_SIDECAR_SECTION_NAME,
+  computeSidecarBindingDigest,
   extractDexSidecarStringPoolNote,
   extractGgufSidecarMetadataNote,
   extractPycSidecarMarshalNote,
@@ -56,6 +61,289 @@ export interface VerifyTargetOptions {
  * than read into memory.
  */
 const MAX_AUTODETECT_COVERAGE_BYTES = 8 * 1024 * 1024;
+
+const OFFLINE_SIDECAR_FORMATS: ReadonlySet<ArtifactFormat> = new Set([
+  "wasm",
+  "electron-asar",
+  "python-pyc",
+  "model-gguf",
+  "model-safetensors",
+  "android-dex",
+  "sqlite",
+  "native-elf",
+  "native-macho",
+  "native-pe",
+]);
+
+type OfflineSidecarResult =
+  | { readonly applicable: false }
+  | { readonly applicable: true; readonly ok: true }
+  | { readonly applicable: true; readonly ok: false; readonly reason: string };
+
+interface ParsedSidecarPreamble {
+  readonly entryLabel: string;
+  readonly sidecars: readonly string[];
+  readonly seedTag: string;
+  readonly expectedHex: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readBoundedSibling(baseDir: string, relPath: string): Buffer {
+  if (
+    relPath.length === 0 ||
+    relPath.includes("\0") ||
+    isAbsolute(relPath) ||
+    /^[A-Za-z]:[\\/]/.test(relPath)
+  ) {
+    throw new Error(`bound sibling path must be relative: ${relPath}`);
+  }
+  const root = resolve(baseDir);
+  const abs = resolve(root, relPath);
+  const rel = relative(root, abs);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`bound sibling path escapes ${root}: ${relPath}`);
+  }
+  let cur = root;
+  let st: ReturnType<typeof lstatSync> | undefined;
+  for (const segment of rel.split(sep)) {
+    cur = join(cur, segment);
+    st = lstatSync(cur);
+    if (st.isSymbolicLink()) {
+      throw new Error(`bound sibling path traverses a symlink: ${relPath}`);
+    }
+  }
+  if (!st?.isFile()) {
+    throw new Error(`bound sibling is not a regular file: ${relPath}`);
+  }
+  if (st.size > MAX_SIDECAR_VERIFY_PART_BYTES) {
+    throw new Error(
+      `bound sibling ${relPath} is ${st.size} bytes, above the ${MAX_SIDECAR_VERIFY_PART_BYTES}-byte offline-verify ceiling`,
+    );
+  }
+  const bytes = readFileSync(abs);
+  if (bytes.byteLength > MAX_SIDECAR_VERIFY_PART_BYTES) {
+    throw new Error(
+      `bound sibling ${relPath} exceeds the ${MAX_SIDECAR_VERIFY_PART_BYTES}-byte offline-verify ceiling`,
+    );
+  }
+  return bytes;
+}
+
+function findApplicableCoverage(
+  absTarget: string,
+  targetSha: string,
+): { readonly dir: string; readonly expectedSha256: Record<string, unknown> } | undefined {
+  const startDir = dirname(absTarget);
+  let dir = startDir;
+  for (let depth = 0; depth < 3; depth++) {
+    const covPath = join(dir, "integrity-coverage.json");
+    try {
+      const covStat = lstatSync(covPath, { throwIfNoEntry: false });
+      if (covStat?.isFile() && covStat.size <= MAX_AUTODETECT_COVERAGE_BYTES) {
+        const cov = JSON.parse(readFileSync(covPath, "utf8")) as unknown;
+        if (isRecord(cov) && isRecord(cov.expectedSha256)) {
+          const expected = cov.expectedSha256;
+          const relTarget = relative(dir, absTarget).split(sep).join("/");
+          const pinsPath = Object.keys(expected).some((k) => {
+            const idx = k.indexOf("#site");
+            return (idx > 0 ? k.slice(0, idx) : k) === relTarget;
+          });
+          const checks = Array.isArray(cov.checks) ? cov.checks : [];
+          const pinsSha =
+            Object.values(expected).some(
+              (v) => typeof v === "string" && v.toLowerCase() === targetSha,
+            ) ||
+            checks.some(
+              (c) =>
+                isRecord(c) &&
+                typeof c.expectedSha256 === "string" &&
+                c.expectedSha256.toLowerCase() === targetSha,
+            );
+          if (dir === startDir || pinsPath || pinsSha) {
+            return { dir, expectedSha256: expected };
+          }
+        }
+        break;
+      }
+    } catch {
+      /* unreadable or malformed matrix is not a usable pin set; preamble fallback still runs */
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return undefined;
+}
+
+function normalizePreambleParts(
+  expected: unknown,
+  entryLabel: unknown,
+  sidecars: unknown,
+  seedTag: unknown,
+): ParsedSidecarPreamble {
+  if (
+    typeof expected !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(expected) ||
+    typeof entryLabel !== "string" ||
+    typeof seedTag !== "string" ||
+    !Array.isArray(sidecars) ||
+    !sidecars.every((s): s is string => typeof s === "string")
+  ) {
+    throw new Error("sidecar preamble literals failed schema validation");
+  }
+  return { entryLabel, sidecars, seedTag, expectedHex: expected.toLowerCase() };
+}
+
+function parseJsSidecarPreamble(text: string): ParsedSidecarPreamble {
+  const expectedMatch = /\bvar\s+__expected\s*=\s*("(?:[^"\\]|\\.)*");\s*var\s+[\w$]+\s*=\s*0;/.exec(text);
+  if (!expectedMatch) {
+    throw new Error("sidecar JS preamble is missing its __expected digest assignment");
+  }
+  const rest = text.slice(expectedMatch.index + expectedMatch[0].length);
+  const partsMatch = /\bvar\s+entryLabel\s*=\s*("(?:[^"\\]|\\.)*");\s*h\.update\(entryLabel\);\s*h\.update\(String\.fromCharCode\(0\)\);\s*var\s+sidecars\s*=\s*(\[[^\r\n]*\]);/.exec(rest);
+  if (!partsMatch) {
+    throw new Error("sidecar JS preamble is missing its entryLabel or sidecars literal");
+  }
+  const seedMatch = /\bh\.update\(("(?:[^"\\]|\\.)*")\);/.exec(
+    rest.slice(partsMatch.index + partsMatch[0].length),
+  );
+  if (!seedMatch) {
+    throw new Error("sidecar JS preamble is missing its seedTag literal");
+  }
+  return normalizePreambleParts(
+    JSON.parse(expectedMatch[1]!),
+    JSON.parse(partsMatch[1]!),
+    JSON.parse(partsMatch[2]!),
+    JSON.parse(seedMatch[1]!),
+  );
+}
+
+function parsePythonSidecarPreamble(text: string): ParsedSidecarPreamble {
+  const expectedMatch = /\b_sc_expected_([0-9a-f]{8})\s*=\s*("(?:[^"\\]|\\.)*")/.exec(text);
+  if (!expectedMatch) {
+    throw new Error("sidecar Python preamble is missing its _sc_expected_ digest assignment");
+  }
+  const tag = expectedMatch[1]!;
+  const rest = text.slice(expectedMatch.index + expectedMatch[0].length);
+  const entryMatch = new RegExp(`\\b_sc_entry_label_${tag}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(rest);
+  const sidecarsMatch = new RegExp(`\\b_sc_sidecars_${tag}\\s*=\\s*(\\[[^\\r\\n]*\\])`).exec(rest);
+  const seedMatch = new RegExp(
+    `\\b_sc_h_${tag}\\.update\\(("(?:[^"\\\\]|\\\\.)*")\\.encode\\("utf-8"\\)\\)`,
+  ).exec(rest);
+  if (!entryMatch || !sidecarsMatch || !seedMatch) {
+    throw new Error("sidecar Python preamble is missing its entry label, sidecars, or seed literal");
+  }
+  return normalizePreambleParts(
+    JSON.parse(expectedMatch[2]!),
+    JSON.parse(entryMatch[1]!),
+    JSON.parse(sidecarsMatch[1]!),
+    JSON.parse(seedMatch[1]!),
+  );
+}
+
+function verifyBoundSidecarsOffline(
+  absTarget: string,
+  format: ArtifactFormat,
+  targetBytes: Buffer,
+  targetSha: string,
+  bindingDetectedOrRequired: boolean,
+): OfflineSidecarResult {
+  const coverage = findApplicableCoverage(absTarget, targetSha);
+  if (coverage) {
+    try {
+      const pinsByFile = new Map<string, string[]>();
+      for (const [node, pin] of Object.entries(coverage.expectedSha256)) {
+        if (typeof pin !== "string" || !/^[0-9a-f]{64}$/i.test(pin)) {
+          return {
+            applicable: true,
+            ok: false,
+            reason: `integrity-coverage.json has an invalid SHA-256 pin for ${node}`,
+          };
+        }
+        const siteIdx = node.indexOf("#site");
+        const relNode = siteIdx > 0 ? node.slice(0, siteIdx) : node;
+        const pins = pinsByFile.get(relNode) ?? [];
+        pins.push(pin.toLowerCase());
+        pinsByFile.set(relNode, pins);
+      }
+      for (const [relNode, pins] of pinsByFile) {
+        const actual = sha256Hex(readBoundedSibling(coverage.dir, relNode));
+        const badPin = pins.find((pin) => pin !== actual);
+        if (badPin !== undefined) {
+          return {
+            applicable: true,
+            ok: false,
+            reason: `integrity-coverage.json digest mismatch for ${relNode} (expected ${badPin}, measured ${actual})`,
+          };
+        }
+      }
+      return { applicable: true, ok: true };
+    } catch (err) {
+      return {
+        applicable: true,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  if (format === "javascript" || format === "typescript" || format === "python-source") {
+    const text = targetBytes.toString("utf8");
+    const isJs = format !== "python-source";
+    const hasPreamble = isJs
+      ? /_verifySiblingDigest_[0-9a-f]{8}/.test(text)
+      : /_sc_expected_[0-9a-f]{8}\s*=/.test(text);
+    if (!hasPreamble) return { applicable: false };
+    try {
+      const parsed = isJs ? parseJsSidecarPreamble(text) : parsePythonSidecarPreamble(text);
+      const parts = parsed.sidecars.map((label) => ({
+        pathLabel: label,
+        bytes: readBoundedSibling(dirname(absTarget), label),
+      }));
+      const measured = computeSidecarBindingDigest(
+        { pathLabel: parsed.entryLabel, bytes: targetBytes },
+        parts,
+        parsed.seedTag,
+        "sidecars",
+      ).hex;
+      if (measured !== parsed.expectedHex) {
+        return {
+          applicable: true,
+          ok: false,
+          reason: `sidecar binding digest mismatch (expected ${parsed.expectedHex}, measured ${measured})`,
+        };
+      }
+      return { applicable: true, ok: true };
+    } catch (err) {
+      return {
+        applicable: true,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  if (bindingDetectedOrRequired && OFFLINE_SIDECAR_FORMATS.has(format)) {
+    try {
+      const result = verifySidecarTarget(absTarget);
+      return result.ok
+        ? { applicable: true, ok: true }
+        : { applicable: true, ok: false, reason: result.reason };
+    } catch (err) {
+      return {
+        applicable: true,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  return { applicable: false };
+}
 
 export function verifyTarget(
   targetPath: string,
@@ -184,15 +472,6 @@ export function verifyTarget(
     });
   }
 
-  const passedCount = checks.filter((c) => c.passed).length;
-  // Raw score = Counter-REA gate pass-rate + exposure drop only.
-  // Soft-capped below when known gaps still apply (issue #40.6).
-  const rawDefenseScore = Math.min(
-    100,
-    Math.round(
-      (passedCount / checks.length) * 70 + Math.max(0, (100 - afterAudit.exposureScore) * 0.3),
-    ),
-  );
   const isNativeFormat =
     afterAudit.detectedFormat === "native-elf" ||
     afterAudit.detectedFormat === "native-macho" ||
@@ -313,36 +592,6 @@ export function verifyTarget(
       } else if (fmt === "native-elf" || fmt === "native-macho" || fmt === "native-pe") {
         effectiveSidecarEntangleEnabled = existsSync(`${absTarget}${BUN_SIDECAR_COMPANION_SUFFIX}`);
       }
-      // Also check whether a sibling/parent `integrity-coverage.json` from
-      // `bla harden --self-seal --sidecar-entangle` pins this artifact's exact SHA-256.
-      if (!effectiveSidecarEntangleEnabled) {
-        let dir = dirname(absTarget);
-        for (let depth = 0; depth < 3; depth++) {
-          const covPath = join(dir, "integrity-coverage.json");
-          const covStat = lstatSync(covPath, { throwIfNoEntry: false });
-          // `lstatSync` reports a symlink as itself, so a linked matrix is not
-          // followed out of the tree, and the size cap bounds the read.
-          if (covStat?.isFile() && covStat.size <= MAX_AUTODETECT_COVERAGE_BYTES) {
-            const cov = JSON.parse(readFileSync(covPath, "utf8")) as {
-              readonly expectedSha256?: Record<string, string>;
-              readonly checks?: readonly { readonly target?: string; readonly expectedSha256?: string }[];
-            };
-            const targetSha = afterAudit.sha256.toLowerCase();
-            const pinned =
-              Object.values(cov.expectedSha256 ?? {}).some(
-                (v) => typeof v === "string" && v.toLowerCase() === targetSha,
-              ) ||
-              (cov.checks ?? []).some(
-                (c) => typeof c.expectedSha256 === "string" && c.expectedSha256.toLowerCase() === targetSha,
-              );
-            if (pinned) effectiveSidecarEntangleEnabled = true;
-            break;
-          }
-          const parent = dirname(dir);
-          if (parent === dir) break;
-          dir = parent;
-        }
-      }
       // Also check whether a sibling Python entry in the same directory binds
       // this artifact in its `_sc_sidecars_<8hex> = [...]` list.
       if (!effectiveSidecarEntangleEnabled) {
@@ -370,6 +619,41 @@ export function verifyTarget(
       }
     } catch {
       /* ignore auto-detect read/parse error */
+    }
+  }
+
+  if (
+    targetBytes &&
+    (options.sidecarEntangleEnabled === true ||
+      (autoDetect && options.sidecarEntangleEnabled === undefined))
+  ) {
+    const siblingCheck = verifyBoundSidecarsOffline(
+      absTarget,
+      afterAudit.detectedFormat,
+      targetBytes,
+      afterAudit.sha256.toLowerCase(),
+      effectiveSidecarEntangleEnabled,
+    );
+    if (siblingCheck.applicable) {
+      effectiveSidecarEntangleEnabled = siblingCheck.ok;
+      if (!siblingCheck.ok) {
+        checks.push({
+          id: "sidecar-sibling-digest-integrity",
+          name: "Sidecar Sibling Digest Integrity",
+          targetReaComponent: "runtime/sidecar-entangle.ts / engine/verify-sidecar.ts",
+          passed: false,
+          details: siblingCheck.reason,
+        });
+      }
+    } else if (options.sidecarEntangleEnabled === true) {
+      effectiveSidecarEntangleEnabled = false;
+      checks.push({
+        id: "sidecar-sibling-digest-integrity",
+        name: "Sidecar Sibling Digest Integrity",
+        targetReaComponent: "runtime/sidecar-entangle.ts / engine/verify-sidecar.ts",
+        passed: false,
+        details: "Required sidecar-entangle binding is absent or unsupported for this artifact",
+      });
     }
   }
 
@@ -418,6 +702,15 @@ export function verifyTarget(
     }
   }
 
+  const passedCount = checks.filter((c) => c.passed).length;
+  // Raw score = Counter-REA gate pass-rate + exposure drop only.
+  // Soft-capped below when known gaps still apply (issue #40.6).
+  const rawDefenseScore = Math.min(
+    100,
+    Math.round(
+      (passedCount / checks.length) * 70 + Math.max(0, (100 - afterAudit.exposureScore) * 0.3),
+    ),
+  );
   const honesty = applyDefenseScoreHonesty(rawDefenseScore, {
     detectedFormat: afterAudit.detectedFormat,
     ...(sqliteTrapMode !== undefined ? { sqliteTrapMode } : {}),

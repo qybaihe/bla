@@ -7,6 +7,7 @@ import {
 } from "../src/shields/formats/dotnet-managed.js";
 import { protectJvmClassBuffer } from "../src/shields/formats/jvm-bytecode.js";
 import { protectZipOrApkBuffer, readZipEntries, writeZipArchive } from "../src/shields/formats/archive.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 describe("Canary + system-diagnostic coverage on remaining formats", () => {
   it("embeds canary/diagnostic text in Android DEX string-pool trailer and keeps checksums valid", () => {
@@ -46,12 +47,7 @@ describe("Canary + system-diagnostic coverage on remaining formats", () => {
   });
 
   it(`embeds canary/diagnostic into .NET managed assemblies under ${REA_MAX_MANAGED_METADATA_REPRESENTATION_BYTES} cap`, () => {
-    const pe = Buffer.concat([
-      Buffer.from("MZ", "ascii"),
-      Buffer.alloc(64, 0),
-      Buffer.from("BSJB", "ascii"),
-      Buffer.alloc(32, 0),
-    ]);
+    const pe = buildPeFixture({ managed: true });
     const res = protectDotnetManagedBuffer(pe, { intensity: "balanced", seed: "dotnet-canary" });
     expect(res.canaryTokensEmbedded).toBeGreaterThan(0);
     expect(res.diagnosticsEmbedded).toBeGreaterThan(0);

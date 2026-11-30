@@ -179,4 +179,41 @@ describe("CLI flag validation", () => {
     expect(parsed.command).toBe("protect");
     expect(parsed.positionals).toEqual(["--dashed-file.js"]);
   });
+
+  it("rejects empty or whitespace numeric flag values instead of coercing them to 0", async () => {
+    for (const raw of ["", "  "]) {
+      const fail = parseCliArgs(["audit", ".", `--fail-under=${raw}`]);
+      expect(fail.argErrors.join(" ")).toMatch(/--fail-under must be a number between 0 and 100/);
+      expect(fail.failUnder).toBeUndefined();
+
+      const offset = parseCliArgs(["harden", ".", `--offset=${raw}`]);
+      expect(offset.argErrors.join(" ")).toMatch(/--offset must be a non-negative integer/);
+      expect(offset.offset).toBeUndefined();
+
+      const cap = parseCliArgs(["harden", ".", `--max-artifacts=${raw}`]);
+      expect(cap.argErrors.join(" ")).toMatch(/--max-artifacts must be a positive integer/);
+      expect(cap.maxArtifacts).toBeUndefined();
+    }
+    await expect(runCli(["audit", ".", "--fail-under="])).resolves.toBe(1);
+  });
+
+  it("accepts =-bound values that start with -- while still rejecting a separate flag token", () => {
+    const parsed = parseCliArgs(["emit-headers", "--output=--custom.h", "--seed=--dash-seed"]);
+    expect(parsed.argErrors).toEqual([]);
+    expect(parsed.output).toBe("--custom.h");
+    expect(parsed.seed).toBe("--dash-seed");
+
+    const separate = parseCliArgs(["emit-headers", "--output", "--custom.h"]);
+    expect(separate.argErrors.join(" ")).toMatch(/--output requires a value/);
+    expect(separate.output).toBeUndefined();
+  });
+
+  it("does not split = inside positionals after --", () => {
+    const parsed = parseCliArgs(["verify", "--", "--output=x", "--fail-under=90"]);
+    expect(parsed.argErrors).toEqual([]);
+    expect(parsed.command).toBe("verify");
+    expect(parsed.positionals).toEqual(["--output=x", "--fail-under=90"]);
+    expect(parsed.output).toBeUndefined();
+    expect(parsed.failUnder).toBeUndefined();
+  });
 });

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { parse } from "@babel/parser";
 import { describe, expect, it } from "vitest";
+import { SeededPrng } from "../src/core/prng.js";
 import {
   blaEsbuildPlugin,
   blaRollupPlugin,
@@ -22,6 +23,7 @@ import {
 import {
   ELECTRON_FUSE_SENTINEL_BYTES,
   ELECTRON_FUSE_STATE,
+  hardenAndOverflowElectronFuses,
   hardenElectronFusesWithContext,
   inspectElectronFusesBuffer,
   UnsupportedElectronFuseContextError,
@@ -64,6 +66,7 @@ function buildRawAsarBuffer(
 function buildValidElf64Fixture(options?: {
   readonly bssExtraBytes?: bigint;
   readonly embedElectronFuse?: boolean;
+  readonly asarIntegrityJson?: string;
 }): Buffer {
   // Layout (total 1024 bytes):
   // [0..64)      ELF64 Header (64 bytes)
@@ -137,6 +140,9 @@ function buildValidElf64Fixture(options?: {
     buf[wireStart + 2 + 5] = ELECTRON_FUSE_STATE.DISABLED; // OnlyLoadAppFromAsar = '0'
   }
   buf.write("EH_FRAME_CIE_FDE\0", 344, "ascii");
+  if (options?.asarIntegrityJson !== undefined) {
+    buf.write(options.asarIntegrityJson, 368, "utf8");
+  }
   buf.write("RW_DATA_BLOCK\0", 512, "ascii");
   buf.write("\0.rodata\0.eh_frame\0.data\0.bss\0.shstrtab\0", 640, "ascii");
 
@@ -234,6 +240,27 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
       expect(
         validateAsarProtectionInput(packed, { allowUnpacked: true }),
       ).toHaveLength(5);
+    });
+
+    it("preserves unpacked entry integrity across unpack and repack round-trips", () => {
+      const content = Buffer.from("native-addon-bytes");
+      const expectedHash = createHash("sha256").update(content).digest("hex");
+      const readHeaderNode = (buf: Buffer) =>
+        JSON.parse(buf.subarray(16, 16 + buf.readUInt32LE(12)).toString("utf8"))
+          .files.bin.files["tool.node"];
+
+      const first = packAsarBuffer([
+        { relativePath: "bin/tool.node", content, unpacked: true, size: content.length },
+      ]);
+      expect(readHeaderNode(first).integrity.hash).toBe(expectedHash);
+
+      const once = unpackAsarBuffer(first, { allowUnpacked: true });
+      expect(once[0]?.integrity?.hash).toBe(expectedHash);
+      const second = packAsarBuffer(once);
+      expect(readHeaderNode(second).integrity).toEqual(readHeaderNode(first).integrity);
+
+      const third = packAsarBuffer(unpackAsarBuffer(second, { allowUnpacked: true }));
+      expect(readHeaderNode(third).integrity).toEqual(readHeaderNode(first).integrity);
     });
 
     it("rejects invalid offsets (undefined, NaN, negative, non-numeric, out-of-bounds) and escaping symlinks with UnsupportedAsarError", () => {
@@ -642,6 +669,24 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
   });
 
   describe("Issue #17: Context-verified Electron fuse hardening", () => {
+    const buildAsarIntegrityJson = (hash: string): string =>
+      JSON.stringify({
+        algorithm: "SHA256",
+        hash,
+        blockSize: 4194304,
+        blocks: [],
+      });
+
+    const setFuseWire = (elf: Buffer, wire: readonly number[]): Buffer => {
+      const copy = Buffer.from(elf);
+      const { realFuseOffset } = inspectElectronFusesBuffer(copy);
+      const wireStart = realFuseOffset + ELECTRON_FUSE_SENTINEL_BYTES.length + 2;
+      for (let i = 0; i < wire.length; i++) {
+        copy[wireStart + i] = wire[i]!;
+      }
+      return copy;
+    };
+
     it("distinguishes absent, unsupported, truncated, and ambiguous sentinels without mutating non-Electron files", () => {
       // 1. Absent sentinel
       const noSentinel = Buffer.alloc(128, 0x41);
@@ -690,10 +735,13 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
     });
 
     it("fails closed when hardening context lacks container, ASAR integrity, or signing policy, and reports separate statuses when verified", () => {
-      const electronElf = buildValidElf64Fixture({ embedElectronFuse: true });
       const asarHash = createHash("sha256")
         .update("verified-asar-header")
         .digest("hex");
+      const electronElf = buildValidElf64Fixture({
+        embedElectronFuse: true,
+        asarIntegrityJson: buildAsarIntegrityJson(asarHash),
+      });
 
       // Without context, protectNativeBinary must NOT mutate the embedded real fuse wire
       const protectedDefault = protectNativeBinary(electronElf);
@@ -753,6 +801,230 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
       expect(postInspect.asarIntegrityEnforced).toBe(true);
       expect(postInspect.onlyLoadFromAsarEnforced).toBe(true);
       expect(postInspect.exceedsReaSentinelLimit).toBe(true);
+    });
+
+    it("throws UnsupportedElectronFuseContextError and leaves bytes untouched when embedded ASAR hash mismatches asarHeaderHash", () => {
+      const embeddedHash = createHash("sha256")
+        .update("embedded-asar-header")
+        .digest("hex");
+      const mismatchedHash = createHash("sha256")
+        .update("tampered-asar-header")
+        .digest("hex");
+      const elf = buildValidElf64Fixture({
+        embedElectronFuse: true,
+        asarIntegrityJson: buildAsarIntegrityJson(embeddedHash),
+      });
+      const snapshot = Buffer.from(elf);
+
+      expect(() =>
+        hardenElectronFusesWithContext(elf, {
+          electronVersion: "32.1.0",
+          hasEmbeddedAsarIntegrity: true,
+          asarHeaderHash: mismatchedHash,
+          codeSigningPolicy: "will-resign",
+        }),
+      ).toThrow(UnsupportedElectronFuseContextError);
+      expect(elf.equals(snapshot)).toBe(true);
+    });
+
+    it("throws UnsupportedElectronFuseContextError and leaves bytes untouched when no matching valid embedded ASAR integrity block exists", () => {
+      const asarHash = createHash("sha256")
+        .update("verified-asar-header")
+        .digest("hex");
+      const context = {
+        electronVersion: "32.1.0",
+        hasEmbeddedAsarIntegrity: true,
+        asarHeaderHash: asarHash,
+        codeSigningPolicy: "will-resign",
+      } as const;
+
+      const candidates = [
+        buildValidElf64Fixture({ embedElectronFuse: true }),
+        ...[
+          { algorithm: "SHA1", hash: asarHash, blockSize: 4194304, blocks: [] },
+          {
+            algorithm: "SHA256",
+            hash: asarHash,
+            blockSize: 4096,
+            blocks: [],
+          },
+          {
+            algorithm: "SHA256",
+            hash: asarHash,
+            blockSize: 4194304,
+            blocks: ["not-hex"],
+          },
+        ].map((block) =>
+          buildValidElf64Fixture({
+            embedElectronFuse: true,
+            asarIntegrityJson: JSON.stringify(block),
+          }),
+        ),
+      ];
+
+      for (const elf of candidates) {
+        const snapshot = Buffer.from(elf);
+        expect(() => hardenElectronFusesWithContext(elf, context)).toThrow(
+          UnsupportedElectronFuseContextError,
+        );
+        expect(elf.equals(snapshot)).toBe(true);
+      }
+    });
+
+    it("verifies embedded ASAR integrity across whitespace, key order, path wrappers, and multi-MB binaries", () => {
+      const asarHash = createHash("sha256")
+        .update("verified-asar-header")
+        .digest("hex");
+      const otherHash = createHash("sha256")
+        .update("other-asar-header")
+        .digest("hex");
+      const blockHash = createHash("sha256").update("block-0").digest("hex");
+      const integritySection = [
+        "{",
+        `  "resources/other.asar": ${buildAsarIntegrityJson(otherHash)},`,
+        '  "resources/app.asar": {',
+        `    "blocks": ["${blockHash}"],`,
+        '    "blockSize": 4194304,',
+        `    "hash": "${asarHash}",`,
+        '    "algorithm": "SHA256"',
+        "  }",
+        "}",
+      ].join("\n");
+      const binary = Buffer.concat([
+        buildValidElf64Fixture({ embedElectronFuse: true }),
+        Buffer.alloc(2 * 1024 * 1024, 0xab),
+        Buffer.from(integritySection, "utf8"),
+        Buffer.alloc(16, 0),
+      ]);
+
+      const report = hardenElectronFusesWithContext(binary, {
+        electronVersion: "32.1.0",
+        asarPath: "resources/app.asar",
+        hasEmbeddedAsarIntegrity: true,
+        asarHeaderHash: asarHash.toUpperCase(),
+        codeSigningPolicy: "will-resign",
+      });
+
+      expect(report.asarIntegrityStatus).toBe("verified");
+      expect(inspectElectronFusesBuffer(report.buffer).hardened).toBe(true);
+    });
+
+    it("preserves REMOVED ('r') in slots 0-3 and omits them from mutatedFuses", () => {
+      const asarHash = createHash("sha256")
+        .update("verified-asar-header")
+        .digest("hex");
+      const base = buildValidElf64Fixture({
+        embedElectronFuse: true,
+        asarIntegrityJson: buildAsarIntegrityJson(asarHash),
+      });
+      const elf = setFuseWire(base, [
+        ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
+      ]);
+
+      const report = hardenElectronFusesWithContext(elf, {
+        electronVersion: "32.1.0",
+        hasEmbeddedAsarIntegrity: true,
+        asarHeaderHash: asarHash,
+        codeSigningPolicy: "will-resign",
+      });
+
+      expect(report.mutatedFuses).toEqual([
+        "RunAsNode",
+        "EnableNodeCliInspectArguments",
+        "EnableEmbeddedAsarIntegrityValidation",
+        "OnlyLoadAppFromAsar",
+      ]);
+      expect(report.fusePolicy.mutatedFuses.EnableCookieEncryption).toBeUndefined();
+      expect(
+        report.fusePolicy.mutatedFuses.EnableNodeOptionsEnvironmentVariable,
+      ).toBeUndefined();
+
+      const post = inspectElectronFusesBuffer(report.buffer);
+      expect(post.fuses.RunAsNode).toBe("disabled");
+      expect(post.fuses.EnableCookieEncryption).toBe("removed");
+      expect(post.fuses.EnableNodeOptionsEnvironmentVariable).toBe("removed");
+      expect(post.fuses.EnableNodeCliInspectArguments).toBe("disabled");
+      expect(post.asarIntegrityEnforced).toBe(true);
+      expect(post.onlyLoadFromAsarEnforced).toBe(true);
+      expect(post.hardened).toBe(false);
+
+      const removedSafeWire = setFuseWire(base, [
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.ENABLED,
+      ]);
+      expect(inspectElectronFusesBuffer(removedSafeWire).hardened).toBe(true);
+    });
+
+    it.each([4, 5])(
+      "throws UnsupportedElectronFuseContextError and leaves bytes untouched when fuse slot %i is REMOVED ('r')",
+      (removedIndex) => {
+        const asarHash = createHash("sha256")
+          .update("verified-asar-header")
+          .digest("hex");
+        const base = buildValidElf64Fixture({
+          embedElectronFuse: true,
+          asarIntegrityJson: buildAsarIntegrityJson(asarHash),
+        });
+        const wire: number[] = [
+          ELECTRON_FUSE_STATE.ENABLED,
+          ELECTRON_FUSE_STATE.DISABLED,
+          ELECTRON_FUSE_STATE.ENABLED,
+          ELECTRON_FUSE_STATE.ENABLED,
+          ELECTRON_FUSE_STATE.DISABLED,
+          ELECTRON_FUSE_STATE.DISABLED,
+        ];
+        wire[removedIndex] = ELECTRON_FUSE_STATE.REMOVED;
+        const elf = setFuseWire(base, wire);
+        const snapshot = Buffer.from(elf);
+
+        expect(() =>
+          hardenElectronFusesWithContext(elf, {
+            electronVersion: "32.1.0",
+            hasEmbeddedAsarIntegrity: true,
+            asarHeaderHash: asarHash,
+            codeSigningPolicy: "will-resign",
+          }),
+        ).toThrow(UnsupportedElectronFuseContextError);
+        expect(elf.equals(snapshot)).toBe(true);
+      },
+    );
+
+    it("hardenAndOverflowElectronFuses preserves REMOVED ('r') slots while hardening the rest of the wire", () => {
+      const elf = setFuseWire(buildValidElf64Fixture({ embedElectronFuse: true }), [
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.REMOVED,
+        ELECTRON_FUSE_STATE.DISABLED,
+        ELECTRON_FUSE_STATE.REMOVED,
+      ]);
+
+      const res = hardenAndOverflowElectronFuses(
+        elf,
+        new SeededPrng("removed-fuse-test"),
+      );
+      expect(res.patchedInPlaceCount).toBe(1);
+      expect(res.decoySentinelsInjected).toBe(34);
+
+      const post = inspectElectronFusesBuffer(
+        Buffer.concat([elf, res.decoySentinelsBuffer]),
+      );
+      expect(post.status).toBe("verified");
+      expect(post.fuses.RunAsNode).toBe("removed");
+      expect(post.fuses.EnableCookieEncryption).toBe("removed");
+      expect(post.fuses.EnableNodeOptionsEnvironmentVariable).toBe("disabled");
+      expect(post.fuses.EnableNodeCliInspectArguments).toBe("removed");
+      expect(post.fuses.EnableEmbeddedAsarIntegrityValidation).toBe("enabled");
+      expect(post.fuses.OnlyLoadAppFromAsar).toBe("removed");
     });
   });
 });

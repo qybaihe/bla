@@ -25,6 +25,9 @@ import {
 } from "../src/shields/formats/model.js";
 import { inspectPcapCapture, protectPcapCaptureBuffer } from "../src/shields/formats/pcap-capture.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
+import { hasManagedClrMetadata } from "../src/core/detector.js";
+import { UnsupportedDotnetManagedError } from "../src/shields/formats/dotnet-managed.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 /**
  * The shields below are reachable from `protectTarget` (`src/engine/protector.ts`)
@@ -124,20 +127,36 @@ describe("dotnet managed shield", () => {
     }
   });
 
-  it("appends its metadata without touching the original bytes", () => {
-    // `MZ` plus a CLR metadata root (`BSJB`) is what the detector routes on, and
-    // what the shield's own admission gate now requires.
-    const input = Buffer.concat([
-      Buffer.from([0x4d, 0x5a, 0x90, 0x00]),
-      Buffer.alloc(64, 7),
-      Buffer.from("BSJB", "ascii"),
-    ]);
+  it("appends its metadata without touching the original bytes or adding a BLA banner", () => {
+    const input = buildPeFixture({ managed: true });
     const result = protectDotnetManagedBuffer(input, {
       intensity: "balanced",
       seed: "dotnet-seed",
     });
     expect(result.buffer.subarray(0, input.length).equals(input)).toBe(true);
     expect(result.buffer.length).toBeGreaterThan(input.length);
+    expect(result.buffer.toString("latin1")).not.toContain("BLA_DOTNET_CLR_SHIELD_V1");
+  });
+
+  it("refuses a native PE whose .text happens to contain BSJB bytes", () => {
+    const nativePe = buildPeFixture({ managed: false });
+    expect(() =>
+      protectDotnetManagedBuffer(nativePe, { intensity: "balanced", seed: "dotnet-seed" }),
+    ).toThrow(UnsupportedDotnetManagedError);
+  });
+
+  it("returns false instead of throwing RangeError on truncated PE headers", () => {
+    for (const sizeOfOptionalHeader of [0, 1, 2]) {
+      const truncated = Buffer.alloc(0x40 + 24 + sizeOfOptionalHeader, 0);
+      truncated.write("MZ", 0, "ascii");
+      truncated.writeUInt32LE(0x40, 0x3c);
+      truncated.write("PE\0\0", 0x40, "ascii");
+      truncated.writeUInt16LE(1, 0x46);
+      truncated.writeUInt16LE(sizeOfOptionalHeader, 0x54);
+      expect(() => hasManagedClrMetadata(truncated)).not.toThrow();
+      expect(hasManagedClrMetadata(truncated)).toBe(false);
+    }
+    expect(hasManagedClrMetadata(Buffer.from("MZ"))).toBe(false);
   });
 
   it("refuses a buffer that is not a managed CLR assembly instead of appending to it", () => {

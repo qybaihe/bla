@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { handleMcpRequest } from "../src/mcp/server.js";
+import { basename, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleMcpRequest, type McpEngineHandlers } from "../src/mcp/server.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -36,4 +36,72 @@ describe("MCP error text path redaction", () => {
     expect(text).not.toContain(dir);
     expect(text).toContain("<path>");
   });
+
+  it("redacts realpath-resolved temp paths such as /private/var/... on macOS", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-redact-realpath-"));
+    dirs.push(dir);
+    const realDir = realpathSync(dir);
+    const missing = join(realDir, "does-not-exist.js");
+    const result = await call("bla_protect", { input_path: missing });
+    expect(result.isError).toBe(true);
+    const text = result.content.map((c) => c.text).join("\n");
+    expect(text).not.toContain(realDir);
+    expect(text).toBe(
+      `Unsupported or missing target path: ${join("<path>", basename(dir), "does-not-exist.js")}`,
+    );
+  });
+
+  it("does not mangle sibling directories that share a prefix with cwd", async () => {
+    const sibling = `${process.cwd()}-secret/customer.js`;
+    const inside = join(process.cwd(), "customer.js");
+    const text = await callProtectError(`Cannot read ${sibling} while loading ${inside}`);
+    expect(text).not.toContain("<path>-secret");
+    expect(text).not.toContain(process.cwd());
+    expect(text).toContain("customer.js");
+  });
+
+  it("redacts POSIX paths outside known roots without mangling URLs or prose", async () => {
+    const text = await callProtectError(
+      "Missing /etc/bla-missing/secret.js, /private/tmp/bla-missing/out.js and /opt/bla/tool.js; see https://example.com/etc/docs and/or etc/opt",
+    );
+    expect(text).not.toContain("/etc/bla-missing/secret.js");
+    expect(text).not.toContain("/private/tmp/bla-missing/out.js");
+    expect(text).not.toContain("/opt/bla/tool.js");
+    expect(text).toContain("<path>");
+    expect(text).toContain("https://example.com/etc/docs");
+    expect(text).toContain("and/or etc/opt");
+  });
 });
+
+async function callProtectError(message: string): Promise<string> {
+  const handlers: McpEngineHandlers = {
+    hardenProject: vi.fn(),
+    defendTarget: vi.fn(),
+    auditTarget: vi.fn(),
+    protectTarget: vi.fn(() => {
+      throw new Error(message);
+    }),
+    verifyTarget: vi.fn(),
+    runShowcaseBenchmark: vi.fn(),
+    emitCompileTimeNativeHeader: vi.fn(),
+    runDoctor: vi.fn(),
+    inspectReleaseExposure: vi.fn(),
+    initBlaConfig: vi.fn(),
+  };
+  const res = await handleMcpRequest(
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "bla_protect", arguments: { input_path: "placeholder.js" } },
+    },
+    handlers,
+  );
+  expect(res?.error).toBeUndefined();
+  const result = res!.result as {
+    isError: boolean;
+    content: ReadonlyArray<{ type: string; text: string }>;
+  };
+  expect(result.isError).toBe(true);
+  return result.content.map((c) => c.text).join("\n");
+}

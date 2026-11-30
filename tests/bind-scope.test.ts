@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -175,5 +176,88 @@ describe("bind-scope (Direction-4 honest code lock)", () => {
     const content = (lint!.result as { structuredContent: { shouldRefuseBankrupt: boolean } })
       .structuredContent;
     expect(content.shouldRefuseBankrupt).toBe(false);
+  });
+
+  it("runs the expiration check before other statements on the use strict line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-bind-sameline-"));
+    const entry = join(dir, "index.cjs");
+    writeFileSync(entry, '#!/usr/bin/env node\n"use strict"; console.log("SIDE_EFFECT_RAN");\n');
+    const report = applyBindScope({
+      directory: dir,
+      entryPath: entry,
+      validUntil: "2000-01-01T00:00:00.000Z",
+    });
+    expect(report.status).toBe("ok");
+
+    const run = spawnSync(process.execPath, [entry], { encoding: "utf8" });
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("after validUntil");
+  });
+
+  it("preserves strict mode in a single-line use strict file without a newline", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-bind-nolb-"));
+    const entry = join(dir, "index.cjs");
+    writeFileSync(entry, '"use strict"; console.log((function () { return this === undefined; })());');
+    const report = applyBindScope({
+      directory: dir,
+      entryPath: entry,
+      validUntil: "2099-01-01T00:00:00.000Z",
+    });
+    expect(report.status).toBe("ok");
+
+    const run = spawnSync(process.execPath, [entry], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("true\n");
+  });
+
+  it("runs semicolonless directive entries cleanly when valid and throws the expiration error when expired", () => {
+    const cases = [
+      {
+        name: "asi-strict",
+        source: '"use strict"\nconsole.log((function () { return this === undefined; })());\n',
+        validStdout: "true\n",
+      },
+      {
+        name: "asi-use-client",
+        source: `'use client'\nconsole.log("SIDE_EFFECT_RAN");\n`,
+        validStdout: "SIDE_EFFECT_RAN\n",
+      },
+      {
+        name: "single-no-semi",
+        source: '"use strict"',
+        validStdout: "",
+      },
+    ];
+    for (const item of cases) {
+      const validDir = mkdtempSync(join(tmpdir(), `bla-bind-asi-valid-${item.name}-`));
+      const validEntry = join(validDir, "index.cjs");
+      writeFileSync(validEntry, item.source);
+      expect(
+        applyBindScope({
+          directory: validDir,
+          entryPath: validEntry,
+          validUntil: "2099-01-01T00:00:00.000Z",
+        }).status,
+      ).toBe("ok");
+      const validRun = spawnSync(process.execPath, [validEntry], { encoding: "utf8" });
+      expect(validRun.status, validRun.stderr).toBe(0);
+      expect(validRun.stdout).toBe(item.validStdout);
+
+      const expiredDir = mkdtempSync(join(tmpdir(), `bla-bind-asi-expired-${item.name}-`));
+      const expiredEntry = join(expiredDir, "index.cjs");
+      writeFileSync(expiredEntry, item.source);
+      expect(
+        applyBindScope({
+          directory: expiredDir,
+          entryPath: expiredEntry,
+          validUntil: "2000-01-01T00:00:00.000Z",
+        }).status,
+      ).toBe("ok");
+      const expiredRun = spawnSync(process.execPath, [expiredEntry], { encoding: "utf8" });
+      expect(expiredRun.status).not.toBe(0);
+      expect(expiredRun.stdout).toBe("");
+      expect(expiredRun.stderr).toContain("after validUntil");
+    }
   });
 });

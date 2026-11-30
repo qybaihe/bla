@@ -1,5 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
-import { hasManagedClrMetadata, MANAGED_HEADER_SCAN_BYTES } from "../../core/detector.js";
+import { hasManagedClrMetadata } from "../../core/detector.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
 
@@ -87,9 +87,9 @@ export function protectDotnetManagedBuffer(
   // detector routes on the same predicate, but `protectDotnetManagedBuffer` is
   // exported, and appending a metadata section to anything else corrupts the
   // file while the caller is told it was hardened.
-  if (!hasManagedClrMetadata(rawBuffer.subarray(0, MANAGED_HEADER_SCAN_BYTES))) {
+  if (!hasManagedClrMetadata(rawBuffer)) {
     throw new UnsupportedDotnetManagedError(
-      "Refusing to harden a buffer that is not a managed CLR assembly: a PE image must carry the `MZ` magic and a `BSJB` metadata root in its first 4096 bytes.",
+      "Refusing to harden a buffer that is not a managed CLR assembly: expected a PE image with a CLR runtime header (data directory 14) and a `BSJB` metadata root.",
     );
   }
   const prng = new SeededPrng(options.seed ?? "bla-dotnet-v1");
@@ -100,7 +100,6 @@ export function protectDotnetManagedBuffer(
   const metadataSection = Buffer.from(
     [
       "",
-      "BLA_DOTNET_CLR_SHIELD_V1",
       ...plan.decoyPInvokeImports,
       `charge:${plan.totalReaRepresentationChargeBytes}`,
       `maxRepresentationBytes:${REA_MAX_MANAGED_METADATA_REPRESENTATION_BYTES}`,

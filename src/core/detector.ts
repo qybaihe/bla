@@ -27,19 +27,67 @@ export function isTypeScriptDeclarationPath(targetPath: string): boolean {
  */
 export const MANAGED_HEADER_SCAN_BYTES = 4096;
 
-const CLR_METADATA_ROOT = Buffer.from("BSJB", "ascii");
+const PE_SIGNATURE = 0x00004550; // "PE\0\0"
+const CLR_METADATA_ROOT = 0x424a5342; // "BSJB" little-endian
+const COR20_HEADER_BYTES = 0x48;
+
+function mapPeRvaToOffset(
+  header: Buffer,
+  sectionTableOffset: number,
+  numberOfSections: number,
+  rva: number,
+): number {
+  for (let i = 0; i < numberOfSections; i++) {
+    const sec = sectionTableOffset + i * 40;
+    if (sec + 40 > header.length) return -1;
+    const virtualSize = header.readUInt32LE(sec + 8);
+    const virtualAddress = header.readUInt32LE(sec + 12);
+    const rawSize = header.readUInt32LE(sec + 16);
+    const rawPtr = header.readUInt32LE(sec + 20);
+    if (rva >= virtualAddress && rva - virtualAddress < Math.max(virtualSize, rawSize)) {
+      const offset = rawPtr + (rva - virtualAddress);
+      return offset < header.length ? offset : -1;
+    }
+  }
+  return -1;
+}
 
 /**
- * `true` for a PE image (`MZ`) whose header slice carries the CLR metadata root
- * (`BSJB`). The detector and the `dotnet-managed` shield share this one predicate
- * so routing and the shield's own admission gate cannot drift apart.
+ * `true` for a PE32/PE32+ image whose COM Descriptor data directory (index 14)
+ * points to an `IMAGE_COR20_HEADER` whose metadata directory points to a `BSJB`
+ * root. Native PE images that merely contain the bytes `BSJB` in code or data
+ * do not have a CLR header and are not managed assemblies.
  */
 export function hasManagedClrMetadata(header: Buffer): boolean {
+  if (header.length < 0x40 || header[0] !== 0x4d || header[1] !== 0x5a) return false;
+  const peOffset = header.readUInt32LE(0x3c);
+  if (peOffset < 0x40 || peOffset + 24 > header.length) return false;
+  if (header.readUInt32LE(peOffset) !== PE_SIGNATURE) return false;
+  const coff = peOffset + 4;
+  const numberOfSections = header.readUInt16LE(coff + 2);
+  const sizeOfOptionalHeader = header.readUInt16LE(coff + 16);
+  if (numberOfSections < 1 || numberOfSections > 96) return false;
+  const opt = peOffset + 24;
+  if (sizeOfOptionalHeader < 2 || opt + sizeOfOptionalHeader > header.length) return false;
+  const magic = header.readUInt16LE(opt);
+  const dataDirsOffset = magic === 0x10b ? 96 : magic === 0x20b ? 112 : -1;
+  if (dataDirsOffset < 0 || sizeOfOptionalHeader < dataDirsOffset + 15 * 8) return false;
+  if (header.readUInt32LE(opt + dataDirsOffset - 4) <= 14) return false;
+
+  const clrDir = opt + dataDirsOffset + 14 * 8;
+  const clrRva = header.readUInt32LE(clrDir);
+  if (clrRva === 0 || header.readUInt32LE(clrDir + 4) < COR20_HEADER_BYTES) return false;
+  const sectionTable = opt + sizeOfOptionalHeader;
+  const cliOffset = mapPeRvaToOffset(header, sectionTable, numberOfSections, clrRva);
+  if (cliOffset < 0 || cliOffset + 16 > header.length) return false;
+  if (header.readUInt32LE(cliOffset) < COR20_HEADER_BYTES) return false;
+  const metadataRva = header.readUInt32LE(cliOffset + 8);
+  if (metadataRva === 0 || header.readUInt32LE(cliOffset + 12) < 16) return false;
+  const metadataOffset = mapPeRvaToOffset(header, sectionTable, numberOfSections, metadataRva);
   return (
-    header.length >= 2 &&
-    header[0] === 0x4d &&
-    header[1] === 0x5a &&
-    header.includes(CLR_METADATA_ROOT)
+    metadataOffset >= 0 &&
+    metadataOffset + 4 <= header.length &&
+    header.readUInt32LE(metadataOffset) === CLR_METADATA_ROOT
   );
 }
 

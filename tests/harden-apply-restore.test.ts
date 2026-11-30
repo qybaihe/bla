@@ -18,7 +18,10 @@ import { hardenProject, restoreHardenedProject } from "../src/engine/harden.js";
 import {
   applyHardenedOutputs,
   listAppliedFiles,
+  loadApplyState,
   resolveApplyStateDirectory,
+  restoreAppliedOriginals,
+  suspendAppliedOutputs,
 } from "../src/engine/harden-apply.js";
 import { handleMcpRequest } from "../src/mcp/server.js";
 
@@ -367,4 +370,124 @@ describe("harden apply / restore", () => {
     },
     30000,
   );
+
+  it("restores saved originals when a promoted file was deleted from disk", () => {
+    const dir = makeBuiltProject();
+    const stateDirectory = resolveApplyStateDirectory(dir, tempDir("bla-apply-state-"));
+    const mirror = tempDir("bla-apply-mirror-");
+    const hardenedMain = join(mirror, "main.cjs");
+    const hardenedLicense = join(mirror, "license.cjs");
+    const hardenedManifest = join(mirror, "main.cjs.bla-manifest.json");
+    writeFileSync(hardenedMain, "/* hardened main */\n", "utf8");
+    writeFileSync(hardenedLicense, "/* hardened license */\n", "utf8");
+    writeFileSync(hardenedManifest, '{"hardened":true}\n', "utf8");
+
+    const applied = applyHardenedOutputs({
+      projectDirectory: dir,
+      stateDirectory,
+      runId: "missing-destination",
+      candidates: [
+        { outputPath: hardenedMain, destinationPath: join(dir, "dist", "main.cjs") },
+        { outputPath: hardenedLicense, destinationPath: join(dir, "dist", "license.cjs") },
+        {
+          outputPath: hardenedManifest,
+          destinationPath: join(dir, "dist", "main.cjs.bla-manifest.json"),
+        },
+      ],
+      buildDirNames: ["dist"],
+    });
+    expect(applied.status).toBe("applied");
+    expect(applied.added).toEqual(["dist/main.cjs.bla-manifest.json"]);
+
+    rmSync(join(dir, "dist"), { recursive: true, force: true });
+
+    const restored = restoreAppliedOriginals(dir, stateDirectory);
+    expect(restored.status).toBe("restored");
+    expect([...(restored.restored ?? [])].sort()).toEqual(["dist/license.cjs", "dist/main.cjs"]);
+    expect(readFileSync(join(dir, "dist", "main.cjs"), "utf8")).toBe(MAIN);
+    expect(readFileSync(join(dir, "dist", "license.cjs"), "utf8")).toBe(LICENSE);
+    expect(existsSync(join(dir, "dist", "main.cjs.bla-manifest.json"))).toBe(false);
+    expect(loadApplyState(stateDirectory)).toBeUndefined();
+  }, 30000);
+
+  it("drops carried added-file state that a re-apply did not leave in place", () => {
+    const dir = makeBuiltProject();
+    const stateDirectory = resolveApplyStateDirectory(dir, tempDir("bla-apply-state-"));
+    const firstMirror = tempDir("bla-apply-mirror-");
+    const firstMain = join(firstMirror, "main.cjs");
+    const staleManifest = join(firstMirror, "main.cjs.bla-manifest.json");
+    const keptSidecar = join(firstMirror, "license.cjs.bla-sidecar.json");
+    const editedSidecar = join(firstMirror, "config.json.bla-sidecar.json");
+    const keptBytes = '{"sidecar":1}\n';
+    writeFileSync(firstMain, "/* hardened main v1 */\n", "utf8");
+    writeFileSync(staleManifest, '{"run":1}\n', "utf8");
+    writeFileSync(keptSidecar, keptBytes, "utf8");
+    writeFileSync(editedSidecar, '{"sidecar":2}\n', "utf8");
+
+    const first = applyHardenedOutputs({
+      projectDirectory: dir,
+      stateDirectory,
+      runId: "first-run",
+      candidates: [
+        { outputPath: firstMain, destinationPath: join(dir, "dist", "main.cjs") },
+        {
+          outputPath: staleManifest,
+          destinationPath: join(dir, "dist", "main.cjs.bla-manifest.json"),
+        },
+        {
+          outputPath: keptSidecar,
+          destinationPath: join(dir, "dist", "license.cjs.bla-sidecar.json"),
+        },
+        {
+          outputPath: editedSidecar,
+          destinationPath: join(dir, "dist", "config.json.bla-sidecar.json"),
+        },
+      ],
+      buildDirNames: ["dist"],
+    });
+    expect(first.status).toBe("applied");
+    expect([...(first.added ?? [])].sort()).toEqual([
+      "dist/config.json.bla-sidecar.json",
+      "dist/license.cjs.bla-sidecar.json",
+      "dist/main.cjs.bla-manifest.json",
+    ]);
+
+    const suspension = suspendAppliedOutputs(dir, stateDirectory);
+    expect(suspension.active).toBe(true);
+    expect(existsSync(join(dir, "dist", "main.cjs.bla-manifest.json"))).toBe(false);
+
+    writeFileSync(join(dir, "dist", "license.cjs.bla-sidecar.json"), keptBytes, "utf8");
+    writeFileSync(join(dir, "dist", "config.json.bla-sidecar.json"), "rebuilt\n", "utf8");
+
+    const secondMirror = tempDir("bla-apply-mirror-");
+    const secondMain = join(secondMirror, "main.cjs");
+    writeFileSync(secondMain, "/* hardened main v2 */\n", "utf8");
+    const second = applyHardenedOutputs({
+      projectDirectory: dir,
+      stateDirectory,
+      runId: "second-run",
+      candidates: [{ outputPath: secondMain, destinationPath: join(dir, "dist", "main.cjs") }],
+      buildDirNames: ["dist"],
+    });
+    suspension.discard();
+
+    expect(second.status).toBe("applied");
+    expect([...(second.removed ?? [])].sort()).toEqual([
+      "dist/config.json.bla-sidecar.json",
+      "dist/main.cjs.bla-manifest.json",
+    ]);
+    const state = loadApplyState(stateDirectory);
+    expect(state?.files.map((file) => file.relativePath).sort()).toEqual([
+      "dist/license.cjs.bla-sidecar.json",
+      "dist/main.cjs",
+    ]);
+    expect(readFileSync(join(dir, "dist", "config.json.bla-sidecar.json"), "utf8")).toBe("rebuilt\n");
+
+    const restored = restoreAppliedOriginals(dir, stateDirectory);
+    expect(restored.status).toBe("restored");
+    expect(restored.restored).toEqual(["dist/main.cjs"]);
+    expect(restored.removed).toEqual(["dist/license.cjs.bla-sidecar.json"]);
+    expect(readFileSync(join(dir, "dist", "main.cjs"), "utf8")).toBe(MAIN);
+    expect(readFileSync(join(dir, "dist", "config.json.bla-sidecar.json"), "utf8")).toBe("rebuilt\n");
+  }, 30000);
 });

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleMcpRequest,
+  MAX_STRING_ARG_CHARS,
   type McpEngineHandlers,
 } from "../src/mcp/server.js";
 
@@ -58,5 +59,38 @@ describe("MCP string-length and numeric magnitude bounds", () => {
   it("accepts realistic numeric arguments", async () => {
     const { res } = await call("bla_discover", { offset: 0 });
     expect(res?.error).toBeUndefined();
+  });
+
+  it.each(["constructor", "toString", "valueOf", "hasOwnProperty"])(
+    "rejects Object.prototype key '%s' when additionalProperties is false",
+    async (key) => {
+      const { res, handlers } = await call("bla_harden", {
+        dry_run: true,
+        [key]: "x",
+      });
+      expect(res?.error?.code).toBe(-32602);
+      expect(res?.error?.message).toContain(`unknown argument '${key}'`);
+      for (const fn of Object.values(handlers)) expect(fn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a string array item beyond the default character cap", async () => {
+    const { res, handlers } = await call("bla_harden", {
+      dry_run: true,
+      exclude: ["dist/vendor", "x".repeat(70_000)],
+    });
+    expect(res?.error?.code).toBe(-32602);
+    expect(res?.error?.message).toContain("character limit");
+    for (const fn of Object.values(handlers)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("rejects a string array item one character over the cap", async () => {
+    const { res, handlers } = await call("bla_harden", {
+      dry_run: true,
+      exclude: ["x".repeat(MAX_STRING_ARG_CHARS + 1)],
+    });
+    expect(res?.error?.code).toBe(-32602);
+    expect(res?.error?.message).toContain(`${MAX_STRING_ARG_CHARS}-character limit`);
+    for (const fn of Object.values(handlers)) expect(fn).not.toHaveBeenCalled();
   });
 });
