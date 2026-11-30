@@ -10,6 +10,7 @@ import {
   InvalidPythonSourceError,
   collectPythonIdentifiers,
   drawPrivatePythonName,
+  isPythonDocstringStatement,
   scanPythonPrologue,
   splitPythonLogicalLines,
   tokenizePythonSource,
@@ -696,6 +697,117 @@ function templateDrift(detail: string): Error {
   );
 }
 
+/** Decode the exact runtime `str` value of a plain (`""` / `"u"`) Python string literal. */
+function decodePlainPythonStringLiteral(raw: string, prefixLength: number): string | null {
+  if (raw.includes("\\N{")) return null;
+  const quote = raw[prefixLength]!;
+  const quoteLen = raw.startsWith(quote.repeat(3), prefixLength) ? 3 : 1;
+  const body = raw.slice(prefixLength + quoteLen, raw.length - quoteLen);
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const next = body[++i];
+    if (next === undefined) return null;
+    if (next === "\r" && body[i + 1] === "\n") {
+      i++;
+      continue;
+    }
+    if (next === "\n") continue;
+    const simple: Record<string, string> = {
+      "\\": "\\", "'": "'", '"': '"', a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v",
+    };
+    if (simple[next] !== undefined) {
+      out += simple[next];
+    } else if (next >= "0" && next <= "7") {
+      let oct = next;
+      while (oct.length < 3 && body[i + 1] >= "0" && body[i + 1] <= "7") oct += body[++i];
+      out += String.fromCodePoint(parseInt(oct, 8) & 0xff);
+    } else if (next === "x" || next === "u" || next === "U") {
+      const len = next === "x" ? 2 : next === "u" ? 4 : 8;
+      const hex = body.slice(i + 1, i + 1 + len);
+      if (hex.length !== len || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+      const cp = parseInt(hex, 16);
+      if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff && next !== "x")) return null;
+      out += String.fromCodePoint(cp);
+      i += len;
+    } else {
+      out += "\\" + next;
+    }
+  }
+  return out;
+}
+
+/**
+ * Encode plain customer `str` literals at maximum/bankrupt. Skips docstrings,
+ * import/from lines, annotations, match `case` lines, and non-plain prefixes;
+ * joins implicitly concatenated runs with `+`.
+ */
+function encodePythonCustomerStrings(
+  source: string,
+  decodeFnName: string,
+  stateSeed: number,
+  prng: SeededPrng,
+): { readonly code: string; readonly encodedCount: number } {
+  const tokens = tokenizePythonSource(source);
+  const skip = new Set<PythonToken>();
+  for (const line of splitPythonLogicalLines(tokens)) {
+    const first = line.tokens[0];
+    if (!first) continue;
+    if (
+      isNameToken(first, "import") ||
+      isNameToken(first, "from") ||
+      isNameToken(first, "case") ||
+      isPythonDocstringStatement(line.tokens)
+    ) {
+      for (const t of line.tokens) skip.add(t);
+      continue;
+    }
+    for (const t of annotationTokens(line.tokens)) skip.add(t);
+  }
+
+  const isEncodable = (t: PythonToken | undefined): t is PythonToken =>
+    t !== undefined &&
+    t.kind === "string" &&
+    (t.text === "" || t.text === "u") &&
+    !skip.has(t);
+
+  let out = "";
+  let cursor = 0;
+  let encodedCount = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (!isEncodable(token)) continue;
+    const run: Array<{ readonly hex: string; readonly k: number }> = [];
+    let end = token.end;
+    let j = i;
+    while (j < tokens.length && isEncodable(tokens[j])) {
+      const t = tokens[j]!;
+      const decoded = decodePlainPythonStringLiteral(source.slice(t.start, t.end), t.text.length);
+      if (decoded === null) break;
+      const plain = Buffer.from(decoded, "utf8");
+      const k = prng.nextInt(1, 255);
+      const cipher = Buffer.alloc(plain.length);
+      for (let b = 0; b < plain.length; b++) {
+        cipher[b] = plain[b]! ^ (((stateSeed ^ k) + b * 73) & 255);
+      }
+      run.push({ hex: cipher.toString("hex"), k });
+      end = t.end;
+      encodedCount++;
+      j++;
+    }
+    if (run.length === 0) continue;
+    const expr = run.map((r) => `${decodeFnName}("${r.hex}", ${r.k})`).join(" + ");
+    out += source.slice(cursor, token.start) + (run.length > 1 ? `(${expr})` : expr);
+    cursor = end;
+    i = j - 1;
+  }
+  return { code: out + source.slice(cursor), encodedCount };
+}
+
 /**
  * Make generated module-level Python safe to share a namespace — and a file —
  * with customer code:
@@ -810,6 +922,8 @@ export function protectPythonSource(
   readonly diagnosticsEmbedded: number;
   readonly customerDefsWoven: number;
   readonly weaveDecoys: boolean;
+  /** Customer plain string literals XOR-encoded (maximum/bankrupt only). */
+  readonly stringsEncoded?: number;
   /** Encoding the source declared (CPython codec spelling); `code` is UTF-8 text. */
   readonly sourceEncoding: string;
 } {
@@ -920,12 +1034,33 @@ export function protectPythonSource(
     `${probeName}(0)`,
   ].join("\n");
 
+  const wantsStringEncryption = intensity === "maximum" || intensity === "bankrupt";
+  const stateSeedMatch = wantsStringEncryption && tarpit.stateVarName
+    ? new RegExp(`^${tarpit.stateVarName} = 0x([0-9a-f]+) \\| 1$`, "m").exec(tarpitCode)
+    : null;
+  const stateSeed = stateSeedMatch ? (parseInt(stateSeedMatch[1]!, 16) | 1) >>> 0 : undefined;
+  const decodeFnName =
+    stateSeed !== undefined && tarpit.sharedSlotName
+      ? drawPrivatePythonName(naming, taken, { hint: "decode_utf8_segment" })
+      : undefined;
+  const stringDecoderBlock =
+    decodeFnName !== undefined
+      ? [
+          `def ${decodeFnName}(_h, _k):`,
+          `    if type(${tarpit.sharedSlotName!}.get("warm")) is not type(0):`,
+          `        raise RuntimeError("integrity check failed")`,
+          `    _b = bytes.fromhex(_h)`,
+          `    return bytes((_v ^ (((${tarpit.stateVarName!} ^ _k) + _i * 73) & 255) for _i, _v in enumerate(_b))).decode("utf-8")`,
+        ].join("\n")
+      : "";
+
   const preamble = [
     `import builtins as ${builtinsAlias}`,
     isolateInjectedPythonCode(
       [
         ...(selfSealBlock ? [selfSealBlock] : []),
         tarpitCode.replace(/\n+$/, ""),
+        ...(stringDecoderBlock ? [stringDecoderBlock] : []),
         deceptionBlock,
       ].join("\n\n"),
       builtinsAlias,
@@ -934,7 +1069,13 @@ export function protectPythonSource(
     .join("\n")
     .replace(/\r?\n/g, eol);
 
+  let stringsEncoded = 0;
   let customerTail = tail;
+  if (decodeFnName !== undefined && stateSeed !== undefined && customerTail.length > 0) {
+    const encoded = encodePythonCustomerStrings(customerTail, decodeFnName, stateSeed, naming);
+    customerTail = encoded.code;
+    stringsEncoded = encoded.encodedCount;
+  }
   let crossReferenceEdges = tarpit.crossReferenceEdges;
   let customerDefsWoven = 0;
 
@@ -986,6 +1127,7 @@ export function protectPythonSource(
     diagnosticsEmbedded: deception.diagnostics.diagnosticsInjected.length,
     customerDefsWoven,
     weaveDecoys,
+    ...(stringsEncoded > 0 ? { stringsEncoded } : {}),
     sourceEncoding: loaded.encoding,
   };
 }
