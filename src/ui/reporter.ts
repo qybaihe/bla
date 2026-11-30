@@ -350,6 +350,16 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
           `  ${ANSI.yellow}Honesty cap:${ANSI.reset}        raw ${rep.verification.defenseScoreRaw}/100 → reported ${rep.verification.defenseScore}/100`,
         ]
       : []),
+    ...(rep.verification.defenseScoreGaps !== undefined &&
+    rep.verification.defenseScoreGaps.length > 0
+      ? [
+          `  ${ANSI.bold}Known gaps (score honesty):${ANSI.reset}`,
+          ...rep.verification.defenseScoreGaps.map(
+            (gap) =>
+              `  • ${ANSI.yellow}${gap.id}${ANSI.reset} (cap ≤${gap.scoreCap}): ${sanitizeTerminalText(gap.summary)}`,
+          ),
+        ]
+      : []),
     "",
     `${ANSI.bold}${ANSI.blue}── 5-Stage Automated Counter-REA Pipeline ──────────────────────────────────────${ANSI.reset}`,
   ];
