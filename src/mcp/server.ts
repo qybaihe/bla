@@ -3312,6 +3312,7 @@ export async function handleMcpRequest(
         };
     }
   } catch (err) {
+    const error = redactAbsolutePaths(err instanceof Error ? err.message : String(err));
     return {
       jsonrpc: "2.0",
       id: req.id,
@@ -3319,9 +3320,12 @@ export async function handleMcpRequest(
         content: [
           {
             type: "text",
-            text: redactAbsolutePaths(err instanceof Error ? err.message : String(err)),
+            text: error,
           },
         ],
+        // docs/cli-and-mcp.md promises every tool result carries the JSON in
+        // structuredContent, including the last-resort error result.
+        structuredContent: { error },
         isError: true,
       },
     };

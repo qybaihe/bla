@@ -71,9 +71,24 @@ describe("MCP error text path redaction", () => {
     expect(text).toContain("https://example.com/etc/docs");
     expect(text).toContain("and/or etc/opt");
   });
+
+  it("keeps the documented structuredContent on a thrown engine error", async () => {
+    const result = await callProtectErrorResult("engine exploded");
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toEqual({ error: "engine exploded" });
+  });
 });
 
 async function callProtectError(message: string): Promise<string> {
+  const result = await callProtectErrorResult(message);
+  return result.content.map((c) => c.text).join("\n");
+}
+
+async function callProtectErrorResult(message: string): Promise<{
+  isError: boolean;
+  content: ReadonlyArray<{ type: string; text: string }>;
+  structuredContent?: unknown;
+}> {
   const handlers: McpEngineHandlers = {
     hardenProject: vi.fn(),
     defendTarget: vi.fn(),
@@ -101,7 +116,8 @@ async function callProtectError(message: string): Promise<string> {
   const result = res!.result as {
     isError: boolean;
     content: ReadonlyArray<{ type: string; text: string }>;
+    structuredContent?: unknown;
   };
   expect(result.isError).toBe(true);
-  return result.content.map((c) => c.text).join("\n");
+  return result;
 }
