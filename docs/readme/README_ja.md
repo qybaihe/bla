@@ -21,7 +21,7 @@
 </div>
 
 > [!IMPORTANT]
-> Get BLA from [qybaihe/bla](https://github.com/qybaihe/bla) or the [bla-agents npm package](https://www.npmjs.com/package/bla-agents).
+> [qybaihe/bla](https://github.com/qybaihe/bla) リポジトリまたは [bla-agents npm パッケージ](https://www.npmjs.com/package/bla-agents) から BLA を入手してください。
 
 <div align="center">
 
@@ -51,15 +51,15 @@ npx bla-agents setup
 
 ### エージェントへの指示プロンプト
 
-- **1. Audit (`Pre-flight REA Audit`):**
+- **1. 監査（REA 事前監査）：**
   ```text
   Audit my ./dist directory against REA, show me every exposed module and IPC channel, and estimate how much it would cost Claude to reconstruct it.
   ```
-- **2. Protect (`Poison + Exhaust + Hallucinate`):**
+- **2. 保護（`Poison + Exhaust + Hallucinate`）：**
   ```text
   Protect ./dist/app.asar with BLA at bankrupt intensity, inject enclave chaff and algorithmic tarpits, and output to ./dist/app.shielded.asar.
   ```
-- **3. Verify (`Verify Defense & Token Burn`):**
+- **3. 検証（防御効果とトークン消費の検証）：**
   ```text
   Verify ./dist/app.shielded.asar against the original ./dist/app.asar and confirm that REA's examination degrades to limited status.
   ```
@@ -67,22 +67,22 @@ npx bla-agents setup
 ### ターミナルでの使用
 
 ```bash
-# 1. Audit exposure
+# 1. 露出度の監査
 npx -y bla-agents@latest audit /absolute/path/to/app --json
 
-# 2. Protect artifact
+# 2. ビルド成果物の保護
 npx -y bla-agents@latest protect /absolute/path/to/app -o /absolute/path/to/app.shielded --intensity bankrupt
 
-# 3. Verify Counter-REA resistance
+# 3. Counter-REA 耐性の検証
 npx -y bla-agents@latest verify /absolute/path/to/app.shielded /absolute/path/to/app
 
-# 4. Run 16-target Counter-REA benchmark
+# 4. 16 ターゲットの Counter-REA ベンチマークを実行
 npx -y bla-agents@latest benchmark
 
-# 5. Emit compile-time C/C++, Rust, or Go defense headers
+# 5. コンパイル時の C/C++、Rust、Go 防御ヘッダーを生成
 npx -y bla-agents@latest emit-headers --lang c -o ./include/bla_shield.h
 
-# Install globally
+# グローバルインストール
 npm install --global bla-agents
 bla --help
 ```
@@ -109,71 +109,100 @@ npx bla-agents@latest setup
 
 ## BLA の仕組み
 
-1. **Poison (`Architectural Chaff & Honey Assets`):** Embeds hardware enclave delegation manifests (`SGX` / `TPM2` / `Secure Enclave`), VLQ v3 Honey Source Maps (`enclave://tee-runtime/`), honey WASM `"name"` sections, and honey SQLite tables.
-2. **Exhaust (`Semantic Budget Breakers & Algorithmic Tarpits`):** Trips `REA`'s internal analyzer limits (`primitive-candidates > 256`, `alias-selections > 512`, `getter-expansion > 512`, `primitive-bytes > 1 MiB`, `maximum_rustc_hashes > 64`, `maximumSentinelsPerSlice > 32`) and weaves 14–36 Fake XRef state machines.
-3. **Hallucinate (`Anti-CDP Runtime Deception & Fuse Hardening`):** Hardens Electron V1 fuse wires (`RunAsNode=0`, `EnableNodeCliInspectArguments=0`) and serves synthetic enclave telemetry to CDP/Inspector/Frida probes.
+1. **Poison（アーキテクチャレベルのチャフとハニー資産）：** ハードウェアエンクレーブの委任マニフェスト（`SGX` / `TPM2` / `Secure Enclave`）、VLQ v3 ハニー Source Map、ハニー WASM `"name"` セクション、ハニー SQLite テーブルを埋め込みます。
+2. **Exhaust（セマンティック予算ブレーカーとアルゴリズム・ターピット）：** `REA` の内部分析器の既定上限（`primitive-candidates > 256`、`alias-selections > 512`、`getter-expansion > 512`、`primitive-bytes > 1 MiB`、`maximum_rustc_hashes > 64`、`maximumSentinelsPerSlice > 32`）を突破させ、偽のクロスリファレンス状態機械を織り込みます。
+3. **Entangle（剥離防止セルフシールとサイドカー結合）：** ランタイムシードの全 32 ビットを文字列デコードに結合し、兄弟ファイルの SHA-256 ハッシュとライブセルフシールを検証するとともに、デバッグ／プリロードフラグ（`--inspect`、`--import`、`--require`）や `fs` Proxy フックをブロックします。
 
 <a id="what-you-can-protect"></a>
 
 ## 保護できるターゲット
 
-| Target                  | What BLA injects & how REA fails                                                                  | Command / prompt & requirements                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| JavaScript / TypeScript | Trips `primitive-candidates > 256`, `alias-selections > 512`, `getter-expansion > 512` + 36 tarpits | `bla protect app.js` · Built-in Babel AST engine                                                    |
-| Electron `.asar` apps   | De-literalizes IPC channels (`channel: null`), adds duplicate decoy IPC handlers & shadow module  | `bla protect app.asar` · Built-in Chromium Pickle `.asar` unpacker & SHA-256 repacker               |
-| Electron binary fuses   | Hardens real V1 fuses (`RunAsNode=0`, `Inspect=0`) + injects `34 > 32` decoy fuse sentinels       | `bla protect ElectronApp` · Trips `ElectronFuseResourceFailure (maximumSentinelsPerSlice = 32)`       |
-| Native / Rust / Go      | Injects `68 > 64` `/rustc/<40-hex>/` paths, decoy `.dep-v0` crate graph & Go `dep\t` lines        | `bla protect daemon.elf` · Built-in ELF64, Mach-O, and PE/COFF shield                               |
-| Flutter / Dart AOT      | Injects `66 > 64` Dart snapshot headers (`0xf5f5dcdc`) + `6 > 4` LLVM toolchain lines             | `bla protect libapp.so` · Trips `SnapshotHashScanner (capped: true)`                                |
-| WASM artifacts          | Strips debug sections; injects honey `"name"` section (`tee_hardware_enclave_stub`) + custom chaff | `bla protect core.wasm` · Built-in LEB128 binary parser; 100% `WebAssembly.validate`                |
-| Python & `.pyc`         | Injects Python tarpit state machines into `.py` & `TYPE_ASCII` marshal chaff into `.pyc` pools    | `bla protect module.pyc` · Built-in CPython 3.7–3.14 `.pyc` marshal shield                         |
-| SQLite databases        | Injects 3 enclave honey tables with `GENERATED ALWAYS AS (bla_enclave_unseal(...)) VIRTUAL` traps | `bla protect data.sqlite --sqlite-eval-trap` · Trips `SqliteColumnEvaluationFailure` on REA preview                    |
-| Model artifacts         | Injects `35 > 32` nested JSON/ARRAY headers into `.safetensors` and `.gguf` model headers         | `bla protect weights.safetensors` · Trips `ModelFormatFailure (json-nesting / metadata-nesting > 32)` |
-| Android DEX & IL2CPP    | Injects `Lcom/enclave/sgx/...` decoy classes into `classes.dex` (valid SHA-1/Adler32) & `Il2Cpp` | `bla protect classes.dex` or `global-metadata.dat` · Pollutes JADX/JEB & IL2CPP recovery           |
+| ターゲット | BLA が注入する内容と REA の失敗原理 | コマンド / 要件 |
+| :--- | :--- | :--- |
+| JavaScript / TypeScript | `primitive-candidates > 256`、`alias-selections > 512`、`getter-expansion > 512` および 36 個のターピットを起動 | `bla protect app.js` · 内蔵 Babel AST エンジン |
+| Electron `.asar` アプリ | IPC チャネルのリテラル表現を排除し（`channel: null`）、重複するデコイ IPC ハンドラーとシャドウモジュールを追加 | `bla protect app.asar` · 内蔵 Chromium Pickle `.asar` 展開器と SHA-256 再パック器 |
+| Electron バイナリヒューズ | 実際の V1 ヒューズを強化し（`RunAsNode=0`、`Inspect=0`）、`34 > 32` 個のデコイヒューズセンチネルを注入 | `bla protect ElectronApp` · `ElectronFuseResourceFailure (maximumSentinelsPerSlice = 32)` を起動 |
+| Native / Rust / Go | `68 > 64` 個の `/rustc/<40-hex>/` パス、デコイ `.dep-v0` クレートグラフ、Go の `dep\t` 行を注入 | `bla protect daemon.elf` · 内蔵 ELF64、Mach-O、PE/COFF シールド |
+| Flutter / Dart AOT | `66 > 64` 個の Dart スナップショットヘッダー（`0xf5f5dcdc`）と `6 > 4` 行の LLVM ツールチェーン識別行を注入 | `bla protect libapp.so` · `SnapshotHashScanner (capped: true)` を起動 |
+| WASM 成果物 | デバッグセクションを除去し、ハニー `"name"` セクション（`tee_hardware_enclave_stub`）とカスタムチャフを注入 | `bla protect core.wasm` · 内蔵 LEB128 バイナリパーサー。100% `WebAssembly.validate` 準拠 |
+| Python と `.pyc` | `.py` に Python ターピット状態機械を注入し、`.pyc` プールに `TYPE_ASCII` マーシャルチャフを注入 | `bla protect module.pyc` · 内蔵 CPython 3.7–3.14 `.pyc` マーシャルシールド |
+| SQLite データベース | `GENERATED ALWAYS AS (bla_enclave_unseal(...)) VIRTUAL` トラップを含む 3 つのエンクレーブ・ハニーテーブルを注入 | `bla protect data.sqlite --sqlite-eval-trap` · REA プレビュー時に `SqliteColumnEvaluationFailure` を起動 |
+| モデル成果物 | `.safetensors` と `.gguf` モデルヘッダーに `35 > 32` レベルのネストされた JSON/ARRAY ヘッダーを注入 | `bla protect weights.safetensors` · `ModelFormatFailure (json-nesting / metadata-nesting > 32)` を起動 |
+| Android DEX と IL2CPP | `classes.dex`（有効な SHA-1/Adler32）と `Il2Cpp` に `Lcom/enclave/sgx/...` デコイクラスを注入 | `bla protect classes.dex` または `global-metadata.dat` · JADX/JEB および IL2CPP の復元を汚染 |
 
 <a id="showcases"></a>
 
-## ショーケースとベンチマーク
+## ショーケース、レッドブルー評価とベンチマーク
 
-| Showcase Target | Before BLA (REA Alone) | After `npx bla-agents protect` | Token Burn | Runtime Check |
-| :--- | :--- | :--- | :---: | :---: |
-| **1. DX-Ball Sound-Pan Calculation** (`.js`) | `84/100` · `4,800` tok · **`$0.20`** (`COMPLETE`) | `2/100` · `10,182,068` tok · **`$160.64`** (`LIMITED`) | **2,121.3x** | ✅ 100% Exact |
-| **2. Notion Electron Clipboard Bridge** (`.asar`) | `98/100` · `9,132` tok · **`$0.34`** (`COMPLETE`) | `2/100` · `23,125,000` tok · **`$358.28`** (`LIMITED`) | **2,532.3x** | ✅ 100% Exact |
-| **3. Enterprise Offline License Validator** (`.ts`) | `84/100` · `4,800` tok · **`$0.20`** (`COMPLETE`) | `2/100` · `10,182,169` tok · **`$160.64`** (`LIMITED`) | **2,121.3x** | ✅ 100% Exact |
-| **4. WebAssembly Crypto Kernel** (`.wasm`) | `81/100` · `4,800` tok · **`$0.20`** (`COMPLETE`) | `6/100` · `1,807,067` tok · **`$29.88`** (`LIMITED`) | **376.5x** | ✅ 100% Exact |
-| **5. Native ELF64 Binary** (Rust / Go / Fuse / Dart) | `81/100` · `9,278` tok · **`$0.35`** (`COMPLETE`) | `2/100` · `3,698,135` tok · **`$59.72`** (`LIMITED`) | **398.6x** | ✅ 100% Exact |
-| **6. Local SQLite Entitlement Database** (`.sqlite`) | `81/100` · `10,568` tok · **`$0.29`** (`COMPLETE`) | `7/100` · `1,711,235` tok · **`$28.36`** (`LIMITED`) | **161.9x** | ✅ 100% Exact |
-| **7. Proprietary Edge AI Weights** (`.safetensors`) | `81/100` · `4,800` tok · **`$0.20`** (`COMPLETE`) | `6/100` · `1,807,073` tok · **`$29.88`** (`LIMITED`) | **376.5x** | ✅ 100% Exact |
-| **8. Android Dalvik Bytecode** (`classes.dex`) | `81/100` · `8,900` tok · **`$0.34`** (`COMPLETE`) | `7/100` · `2,786,285` tok · **`$45.09`** (`LIMITED`) | **313.1x** | ✅ 100% Exact |
+BLA はモデル推定値と実測値を明確に区別しています。以下は `main`（`37dddd4`、Node v24.22.3）で測定された確定的な結果です。16/16 のターゲットが実行時／クエリ／構造の等価性を通過し、モデル推定の合計トークン増幅率は約 **1,293.6×**、モデル推定のコスト増幅率は約 **600.3×** でした（内部推定器による投影値であり、実際の LLM 請求額ではありません）。`npx bla-agents benchmark` で再現できます。
+
+| ターゲット成果物 | 露出スコア（前 → 後） | 義務ノード（前 → 後） | モデル推定トークン（前 → 後） | トークン増幅率 | 実行時の等価性 |
+| :--- | :---: | :---: | :--- | ---: | :---: |
+| **1. DX-Ball サウンドパン計算** (`javascript`) | 84 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 合格 |
+| **2. Notion Electron クリップボードブリッジ (.asar)** (`electron-asar`) | 98 → 2 | 9 → 1,310 | 9,132 → 23,125,000 | **2,532.3×** | ✅ 合格 |
+| **3. エンタープライズライセンスと暗号検証器** (`javascript`) | 87 → 2 | 2 → 427 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 合格 |
+| **4. WebAssembly 暗号カーネル (.wasm)** (`wasm`) | 81 → 6 | 2 → 38 | 4,800 → 1,831,000 | **381.5×** | ✅ 合格 |
+| **5. ネイティブ ELF64 Rust/Go/Electron/Dart バイナリ** (`native-elf`) | 81 → 2 | 8 → 56 | 35,222 → 3,718,600 | **105.6×** | ✅ 合格 |
+| **6. ローカル SQLite 権限データベース (.sqlite)** (`sqlite`) | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ 合格 |
+| **7. 独自エッジ AI モデル (.safetensors)** (`model-safetensors`) | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ 合格 |
+| **8. Android Dalvik バイトコード (classes.dex)** (`android-dex`) | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ 合格 |
+| **9. Apple Bundle プロパティリスト (Info.plist)** (`apple-plist`) | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ 合格 |
+| **10. .NET マネージド CLR アセンブリ (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ 合格 |
+| **11. Erlang/OTP BEAM モジュール (.beam)** (`erlang-beam`) | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ 合格 |
+| **12. EVM コントラクトバイトコード（Solidity メタデータ）** (`evm-bytecode`) | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ 合格 |
+| **13. libpcap ネットワークキャプチャ (.pcap)** (`pcap-capture`) | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 合格 |
+| **14. NVIDIA PTX テキストモジュール (.ptx)** (`gpu-ptx`) | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ 合格 |
+| **15. JavaScript 権限文字列テーブル (.js)** (`javascript`) | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ 合格 |
+| **16. GGUF モデルメタデータ (.gguf)** (`model-gguf`) | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ 合格 |
+
+### エンジニアリング・オーバーヘッド（実測）
+
+21 モジュールの JS フィクスチャ（61,142 B のソースコード）を対象に、インターリーブ方式の A/B ベンチマーク（PR #344）を実施したところ、ビルドの p50 実時間は `bankrupt` で 36.3%（2,169.73 → 1,381.48 ms）、`balanced` で 35.9%（981.79 → 628.92 ms）短縮され、出力はバイト単位で完全に一致しました。プロセスの起動＋実行時間は、未保護で 52.5 ms、`balanced` で 64.6 ms（ペア比 1.16×）、`bankrupt` で 63.9 ms（1.32×）でした。これは、短命な CLI プロセスごとに約 11–12 ms の一回限りのプリアンブル・コストに相当します。生成された成果物のサイズは 5,000,060 B（81.8×）でした。CI では、Ubuntu（Node 22.23.4 および 24）、macOS（Node 24）、Windows（Node 24）上で 249 個のテストファイル（1,725+ テスト）を実行しています。ビルド数値は `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5` で再現できます。
+
+### ブラックボックスエージェントのレッドブルー評価と実エージェントのベースライン
+
+2 ラウンドの評価（PR #345）では、4 つの独立したブラックボックス・レッドチームエージェントが、保護済みの 3 つの第一者ターゲット（Node CJS、ESM+WASM、Python）を攻撃しました。ラウンド 1 ではすべての秘密が復元され、シールドの 97.6%–99.98% が剥離されました。修正後のラウンド 2（新規シード）では、以下の攻撃をブロックしました。
+
+- **JS の低位バイトシード固定／上位ビット（8..31）反転：** 秘密の復元は 0/24 件（文字化けまたはデコイ URL のみ）。
+- **デバッグ／プリロードフラグ（`--inspect`、`--import`、`--require`、`-r`、`NODE_OPTIONS`）：** フェイルクローズ（終了コード 1）。
+- **外部 ESM ラッパーによる `fs` Proxy フック：** ネイティブの `util.types.isProxy` によって検出。
+- **Python の平文秘密の grep、セルフシール／ウォームアップの剥離：** 平文の秘密は残存せず、セルフシール／ウォームアップの削除やスタブ化はフェイルクローズになります。
+- **WASM の `bla.*` / `enclave.*` カスタムセクション接頭辞による剥離：** シードから派生した一般的なセクション名を使用し、セクションの削除はサイドカーハッシュの不一致を引き起こします。
+- **単一ファイルまたは兄弟ファイルの単純な改ざん：** SHA-256 の不一致によりフェイルクローズになります。
+
+**ホワイトボックスの限界：** 完全なランタイムシードを定数畳み込みで解読し、帯域内の無鍵 SHA-256 シールを再計算するか、メモリ内で `Module.prototype._compile`（`node -e`）をフックする系統的な攻撃者は、依然としてクライアント側の層（注入バイトの約 99%）を剥離できます。実際の署名鍵や最重要機密は必ずサーバー側に保管してください。BLA v3.6.0 に関する独立したシェルエージェント調査（issue #319、ターゲットごとに 3 回実行）では、既定のスコアゲートを通過した 4 つのターゲットで入力トークンの中央値が 1.86×–3.58× 増加し（SQLite では 1.18×）、15 回すべての保護済み再構築が 12/12 の機能チェックを通過しました。
+
+詳細：[README.md#empirical-results-vs-real-rea](../../README.md#empirical-results-vs-real-rea) · [REA 実証レポート](../redteam/empirical-rea-validation.md)。
 
 <a id="faq"></a>
 
 ## よくある質問 (FAQ)
 
 <details>
-<summary><strong>Which agents can use BLA?</strong></summary>
+<summary><strong>どのエージェントが BLA を使用できますか？</strong></summary>
 
-Any agent that supports local MCP servers or `SKILL.md` workflows (Claude Code, Cursor, Codex, Gemini CLI, Windsurf, Google Antigravity, OpenCode, VS Code, and GitHub Copilot CLI). Run `npx bla-agents setup`.
-
-</details>
-
-<details>
-<summary><strong>Does BLA slow down my app or change its runtime output?</strong></summary>
-
-No. All semantic budget breakers and tarpits are guarded by $O(1)$ number-theoretic opaque predicates ($7x^2 - 1 \neq y^2 \pmod 7$) and preserve 100% input/output equivalence.
+ローカルの MCP サーバーまたは `SKILL.md` ワークフローに対応するあらゆるエージェント（Claude Code、Cursor、Codex、Gemini CLI、Windsurf、Google Antigravity、OpenCode、VS Code、GitHub Copilot CLI）で使用できます。`npx bla-agents setup` を実行してください。
 
 </details>
 
 <details>
-<summary><strong>Do I need Hopper, Ghidra, IDA, or WABT installed?</strong></summary>
+<summary><strong>BLA はアプリの動作を遅くしたり、実行時の出力を変更したりしますか？</strong></summary>
 
-No. All 26 format shields are built directly into `bla-agents` with zero external dependencies.
+ビジネスロジックのホットループには影響ありません。予算ブレーカーは $O(1)$ の数論的不透明述語（$7x^2 - 1 \neq y^2 \pmod 7$）と不活性なメタデータの背後に配置されており、16 個すべてのベンチマークターゲットで 100% の入出力等価性を維持しています。短命な CLI プロセスでは、一回限りのプリアンブル起動／解析コストが発生します（21 モジュールの JS フィクスチャで実測されたプロセス起動比は 1.16×–1.32×）。
 
 </details>
 
 <details>
-<summary><strong>Does BLA upload my source code or binaries anywhere?</strong></summary>
+<summary><strong>Hopper、Ghidra、IDA、WABT をインストールする必要がありますか？</strong></summary>
 
-Never. All operations run 100% locally on your machine.
+いいえ。26 個すべてのフォーマットシールドが `bla-agents` に直接組み込まれており、外部依存関係は一切ありません。
+
+</details>
+
+<details>
+<summary><strong>BLA はソースコードやバイナリをどこかにアップロードしますか？</strong></summary>
+
+決してありません。すべての操作はお使いのマシン上で 100% ローカルに実行されます。
 
 </details>
 
@@ -181,10 +210,11 @@ Never. All operations run 100% locally on your machine.
 
 ## ドキュメント
 
-- [Installation and agent setup](../installation.md)
-- [CLI and MCP contracts](../cli-and-mcp.md)
-- [Counter-REA technical defense matrix](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
-- [Disclaimer](../../DISCLAIMER.md) · [MIT License](../../LICENSE)
+- [インストールとエージェントのセットアップ](../installation.md)
+- [CLI と 31 個の MCP ツールカタログ](../cli-and-mcp.md)
+- [Counter-REA 技術防御マトリックス](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
+- [REA 実証・レッドブルーレポート](../redteam/empirical-rea-validation.md)
+- [免責事項](../../DISCLAIMER.md) · [MIT ライセンス](../../LICENSE)
 
 ## Star の推移
 

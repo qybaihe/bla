@@ -56,4 +56,44 @@ describe("benchmark aggregate claim drift", () => {
       }
     },
   );
+
+  it.skipIf(!isNodeSqliteAvailable())(
+    "keeps every per-target row in README.md and README_zh.md equal to the computed benchmark",
+    async () => {
+      const report = await runShowcaseBenchmark();
+      expect(report.cases).toHaveLength(16);
+      for (const rel of ["README.md", "docs/readme/README_zh.md"] as const) {
+        const text = read(rel);
+        const multipliers = [...text.matchAll(/\*\*([\d,]+\.\d)×\*\*/g)].map((m) =>
+          Number(m[1]!.replace(/,/g, "")),
+        );
+        expect(multipliers, `${rel} per-target multiplier rows`).toEqual(
+          report.cases.map((c) => c.tokenMultiplier),
+        );
+
+        const exposures = [...text.matchAll(/^\| [^\n]*\| (\d{2}) → (\d{1,2}) \| (\d+) → ([\d,]+) \| ([\d,]+) → ([\d,]+) \|/gm)].map(
+          (m) => ({
+            beforeExposure: Number(m[1]),
+            afterExposure: Number(m[2]),
+            beforeNodes: Number(m[3]),
+            afterNodes: Number(m[4]!.replace(/,/g, "")),
+            beforeTokens: Number(m[5]!.replace(/,/g, "")),
+            afterTokens: Number(m[6]!.replace(/,/g, "")),
+          }),
+        );
+        expect(exposures, `${rel} per-target metric rows`).toHaveLength(16);
+        exposures.forEach((row, i) => {
+          const c = report.cases[i]!;
+          expect(row, `${rel} row ${i + 1} (${c.id})`).toEqual({
+            beforeExposure: c.before.exposureScore,
+            afterExposure: c.after.exposureScore,
+            beforeNodes: c.before.obligationNodes,
+            afterNodes: c.after.obligationNodes,
+            beforeTokens: c.before.estimatedTokens,
+            afterTokens: c.after.estimatedTokens,
+          });
+        });
+      }
+    },
+  );
 });
