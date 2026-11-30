@@ -27,12 +27,18 @@ describe("core domain modules previously without dedicated tests", () => {
       const sqlite = path.join(dir, "db.sqlite");
       const sqliteDb = path.join(dir, "db-with-magic.db");
       const opaqueDb = path.join(dir, "runtime-output.db");
+      const pcap = path.join(dir, "capture");
       const missing = path.join(dir, "nope.xyz");
+      const pcapHeader = Buffer.alloc(24);
+      pcapHeader.writeUInt32BE(0xa1b23c4d, 0);
+      pcapHeader.writeUInt16BE(2, 4);
+      pcapHeader.writeUInt16BE(4, 6);
       fs.writeFileSync(py, "x = 1\n", "utf8");
       fs.writeFileSync(wasm, Buffer.from([0x00, 0x61, 0x73, 0x6d]), "utf8");
       fs.writeFileSync(sqlite, Buffer.from("SQLite format 3\0"), "utf8");
       fs.writeFileSync(sqliteDb, Buffer.from("SQLite format 3\0"), "utf8");
       fs.writeFileSync(opaqueDb, "not a database\n", "utf8");
+      fs.writeFileSync(pcap, pcapHeader);
       fs.mkdirSync(path.join(dir, "sub"));
 
       expect(detectArtifactFormat(py)).toBe("python-source");
@@ -40,6 +46,7 @@ describe("core domain modules previously without dedicated tests", () => {
       expect(detectArtifactFormat(sqlite)).toBe("sqlite");
       expect(detectArtifactFormat(sqliteDb)).toBe("sqlite");
       expect(detectArtifactFormat(opaqueDb)).toBe("unknown");
+      expect(detectArtifactFormat(pcap)).toBe("pcap-capture");
       expect(detectArtifactFormat(missing)).toBe("unknown");
       expect(detectArtifactFormat(path.join(dir, "sub"))).toBe("directory");
     });
