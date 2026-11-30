@@ -467,10 +467,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         );
       }
     } else if (arg === "--max-artifacts") {
-      const raw = expandedArgs[++i];
-      if (raw === undefined) {
-        argErrors.push("--max-artifacts requires a value");
-      } else {
+      const raw = readFlagValue("--max-artifacts");
+      if (raw !== undefined) {
         const n = Number(raw);
         if (!Number.isSafeInteger(n) || n < 1) {
           argErrors.push(`--max-artifacts must be a positive integer (received '${raw}')`);
@@ -479,10 +477,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         }
       }
     } else if (arg === "--offset") {
-      const raw = expandedArgs[++i];
-      if (raw === undefined) {
-        argErrors.push("--offset requires a value");
-      } else {
+      const raw = readFlagValue("--offset");
+      if (raw !== undefined) {
         const n = Number(raw);
         if (!Number.isSafeInteger(n) || n < 0) {
           argErrors.push(`--offset must be a non-negative integer (received '${raw}')`);
@@ -587,6 +583,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     argErrors.push(
       "--manifest / --sign-manifest / --manifest-key are not supported by the protect command; use harden or defend",
     );
+  }
+
+  // Only harden pages discovery; elsewhere these flags would silently do nothing.
+  if (
+    command !== "harden" &&
+    (maxArtifacts !== undefined || offset !== undefined)
+  ) {
+    argErrors.push("--max-artifacts / --offset are only supported by the harden command");
   }
 
   return {

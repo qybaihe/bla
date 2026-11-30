@@ -129,6 +129,33 @@ describe("CLI flag validation", () => {
     );
   });
 
+  it("keeps paging flags from swallowing a following flag or running outside harden", () => {
+    const offset = parseCliArgs(["harden", ".", "--offset", "--dry-run"]);
+    expect(offset.argErrors.join(" ")).toMatch(/--offset requires a value; '--dry-run' is another flag/);
+    expect(offset.dryRun).toBe(true);
+    expect(offset.offset).toBeUndefined();
+
+    const cap = parseCliArgs(["harden", ".", "--max-artifacts", "--apply"]);
+    expect(cap.argErrors.join(" ")).toMatch(/--max-artifacts requires a value; '--apply' is another flag/);
+    expect(cap.apply).toBe(true);
+    expect(cap.maxArtifacts).toBeUndefined();
+
+    const ok = parseCliArgs(["harden", ".", "--max-artifacts", "2", "--offset=2"]);
+    expect(ok.argErrors).toEqual([]);
+    expect(ok.maxArtifacts).toBe(2);
+    expect(ok.offset).toBe(2);
+
+    expect(parseCliArgs(["harden", ".", "--max-artifacts", "0"]).argErrors.join(" ")).toMatch(
+      /positive integer/,
+    );
+    expect(parseCliArgs(["harden", ".", "--offset", "-1"]).argErrors.join(" ")).toMatch(
+      /non-negative integer/,
+    );
+    expect(parseCliArgs(["audit", ".", "--offset", "2"]).argErrors.join(" ")).toMatch(
+      /only supported by the harden command/,
+    );
+  });
+
   it("rejects a value flag whose value is another flag instead of swallowing it", () => {
     const output = parseCliArgs(["protect", "target.js", "--output", "--in-place"]);
     expect(output.argErrors.join(" ")).toMatch(/--output requires a value/);
