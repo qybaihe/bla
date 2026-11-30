@@ -129,6 +129,23 @@ describe("CLI flag validation", () => {
     );
   });
 
+  it("rejects a value flag whose value is another flag instead of swallowing it", () => {
+    const output = parseCliArgs(["protect", "target.js", "--output", "--in-place"]);
+    expect(output.argErrors.join(" ")).toMatch(/--output requires a value/);
+    expect(output.argErrors.join(" ")).toMatch(/--in-place/);
+    // The flag must not become the output path.
+    expect(output.output).toBeUndefined();
+
+    const short = parseCliArgs(["protect", "target.js", "-o", "--seed", "abc"]);
+    expect(short.argErrors.join(" ")).toMatch(/-o requires a value/);
+    expect(short.output).toBeUndefined();
+    // The following flag is still parsed as a flag.
+    expect(short.seed).toBe("abc");
+
+    // A negative number is a value, not a flag: the range check owns that message.
+    expect(parseCliArgs(["--fail-under=-1"]).argErrors.join(" ")).toMatch(/between 0 and 100/);
+  });
+
   it("treats -- as end of options so dash-prefixed positionals still work", () => {
     const parsed = parseCliArgs(["protect", "--", "--dashed-file.js"]);
     expect(parsed.argErrors).toEqual([]);
