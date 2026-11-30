@@ -1231,8 +1231,28 @@ def mentions(statement, names):
 
 
 class StripInjected(ast.NodeTransformer):
-    def __init__(self, names):
+    def __init__(self, names, decoders, state_seed):
         self.names = names
+        self.decoders = decoders
+        self.state_seed = state_seed
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id in self.decoders
+            and len(node.args) == 2
+            and not node.keywords
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, int)
+        ):
+            raw = bytes.fromhex(node.args[0].value)
+            k = node.args[1].value
+            decoded = bytes(v ^ (((self.state_seed ^ k) + i * 73) & 255) for i, v in enumerate(raw)).decode("utf-8")
+            return ast.copy_location(ast.Constant(value=decoded), node)
+        return node
 
     def generic_visit(self, node):
         super().generic_visit(node)
@@ -1244,6 +1264,25 @@ class StripInjected(ast.NodeTransformer):
                     if not (isinstance(statement, ast.stmt) and mentions(statement, self.names))
                 ])
         return node
+
+
+def decoder_bindings(tree, injected):
+    decoders = set()
+    state_seed = None
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
+            name = statement.targets[0].id
+            if name in injected and isinstance(statement.value, ast.BinOp) and isinstance(statement.value.op, ast.BitOr):
+                if isinstance(statement.value.left, ast.Constant) and isinstance(statement.value.left.value, int):
+                    state_seed = statement.value.left.value | 1
+        if (
+            isinstance(statement, ast.FunctionDef)
+            and statement.name in injected
+            and [a.arg for a in statement.args.args] == ["_h", "_k"]
+            and len(statement.args.defaults) == 2
+        ):
+            decoders.add(statement.name)
+    return decoders, state_seed
 
 
 problems = []
@@ -1259,7 +1298,8 @@ for original_path, hardened_path in pairs:
         if not injected:
             problems.append("%s: nothing was injected" % original_path)
             continue
-        stripped = StripInjected(injected).visit(hardened)
+        decoders, state_seed = decoder_bindings(hardened, injected)
+        stripped = StripInjected(injected, decoders, state_seed or 0).visit(hardened)
         if ast.dump(stripped) != ast.dump(original):
             problems.append("%s: the customer's code changed" % original_path)
     except BaseException as exc:

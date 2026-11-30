@@ -808,6 +808,77 @@ interface HeapLatchCoupling {
   readonly expectedLatchByte: number;
 }
 
+/**
+ * The module-level seed resolves to an exact known 32-bit value on intact runs.
+ * Unlike the parameter-entangled frame seed (whose bits 8..17 vary with argument
+ * length), all 32 bits of the module seed can fold into string decoding and
+ * seed-specific bucket predicates.
+ */
+interface ModuleSeedCoupling {
+  readonly hoistedSeedName: string;
+  readonly intactSeed: number;
+}
+
+function foldSeedByte32(seed: number): number {
+  const s = seed >>> 0;
+  return (s ^ (s >>> 8) ^ (s >>> 16) ^ (s >>> 24)) & 255;
+}
+
+function buildModuleSeedReadAst(coupling: ModuleSeedCoupling): t.Expression {
+  return t.conditionalExpression(
+    t.binaryExpression(
+      "===",
+      t.unaryExpression("typeof", t.identifier(coupling.hoistedSeedName)),
+      t.stringLiteral("number"),
+    ),
+    t.identifier(coupling.hoistedSeedName),
+    t.numericLiteral(coupling.intactSeed),
+  );
+}
+
+function buildModuleSeedFoldedByteAst(coupling: ModuleSeedCoupling): t.Expression {
+  const id = (): t.Identifier => t.identifier(coupling.hoistedSeedName);
+  return t.conditionalExpression(
+    t.binaryExpression("===", t.unaryExpression("typeof", id()), t.stringLiteral("number")),
+    t.binaryExpression(
+      "&",
+      t.binaryExpression(
+        "^",
+        t.binaryExpression(
+          "^",
+          t.binaryExpression("^", id(), t.binaryExpression(">>>", id(), t.numericLiteral(8))),
+          t.binaryExpression(">>>", id(), t.numericLiteral(16)),
+        ),
+        t.binaryExpression(">>>", id(), t.numericLiteral(24)),
+      ),
+      t.numericLiteral(255),
+    ),
+    t.numericLiteral(foldSeedByte32(coupling.intactSeed)),
+  );
+}
+
+/** Non-universal predicate true only for the 32-bit bucket containing `intactSeed`. */
+function buildSeedBucketConds(
+  prng: SeededPrng,
+  coupling: ModuleSeedCoupling,
+): { readonly cond: t.Expression; readonly inverted: t.Expression } {
+  const shift = prng.nextInt(25, 28);
+  const k = (prng.nextUint32() | 1) >>> 0;
+  const expected = Math.imul(coupling.intactSeed, k) >>> shift;
+  const lhs = t.binaryExpression(
+    ">>>",
+    t.callExpression(t.memberExpression(t.identifier("Math"), t.identifier("imul")), [
+      buildModuleSeedReadAst(coupling),
+      t.numericLiteral(k),
+    ]),
+    t.numericLiteral(shift),
+  );
+  return {
+    cond: t.binaryExpression("===", lhs, t.numericLiteral(expected)),
+    inverted: t.binaryExpression("!==", t.cloneNode(lhs, true), t.numericLiteral(expected)),
+  };
+}
+
 function buildMaskDecodeCall(
   pieces: t.Expression,
   width: 2 | 4,
@@ -815,6 +886,7 @@ function buildMaskDecodeCall(
   c: number,
   seedCoupling?: { readonly seedExpr: t.Expression; readonly expectedLowByte: number },
   heapLatch?: HeapLatchCoupling,
+  moduleSeed?: ModuleSeedCoupling,
 ): t.Expression {
   const id = (name: string): t.Identifier => t.identifier(name);
   // Letter `n` of the current unit as its four bits: s.charCodeAt(i + n) - 97
@@ -894,6 +966,10 @@ function buildMaskDecodeCall(
       varDecls.push(t.variableDeclarator(id("l"), latchLiveExpr));
       keyXorExpr = t.binaryExpression("^", keyXorExpr, id("l"));
     }
+    if (moduleSeed) {
+      varDecls.push(t.variableDeclarator(id("w"), buildModuleSeedFoldedByteAst(moduleSeed)));
+      keyXorExpr = t.binaryExpression("^", keyXorExpr, id("w"));
+    }
     varDecls.push(
       t.variableDeclarator(
         id("k"),
@@ -925,7 +1001,8 @@ function buildMaskDecodeCall(
   const encodedC = seedCoupling
     ? (c ^
         seedCoupling.expectedLowByte ^
-        (heapLatch ? heapLatch.expectedLatchByte : 0)) &
+        (heapLatch ? heapLatch.expectedLatchByte : 0) ^
+        (moduleSeed ? foldSeedByte32(moduleSeed.intactSeed) : 0)) &
       255
     : c;
   return t.callExpression(t.parenthesizedExpression(decoder), [
@@ -1022,6 +1099,7 @@ function buildCombinatorialStringAst(
     readonly mask?: boolean;
     readonly seedLowByte?: number;
     readonly heapLatch?: HeapLatchCoupling;
+    readonly moduleSeed?: ModuleSeedCoupling;
   } = {},
 ): t.Expression {
   const minChunks = 9;
@@ -1067,11 +1145,15 @@ function buildCombinatorialStringAst(
     const realChunk = mask ? maskPiece(realPiece, unitOffset, width, keyM, keyC) : realPiece;
     const decoyChunk = mask ? maskPiece(decoyPiece, unitOffset, width, keyM, keyC) : decoyPiece;
     unitOffset += realPiece.length;
-    const mode = idx % 3;
+    const mode = options.moduleSeed ? idx % 4 : idx % 3;
     let cond: t.Expression;
     let invertedCond: t.Expression;
 
-    if (mode === 1) {
+    if (mode === 3 && options.moduleSeed) {
+      const bucket = buildSeedBucketConds(prng, options.moduleSeed);
+      cond = bucket.cond;
+      invertedCond = bucket.inverted;
+    } else if (mode === 1) {
       // Cognitive-Armor odd-bit entanglement: ((Math.imul(seed ^ 4*k, seed ^ 4*k) & 7) === 1)
       const k = prng.nextInt(1, 31) * 4;
       const seededXor = t.binaryExpression(
@@ -1166,6 +1248,7 @@ function buildCombinatorialStringAst(
           ? { seedExpr: seedRead(seedIdentifierName), expectedLowByte: options.seedLowByte }
           : undefined,
         options.heapLatch,
+        options.moduleSeed,
       )
     : pieces;
 }
@@ -1173,6 +1256,7 @@ function buildCombinatorialStringAst(
 function buildOpaqueFalseAst(
   prng: SeededPrng,
   seedIdentifierName: SeedSource,
+  moduleSeed?: ModuleSeedCoupling,
 ): t.Expression {
   const k4 = prng.nextInt(1, 31) * 4;
   const seededXor = t.binaryExpression(
@@ -1185,7 +1269,10 @@ function buildOpaqueFalseAst(
     [seededXor, t.cloneNode(seededXor)],
   );
   const bitAnd = t.binaryExpression("&", imulCall, t.numericLiteral(7));
-  return t.binaryExpression("===", bitAnd, t.numericLiteral(0));
+  const evenCond = t.binaryExpression("===", bitAnd, t.numericLiteral(0));
+  return moduleSeed
+    ? t.logicalExpression("||", evenCond, buildSeedBucketConds(prng, moduleSeed).inverted)
+    : evenCond;
 }
 
 /**
@@ -1197,6 +1284,7 @@ function buildOpaqueFalseAst(
 function buildOpaqueTrueAst(
   prng: SeededPrng,
   seedIdentifierName: SeedSource,
+  moduleSeed?: ModuleSeedCoupling,
 ): t.Expression {
   const k4 = prng.nextInt(1, 31) * 4;
   const seededXor = t.binaryExpression(
@@ -1209,7 +1297,10 @@ function buildOpaqueTrueAst(
     [seededXor, t.cloneNode(seededXor)],
   );
   const bitAnd = t.binaryExpression("&", imulCall, t.numericLiteral(7));
-  return t.binaryExpression("===", bitAnd, t.numericLiteral(1));
+  const oddCond = t.binaryExpression("===", bitAnd, t.numericLiteral(1));
+  return moduleSeed
+    ? t.logicalExpression("&&", oddCond, buildSeedBucketConds(prng, moduleSeed).cond)
+    : oddCond;
 }
 
 /**
@@ -2250,6 +2341,11 @@ export function transformJavaScriptWithBlaShield(
     (((((opaqueSeedHi ^ (opaqueSeedLo << 1)) & 0xffffff00) >>> 0) || 0x1000) |
       (expectedSeedLowByte & 0xfe)) >>>
     0;
+  const intactModuleSeed = (((opaqueSeedBase & 0xffffff00) >>> 0) | expectedSeedLowByte) >>> 0;
+  const moduleSeedCoupling: ModuleSeedCoupling = {
+    hoistedSeedName,
+    intactSeed: intactModuleSeed,
+  };
   const heapLatchCoupling: HeapLatchCoupling = {
     heapObjectName: memoryDiffShield.heapObjectName,
     latchPropertyName: memoryDiffShield.latchPropertyName,
@@ -2466,8 +2562,8 @@ export function transformJavaScriptWithBlaShield(
                     t.isBooleanLiteral(privProp.value)
                   ) {
                     privProp.value = privProp.value.value
-                      ? buildOpaqueTrueAst(prng, activeSeedName)
-                      : buildOpaqueFalseAst(prng, activeSeedName);
+                      ? buildOpaqueTrueAst(prng, activeSeedName, moduleSeedCoupling)
+                      : buildOpaqueFalseAst(prng, activeSeedName, moduleSeedCoupling);
                   }
                 }
               }
@@ -2529,7 +2625,7 @@ export function transformJavaScriptWithBlaShield(
         const secondArg = path.node.arguments[1];
         if (t.isObjectExpression(secondArg)) {
           path.node.arguments[1] = t.conditionalExpression(
-            buildOpaqueTrueAst(prng, activeSeedName),
+            buildOpaqueTrueAst(prng, activeSeedName, moduleSeedCoupling),
             secondArg,
             t.objectExpression([]),
           );
@@ -2739,8 +2835,8 @@ export function transformJavaScriptWithBlaShield(
           const prefKey = getStaticPropName(pref);
           if (t.isBooleanLiteral(pref.value)) {
             pref.value = pref.value.value
-              ? buildOpaqueTrueAst(prng, activeSeedName)
-              : buildOpaqueFalseAst(prng, activeSeedName);
+              ? buildOpaqueTrueAst(prng, activeSeedName, moduleSeedCoupling)
+              : buildOpaqueFalseAst(prng, activeSeedName, moduleSeedCoupling);
           } else if (prefKey === "preload") {
             if (
               t.isStringLiteral(pref.value) &&
@@ -2828,6 +2924,7 @@ export function transformJavaScriptWithBlaShield(
             buildCombinatorialStringAst(val, prng, resolveSeedForPath(path), {
               fine: true,
               seedLowByte: expectedSeedLowByte,
+              moduleSeed: moduleSeedCoupling,
               heapLatch: heapLatchCoupling,
             }),
           );
@@ -2851,6 +2948,7 @@ export function transformJavaScriptWithBlaShield(
         fine: wantsFineSplit(val),
         ...(intensity === "bankrupt" ? { mask: true } : {}),
         seedLowByte: expectedSeedLowByte,
+        moduleSeed: moduleSeedCoupling,
         heapLatch: heapLatchCoupling,
       });
       // `<a title="…">`: an attribute holds a string or a `{…}` container,
@@ -2938,6 +3036,7 @@ export function transformJavaScriptWithBlaShield(
               fine: wantsFineSplit(val),
               ...(intensity === "bankrupt" ? { mask: true } : {}),
               seedLowByte: expectedSeedLowByte,
+              moduleSeed: moduleSeedCoupling,
               heapLatch: heapLatchCoupling,
             }),
           );
@@ -3005,6 +3104,7 @@ export function transformJavaScriptWithBlaShield(
       const source = buildCombinatorialStringAst(pattern, prng, resolveSeedForPath(path), {
         fine: true,
         seedLowByte: expectedSeedLowByte,
+        moduleSeed: moduleSeedCoupling,
         heapLatch: heapLatchCoupling,
       });
       path.replaceWith(
@@ -3434,7 +3534,7 @@ export function transformJavaScriptWithBlaShield(
         if (wrappable && i % 2 === 0) {
           next.push(
             t.ifStatement(
-              buildOpaqueTrueAst(prng, blockSeed),
+              buildOpaqueTrueAst(prng, blockSeed, moduleSeedCoupling),
               t.blockStatement([stmt]),
             ),
           );
@@ -3506,7 +3606,7 @@ export function transformJavaScriptWithBlaShield(
   const digestDeltaExpr = `((${corpusDigestVarName} ^ ${deceptionSuite.cognitiveArmor.expectedDigest}) & -2)`;
   if (selfSealEnabled && selfSealBindingName) {
     mirageLines.push(
-      `const ${seedVarName} = ((${opaqueSeedBase} ^ (${selfSealBindingName} >>> 0) ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) ^ (${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest} ? 1 : 0));`,
+      `const ${seedVarName} = ((${opaqueSeedBase} ^ ((${selfSealBindingName} >>> 0) !== 0 ? 0 : 0x9e3779b9) ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) | (${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest} ? 1 : 0));`,
     );
   } else {
     mirageLines.push(
@@ -3964,7 +4064,7 @@ export function transformJavaScriptWithBlaShield(
       const d2 = decoyBridgePool[(bIdx * 2 + 1) % decoyBridgePool.length]!;
       prefixStmts.push(
         t.ifStatement(
-          buildOpaqueFalseAst(prng, blockSeed),
+          buildOpaqueFalseAst(prng, blockSeed, moduleSeedCoupling),
           t.blockStatement([
             t.expressionStatement(
               t.binaryExpression(

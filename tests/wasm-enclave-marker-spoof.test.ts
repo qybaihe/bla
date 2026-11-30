@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { auditTarget } from "../src/engine/auditor.js";
 import { protectTarget } from "../src/engine/protector.js";
 import { verifyTarget } from "../src/engine/verifier.js";
-import { readWasmCustomSectionContent } from "../src/shields/formats/wasm.js";
+import { inspectWasmBinary } from "../src/shields/formats/wasm.js";
 
 const tempDirs: string[] = [];
 
@@ -99,7 +99,8 @@ describe("WASM enclave-shield sections must carry real payloads, not just the ma
     protectTarget({ inputPath: base, outputPath: real, seed: "wasm-enclave-structural" });
 
     const protectedBytes = readFileSync(real);
-    expect(readWasmCustomSectionContent(protectedBytes, "bla.enclave.manifest")).not.toBeNull();
+    const sectionNames = inspectWasmBinary(protectedBytes).customSectionNames;
+    expect(sectionNames.some((n) => n.startsWith("bla.") || n.startsWith("enclave."))).toBe(false);
     expect(auditStatusFor(real)).toBe("BLA_PROTECTED");
     expect(verifyTarget(real, base).overallPassed).toBe(true);
   });
