@@ -540,7 +540,9 @@ export function auditTarget(targetPath: string): AuditReport {
   // Only regular files: editing a nested file does not update a directory's mtime.
   if (!stat?.isFile()) return auditTargetUncached(targetPath);
   const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-  const cached = auditFileCache.get(absPath);
+  // recommendedCommand echoes the caller's raw targetPath spelling, so key on both.
+  const key = `${absPath}\0${targetPath}`;
+  const cached = auditFileCache.get(key);
   if (cached?.stamp === stamp) return cached.report;
 
   const report = auditTargetUncached(targetPath);
@@ -548,7 +550,7 @@ export function auditTarget(targetPath: string): AuditReport {
     const oldest = auditFileCache.keys().next().value;
     if (oldest !== undefined) auditFileCache.delete(oldest);
   }
-  auditFileCache.set(absPath, { stamp, report });
+  auditFileCache.set(key, { stamp, report });
   return report;
 }
 
