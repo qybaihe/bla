@@ -139,6 +139,7 @@ function analyzeJsSourceForAudit(
     }
 
     traverse(ast, {
+      noScope: true,
       enter() {
         visitedAstNodes++;
       },
@@ -532,7 +533,30 @@ function wasmEnclaveShieldIsStructural(bytes: Buffer): boolean {
   );
 }
 
+const MAX_AUDIT_CACHE_ENTRIES = 64;
+const auditFileCache = new Map<string, { readonly stamp: string; readonly report: AuditReport }>();
+
 export function auditTarget(targetPath: string): AuditReport {
+  const absPath = resolve(targetPath);
+  const stat = statSync(absPath, { throwIfNoEntry: false });
+  // Only regular files: editing a nested file does not update a directory's mtime.
+  if (!stat?.isFile()) return auditTargetUncached(targetPath);
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  // recommendedCommand echoes the caller's raw targetPath spelling, so key on both.
+  const key = `${absPath}\0${targetPath}`;
+  const cached = auditFileCache.get(key);
+  if (cached?.stamp === stamp) return cached.report;
+
+  const report = auditTargetUncached(targetPath);
+  if (auditFileCache.size >= MAX_AUDIT_CACHE_ENTRIES) {
+    const oldest = auditFileCache.keys().next().value;
+    if (oldest !== undefined) auditFileCache.delete(oldest);
+  }
+  auditFileCache.set(key, { stamp, report });
+  return report;
+}
+
+function auditTargetUncached(targetPath: string): AuditReport {
   const absPath = resolve(targetPath);
   const format = detectArtifactFormat(absPath);
 

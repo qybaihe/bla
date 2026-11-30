@@ -1678,7 +1678,10 @@ interface RenameSites {
 
 type RenameSiteIndex = Map<t.Identifier, RenameSites>;
 
-function collectRenameSites(ast: t.File): RenameSiteIndex {
+function collectRenameSites(
+  ast: t.File,
+  escapingOut?: Set<t.Identifier>,
+): RenameSiteIndex {
   const index: RenameSiteIndex = new Map();
   const sitesOf = (binding: Binding): RenameSites => {
     let sites = index.get(binding.identifier);
@@ -1721,6 +1724,17 @@ function collectRenameSites(ast: t.File): RenameSiteIndex {
     ReferencedIdentifier(path) {
       const binding = path.scope.getBinding(path.node.name);
       if (binding === undefined) return;
+      if (escapingOut !== undefined) {
+        const parent = path.parent;
+        const isCallTarget =
+          (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
+          parent.callee === path.node;
+        const isTypeofOperand =
+          t.isUnaryExpression(parent) && parent.operator === "typeof";
+        if (!isCallTarget && !isTypeofOperand) {
+          escapingOut.add(binding.identifier);
+        }
+      }
       const sites = sitesOf(binding);
       sites.identifiers.push(path.node);
       if (
@@ -2072,20 +2086,6 @@ export function transformJavaScriptWithBlaShield(
   // Collect dynamic-lookup scope before renaming anything. Direct eval can
   // reference parent-scope bindings that Babel cannot see inside the string.
   const bindingsVisibleToDirectEval = new Set<t.Identifier>();
-  traverse(ast, {
-    CallExpression(path) {
-      if (t.isIdentifier(path.node.callee, { name: "eval" })) {
-        // Even a parameter or local named eval can hold the intrinsic. Walk
-        // every scope since a parameter initializer can see an outer binding
-        // that is shadowed by a declaration in the function body.
-        for (let scope: Scope | undefined = path.scope; scope !== undefined; scope = scope.parent) {
-          for (const binding of Object.values(scope.bindings)) {
-            bindingsVisibleToDirectEval.add(binding.identifier);
-          }
-        }
-      }
-    },
-  });
 
   // Bindings whose runtime meaning Babel's scope model does not capture. A
   // rename follows Babel's idea of which declaration a reference reaches; where
@@ -2193,6 +2193,18 @@ export function transformJavaScriptWithBlaShield(
       WithStatement(path) {
         for (const binding of Object.values(path.scope.getAllBindings())) {
           withPinnedBindings.add(binding.identifier);
+        }
+      },
+      CallExpression(path) {
+        if (t.isIdentifier(path.node.callee, { name: "eval" })) {
+          // Even a parameter or local named eval can hold the intrinsic. Walk
+          // every scope since a parameter initializer can see an outer binding
+          // that is shadowed by a declaration in the function body.
+          for (let scope: Scope | undefined = path.scope; scope !== undefined; scope = scope.parent) {
+            for (const binding of Object.values(scope.bindings)) {
+              bindingsVisibleToDirectEval.add(binding.identifier);
+            }
+          }
         }
       },
     });
@@ -3195,25 +3207,11 @@ export function transformJavaScriptWithBlaShield(
   // function, a class whose instances travel, or a handler stored in a table is
   // read by code we never parse. So: classes always, functions whenever the
   // value is used as more than a call target.
+  const escapingBindings = new Set<t.Identifier>();
+  const userRenameSites = collectRenameSites(ast, escapingBindings);
   const namePinnedBindings = new Set<t.Identifier>();
   const nameRestorePlans = new Map<t.Identifier, NameRestorePlan>();
   {
-    const escapingBindings = new Set<t.Identifier>();
-    traverse(ast, {
-      ReferencedIdentifier(path) {
-        const binding = path.scope.getBinding(path.node.name);
-        if (binding === undefined) return;
-        const parent = path.parent;
-        const isCallTarget =
-          (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
-          parent.callee === path.node;
-        const isTypeofOperand =
-          t.isUnaryExpression(parent) && parent.operator === "typeof";
-        if (!isCallTarget && !isTypeofOperand) {
-          escapingBindings.add(binding.identifier);
-        }
-      },
-    });
     // Sloppy-mode code can reach direct-call-only functions through
     // `arguments.callee`, `Function.prototype.caller`, and `CallSite#getFunction`.
     // ES modules and `"use strict"` prologues poison those reflection paths.
@@ -3240,7 +3238,6 @@ export function transformJavaScriptWithBlaShield(
     readonly renamed: string;
   }> = [];
 
-  const userRenameSites = collectRenameSites(ast);
   let sourceHasJsx = false;
   t.traverseFast(ast, (node) => {
     if (t.isJSXElement(node) || t.isJSXFragment(node)) sourceHasJsx = true;
@@ -3497,8 +3494,16 @@ export function transformJavaScriptWithBlaShield(
     }
   }
 
+  // Names the customer program binds at program level, as they stand after the
+  // rename pass (imports, `var` / `let` / `const` / `class` / functions, and
+  // the `var`s Annex B derives from sloppy block-level functions).
+  const customerProgramLevelNames = new Set<string>(annexBProgramLevelNames);
+
   // 2d. Entangle REAL statements with opaque-TRUE guards so blind deletion breaks behavior
   traverse(ast, {
+    Program(path) {
+      for (const name of Object.keys(path.scope.bindings)) customerProgramLevelNames.add(name);
+    },
     BlockStatement(path) {
       // Skip injected blocks that don't exist yet; only original function bodies
       if (!functionBodies.includes(path.node)) return;
@@ -3739,16 +3744,6 @@ export function transformJavaScriptWithBlaShield(
     plugins: ["typescript"],
   });
 
-  // Names the customer program binds at program level, as they stand after the
-  // rename pass (imports, `var` / `let` / `const` / `class` / functions, and
-  // the `var`s Annex B derives from sloppy block-level functions).
-  const customerProgramLevelNames = new Set<string>(annexBProgramLevelNames);
-  traverse(ast, {
-    Program(path) {
-      for (const name of Object.keys(path.scope.bindings)) customerProgramLevelNames.add(name);
-      path.stop();
-    },
-  });
   const ambientAliasDecls: t.Statement[] = [];
 
   // Scrub static generator prefixes in combinedInjectedAst so hardened output has
