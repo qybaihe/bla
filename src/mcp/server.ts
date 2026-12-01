@@ -2,6 +2,7 @@ import { BLA_IDENTITY } from "../identity.js";
 import { initBlaConfig, loadBlaConfig } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
+import { detectArtifactFormat } from "../core/detector.js";
 import { registerBlaOutput } from "../core/output-registry.js";
 import type { ProtectionIntensity } from "../core/types.js";
 import { auditTarget } from "../engine/auditor.js";
@@ -82,7 +83,14 @@ import {
   BIND_SCOPE_SCHEMA,
   discoverAndLintBindScope,
 } from "../engine/bind-scope.js";
-import { planSidecarEntanglement } from "../shields/runtime/sidecar-entangle.js";
+import {
+  BUN_SIDECAR_COMPANION_SUFFIX,
+  planSidecarEntanglement,
+} from "../shields/runtime/sidecar-entangle.js";
+import {
+  detectBunStandaloneGraph,
+} from "../shields/formats/bun-standalone.js";
+import { detectNativeEofAppendHazard } from "../shields/formats/native.js";
 import { runShowcaseBenchmark } from "../engine/benchmark.js";
 import {
   emitCompileTimeNativeHeader,
@@ -1647,6 +1655,36 @@ function existingPaths(paths: readonly string[]): string[] {
   return paths.filter((p) => existsSync(p));
 }
 
+function plannedArtifactWrites(
+  tool: "bla_defend" | "bla_protect",
+  inputPath: string,
+  outputPath: string,
+  args: Record<string, unknown>,
+): string[] {
+  const planned = [outputPath];
+  if (
+    tool === "bla_defend" &&
+    (args.emit_manifest === true || args.sign_manifest === true)
+  ) {
+    planned.push(`${outputPath}.bla-manifest.json`);
+  }
+
+  const format = detectArtifactFormat(inputPath);
+  if (format === "native-elf" || format === "native-macho" || format === "native-pe") {
+    const bytes = readFileSync(inputPath);
+    const preserved =
+      detectBunStandaloneGraph(bytes).kind !== "none" ||
+      detectNativeEofAppendHazard(bytes) !== "none";
+    if (preserved) {
+      planned.push(`${outputPath}.bunfs-snapshot`);
+      if (args.sidecar_entangle === true) {
+        planned.push(`${outputPath}${BUN_SIDECAR_COMPANION_SUFFIX}`);
+      }
+    }
+  }
+  return [...new Set(planned)];
+}
+
 function planHardenOverwrites(
   preview: ReturnType<typeof hardenProject>,
   args: Record<string, unknown>,
@@ -1902,7 +1940,11 @@ function compactArtifactReport(report: unknown): unknown {
   return out;
 }
 
-function runDefend(handlers: McpEngineHandlers, args: Record<string, unknown>): unknown {
+function runDefend(
+  handlers: McpEngineHandlers,
+  args: Record<string, unknown>,
+  onOutput?: (path: string) => void,
+): unknown {
   const wasmPreserveExports = stringListArg(args.wasm_preserve_exports);
   return handlers.defendTarget({
     inputPath: args.input_path as string,
@@ -1957,10 +1999,14 @@ function runDefend(handlers: McpEngineHandlers, args: Record<string, unknown>): 
       ? { allowReleaseHygieneLeak: true }
       : {}),
     ...(typeof args.seed === "string" ? { seed: args.seed } : {}),
-  });
+  }, onOutput);
 }
 
-function runProtect(handlers: McpEngineHandlers, args: Record<string, unknown>): unknown {
+function runProtect(
+  handlers: McpEngineHandlers,
+  args: Record<string, unknown>,
+  onOutput?: (path: string) => void,
+): unknown {
   const wasmPreserveExports = stringListArg(args.wasm_preserve_exports);
   return handlers.protectTarget({
     inputPath: args.input_path as string,
@@ -2006,7 +2052,7 @@ function runProtect(handlers: McpEngineHandlers, args: Record<string, unknown>):
     ...(args.allow_release_hygiene_leak === true
       ? { allowReleaseHygieneLeak: true }
       : {}),
-  });
+  }, onOutput);
 }
 
 function verifyHonestyOptions(args: Record<string, unknown>): VerifyTargetOptions {
@@ -2894,23 +2940,30 @@ export async function handleMcpRequest(
             typeof args.output_path === "string" ? args.output_path : undefined,
             inPlace,
           );
-          const planned =
-            name === "bla_defend" &&
-            (args.emit_manifest === true || args.sign_manifest === true)
-              ? [out, `${out}.bla-manifest.json`]
-              : [out];
+          const planned = plannedArtifactWrites(
+            name,
+            args.input_path as string,
+            out,
+            args,
+          );
           const clobbered = existingPaths(planned);
           if (clobbered.length > 0 && !confirmed) {
             refused = true;
             payload = confirmationRequiredPayload(name, clobbered);
           } else {
+            const written: string[] = [];
+            const recordOutput = (path: string) => {
+              if (!written.includes(path)) written.push(path);
+            };
             const report = compactArtifactReport(
-              name === "bla_defend" ? runDefend(handlers, args) : runProtect(handlers, args),
+              name === "bla_defend"
+                ? runDefend(handlers, args, recordOutput)
+                : runProtect(handlers, args, recordOutput),
             ) as Record<string, unknown>;
             if (name === "bla_defend" && report.overallSuccess === false) refused = true;
-            // A later bla_harden / bla_lint must recognise this file as hardened
-            // output, not as a fresh artifact full of plaintext "secrets".
-            if (typeof report.outputPath === "string") registerBlaOutput(report.outputPath);
+            // A later bla_harden / bla_lint must recognise every file BLA wrote,
+            // not just the primary output, as hardened output.
+            for (const path of written) registerBlaOutput(path);
             const withRun = attachArtifactRunEvidence(
               name,
               args.input_path as string,
@@ -2919,8 +2972,8 @@ export async function handleMcpRequest(
             payload = {
               ...withRun,
               writeReceipt: writeReceipt(
-                existingPaths(planned),
-                clobbered,
+                written,
+                written.filter((path) => clobbered.includes(path)),
                 confirmed,
               ),
             };

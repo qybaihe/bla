@@ -8,7 +8,12 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { detectArtifactFormat, isTypeScriptDeclarationPath } from "../core/detector.js";
-import { generateProjectSeed, loadBlaConfig, type BlaProjectConfig } from "../core/config.js";
+import {
+  generateProjectSeed,
+  loadBlaConfig,
+  resolveProjectSeed,
+  type BlaProjectConfig,
+} from "../core/config.js";
 import { physicalPath } from "../core/output-path.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
 
@@ -2109,6 +2114,21 @@ function loadProjectConfigFor(absDir: string): BlaProjectConfig | undefined {
   return undefined;
 }
 
+function projectRootForSeed(absDir: string): string {
+  let current = existsSync(absDir) && statSync(absDir).isDirectory()
+    ? absDir
+    : dirname(absDir);
+  for (;;) {
+    if (loadBlaConfig(current).sourcePath !== null) return current;
+    if (!(BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(current))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) return current;
+    current = parent;
+  }
+}
+
 /** `exclude` from the project config and from this call, de-duplicated. */
 function mergedExcludeList(
   rawOptions: HardenProjectOptions,
@@ -2129,7 +2149,9 @@ function hardenProjectCore(
       ? rawOptions.seed
       : projectCfg?.seed && projectCfg.seed.length > 0
         ? projectCfg.seed
-        : generateProjectSeed();
+        : rawOptions.dryRun === true
+          ? generateProjectSeed()
+          : resolveProjectSeed(projectRootForSeed(absDir)).seed;
   const mergedWasmPreserveExports = [
     ...new Set([
       ...(projectCfg?.wasmPreserveExports ?? []),
@@ -2345,6 +2367,7 @@ function hardenProjectCore(
     intensity,
     weaveDecoys: options.weaveDecoys === true,
     selfSeal: options.selfSeal === true,
+    seed: resolvedSeed,
     artifacts: plannedOutputs.map(({ artifact, outputPath }) => ({
       relativePath: artifact.relativePath,
       format: artifact.format,

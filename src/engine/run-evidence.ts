@@ -28,6 +28,8 @@ export interface HardenRunIdentity {
   readonly intensity: string;
   readonly weaveDecoys: boolean;
   readonly selfSeal: boolean;
+  /** Seed participates only in the one-way run-id hash. */
+  readonly seed?: string | number;
   readonly artifacts: readonly {
     readonly relativePath: string;
     readonly format: string;
@@ -54,6 +56,7 @@ export function computeHardenRunId(identity: HardenRunIdentity): string {
     intensity: identity.intensity,
     weaveDecoys: identity.weaveDecoys,
     selfSeal: identity.selfSeal,
+    ...(identity.seed !== undefined ? { seed: String(identity.seed) } : {}),
     artifacts,
   });
   return `bla-run-${createHash("sha256").update(canonical).digest("hex").slice(0, 24)}`;

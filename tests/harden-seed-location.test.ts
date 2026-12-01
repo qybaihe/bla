@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
+import { hardenProject } from "../src/engine/harden.js";
 
 const tempDirs: string[] = [];
 function createTempDir(): string {
@@ -57,5 +58,23 @@ describe("harden seed location", () => {
     } finally {
       process.chdir(previousCwd);
     }
+  });
+
+  it("persists a direct hardenProject seed and reproduces its run identity", () => {
+    const project = createTempDir();
+    const build = join(project, "dist");
+    mkdirSync(build, { recursive: true });
+    writeFileSync(join(build, "app.mjs"), JS, "utf8");
+
+    const first = hardenProject({ directory: project, intensity: "stealth" });
+    const firstBytes = readFileSync(join(first.outputDirectory, "dist", "app.mjs"));
+    rmSync(first.outputDirectory, { recursive: true, force: true });
+    const second = hardenProject({ directory: project, intensity: "stealth" });
+    const secondBytes = readFileSync(join(second.outputDirectory, "dist", "app.mjs"));
+
+    expect(existsSync(join(project, ".blarc"))).toBe(true);
+    expect(existsSync(join(build, ".blarc"))).toBe(false);
+    expect(second.runId).toBe(first.runId);
+    expect(secondBytes.equals(firstBytes)).toBe(true);
   });
 });

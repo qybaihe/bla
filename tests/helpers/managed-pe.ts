@@ -2,12 +2,20 @@
  * Minimal, structurally valid PE32 image for detector and shield tests.
  * Layout: DOS header (e_lfanew=0x80), PE signature + COFF at 0x80,
  * PE32 optional header (224 bytes) at 0x98, one `.text` section header at 0x178,
- * `.text` raw data at 0x200 (RVA 0x2000).
+ * `.text` raw data defaults to 0x200 (RVA 0x2000) and can move through
+ * `rawDataOffset` for detector boundary tests.
  * When `managed` is true, Data Directory 14 points to an IMAGE_COR20_HEADER at
- * 0x200 whose metadata RVA points to a `BSJB` root at 0x248.
+ * the raw data offset whose metadata RVA points to a `BSJB` root 0x48 bytes later.
  */
-export function buildPeFixture(options: { readonly managed: boolean; readonly extraStrings?: Buffer } = { managed: true }): Buffer {
-  const buf = Buffer.alloc(0x400, 0);
+export function buildPeFixture(
+  options: {
+    readonly managed: boolean;
+    readonly extraStrings?: Buffer;
+    readonly rawDataOffset?: number;
+  } = { managed: true },
+): Buffer {
+  const rawDataOffset = options.rawDataOffset ?? 0x200;
+  const buf = Buffer.alloc(Math.max(0x400, rawDataOffset + 0x200), 0);
   buf.write("MZ", 0, "ascii");
   buf.writeUInt32LE(0x80, 0x3c);
   buf.write("PE\0\0", 0x80, "ascii");
@@ -29,21 +37,21 @@ export function buildPeFixture(options: { readonly managed: boolean; readonly ex
   buf.writeUInt32LE(0x200, sec + 8); // VirtualSize
   buf.writeUInt32LE(0x2000, sec + 12); // VirtualAddress
   buf.writeUInt32LE(0x200, sec + 16); // SizeOfRawData
-  buf.writeUInt32LE(0x200, sec + 20); // PointerToRawData
+  buf.writeUInt32LE(rawDataOffset, sec + 20); // PointerToRawData
 
   if (options.managed) {
-    buf.writeUInt32LE(0x48, 0x200); // COR20 cb
-    buf.writeUInt16LE(2, 0x204);
-    buf.writeUInt16LE(5, 0x206);
-    buf.writeUInt32LE(0x2048, 0x208); // MetaData RVA
-    buf.writeUInt32LE(0x40, 0x20c); // MetaData size
-    buf.writeUInt32LE(0x01, 0x210); // COMIMAGE_FLAGS_ILONLY
-    buf.write("BSJB", 0x248, "ascii");
+    buf.writeUInt32LE(0x48, rawDataOffset); // COR20 cb
+    buf.writeUInt16LE(2, rawDataOffset + 0x04);
+    buf.writeUInt16LE(5, rawDataOffset + 0x06);
+    buf.writeUInt32LE(0x2048, rawDataOffset + 0x08); // MetaData RVA
+    buf.writeUInt32LE(0x40, rawDataOffset + 0x0c); // MetaData size
+    buf.writeUInt32LE(0x01, rawDataOffset + 0x10); // COMIMAGE_FLAGS_ILONLY
+    buf.write("BSJB", rawDataOffset + 0x48, "ascii");
   } else {
-    buf.write("BSJB", 0x220, "ascii");
+    buf.write("BSJB", rawDataOffset + 0x20, "ascii");
   }
   if (options.extraStrings) {
-    options.extraStrings.copy(buf, 0x280);
+    options.extraStrings.copy(buf, rawDataOffset + 0x80);
   }
   return buf;
 }

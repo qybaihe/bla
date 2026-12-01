@@ -54,6 +54,9 @@ describe("harden run evidence (C1)", () => {
     };
     expect(computeHardenRunId(identity)).toBe(computeHardenRunId(shuffled));
     expect(computeHardenRunId(identity)).toMatch(/^bla-run-[0-9a-f]{24}$/);
+    expect(computeHardenRunId({ ...identity, seed: "seed-a" })).not.toBe(
+      computeHardenRunId({ ...identity, seed: "seed-b" }),
+    );
   });
 
   it("hardenProject emits runId + unsigned summary; lookup round-trips", () => {

@@ -43,4 +43,26 @@ describe("directory defend keeps format honesty caps", () => {
       report.verification.defenseScore,
     );
   }, 120_000);
+
+  it("uses the generic invariant for a protected directory without JavaScript", () => {
+    const root = makeRoot();
+    const input = join(root, "python-app");
+    mkdirSync(input, { recursive: true });
+    writeFileSync(
+      join(input, "main.py"),
+      "def answer():\n    return 42\n",
+      "utf8",
+    );
+
+    const report = defendTarget({
+      inputPath: input,
+      outputPath: join(root, "shielded-python"),
+      intensity: "balanced",
+      seed: "python-directory-verification",
+    });
+
+    expect(report.overallSuccess).toBe(true);
+    expect(report.verification.checks.some((check) => check.id === "ipc-and-route-shield")).toBe(false);
+    expect(report.verification.checks.find((check) => check.id === "binary-container-shield")?.passed).toBe(true);
+  }, 120_000);
 });
