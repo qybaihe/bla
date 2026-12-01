@@ -1,9 +1,22 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 /** File name of the project-level summary `hardenProject` writes. */
 export const HARDEN_SUMMARY_FILE_NAME = "bla-harden-summary.json";
+
+/** A summary is BLA-authored metadata; refuse to buffer anything larger. */
+export const MAX_HARDEN_SUMMARY_BYTES = 8 * 1024 * 1024;
+
+/** Chunk size for hashing artifacts without loading them whole. */
+const HASH_CHUNK_BYTES = 1024 * 1024;
 
 /** Current summary schema; v2 adds `runId`. */
 export const HARDEN_SUMMARY_SCHEMA = "bla-harden-summary/v2";
@@ -77,6 +90,15 @@ export function readHardenRunSummary(
   if (!existsSync(summaryPath)) {
     throw new Error(`Run summary not found: ${summaryPath}`);
   }
+  const summaryStat = statSync(summaryPath);
+  if (!summaryStat.isFile()) {
+    throw new Error(`Run summary is not a regular file: ${summaryPath}`);
+  }
+  if (summaryStat.size > MAX_HARDEN_SUMMARY_BYTES) {
+    throw new Error(
+      `Run summary is ${summaryStat.size} bytes, above the ${MAX_HARDEN_SUMMARY_BYTES}-byte ceiling; refusing to read it whole: ${summaryPath}`,
+    );
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(summaryPath, "utf8"));
@@ -114,9 +136,20 @@ export function readHardenRunSummary(
   };
 }
 
-/** sha256 hex of a file's bytes, for content-addressing single-artifact outputs. */
+/** sha256 hex of a file's bytes, streamed in chunks for large artifacts. */
 export function sha256File(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  const hash = createHash("sha256");
+  const fd = openSync(path, "r");
+  try {
+    const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    let read = 0;
+    while ((read = readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, read));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 /**
