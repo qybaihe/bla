@@ -366,13 +366,14 @@ describe("release workflow", () => {
     expect(build).toMatch(/^  build-and-verify:$/m);
     expect(build).toMatch(/permissions:\n      contents: read\n/);
     expect(build).toContain("persist-credentials: false");
-    expect(build).toMatch(/npm ci[\s\S]+npm run typecheck[\s\S]+npm run build[\s\S]+npm test[\s\S]+npm run benchmark/);
+    expect(build).toMatch(/npm ci[\s\S]+npm run typecheck[\s\S]+npm run build[\s\S]+npm test -- --coverage[\s\S]+npm run benchmark/);
+    expect(build).toMatch(/npm pack --dry-run --json[\s\S]+\.tsbuildinfo[\s\S]+\.test\./);
     expect(build).toMatch(/packDualReleaseTarballs[\s\S]+uses: actions\/upload-artifact@/);
     expect(build).not.toContain("id-token:");
     expect(publish).toMatch(/needs: build-and-verify\n    permissions:\n      contents: write\n      id-token: write/);
     expect(publish).toContain("artifact-ids: ${{ needs.build-and-verify.outputs.artifact_id }}");
     expect(publish).not.toMatch(/actions\/checkout|npm ci/);
-    expect(publish).toMatch(/uses: actions\/download-artifact@[\s\S]+sha256sum --check[\s\S]+Create or verify the remote canonical tag[\s\S]+npm publish[\s\S]+Reconcile GitHub Release assets/);
+    expect(publish).toMatch(/uses: actions\/download-artifact@[\s\S]+sha256sum --check[\s\S]+Create or verify the remote canonical tag[\s\S]+Publish bla-agents[\s\S]+npm publish[\s\S]+Publish bla-shield alias[\s\S]+npm publish[\s\S]+Reconcile GitHub Release assets/);
   });
 
   it.skipIf(windows)("publishes only for a missing version and verifies the existing tarball on retry", () => {
@@ -417,6 +418,34 @@ describe("release workflow", () => {
     expect(fresh.status, fresh.stderr).toBe(0);
     expect(readFileSync(publishLog, "utf8")).toBe(
       "publish\n./release-assets/bla-agents-1.2.3.tgz\n--ignore-scripts\n--provenance\n--access\npublic\n",
+    );
+  });
+
+  it.skipIf(windows)("publishes the bla-shield alias from its verified tarball", () => {
+    const root = scratch();
+    put(root, "release-assets/bla-shield-1.2.3.tgz", "verified alias tarball");
+    mockCommand(root, "npm", `
+      case "$1" in
+        view)
+          printf '%s\\n' '{"error":{"code":"E404"}}'
+          exit 1
+          ;;
+        publish)
+          printf '%s\\n' "$@" > npm-publish.log
+          ;;
+      esac
+    `);
+    chmodSync(put(root, "bin/jq", `#!${process.execPath}
+      const fs = require("node:fs");
+      const metadata = JSON.parse(fs.readFileSync(0, "utf8"));
+      process.exit(metadata.error?.code === "E404" ? 0 : 1);
+    `), 0o700);
+
+    const result = runReleaseStep("Publish bla-shield alias", root, {});
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(root, "npm-publish.log"), "utf8")).toBe(
+      "publish\n./release-assets/bla-shield-1.2.3.tgz\n--ignore-scripts\n--provenance\n--access\npublic\n",
     );
   });
 
