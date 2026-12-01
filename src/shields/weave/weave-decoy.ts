@@ -3643,7 +3643,8 @@ function verifyPythonWeaveFile(
       format: "python-source",
       passed: passedCount === checks.length,
       score: Math.round((passedCount / checks.length) * 100),
-      syntaxValid: true,
+      // No parser or compiler is bundled for this format; leave syntaxValid unset
+      // instead of claiming a syntax check that never ran.
       checks,
       discoveredFunctions: fnNames,
       reachableFunctions: [...reachable],
@@ -3911,7 +3912,8 @@ function verifyNativeWeaveFile(
       format: "native-source",
       passed: passedCount === checks.length,
       score: Math.round((passedCount / checks.length) * 100),
-      syntaxValid: true,
+      // No parser or compiler is bundled for this format; leave syntaxValid unset
+      // instead of claiming a syntax check that never ran.
       checks,
       discoveredFunctions: fnNames,
       reachableFunctions: [...reachable],
