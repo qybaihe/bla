@@ -301,7 +301,7 @@ Measured on `main` (`37dddd4`, Node v24.22.3, Apple M5 Pro / macOS arm64) using 
 | **Process startup + execution — `balanced` (p50)** | 52.5 ms (unhardened) | 64.6 ms | **1.16× paired ratio** | ≈12 ms one-time preamble/module-parse cost per short-lived CLI process |
 | **Process startup + execution — `bankrupt` (p50)** | 52.5 ms (unhardened) | 63.9 ms | **1.32× paired ratio** | ≈11 ms one-time preamble/module-parse cost; amortized in long-lived services |
 | **Emitted artifact size (`bankrupt`)** | 61,142 B | 5,000,060 B | **81.8× bytes** | Full shadow-heap, decoy labyrinth, and honey SourceMap suite per module |
-| **Automated verification scale** | — | **249 test files · 1,725+ tests** | **4 CI targets green** | Ubuntu (Node 22.23.4 & 24), macOS (Node 24), Windows (Node 24) + CrackMe v6–v9 |
+| **Automated verification scale** | — | **253 test files · 1,725+ tests** | **4 CI targets green** | Ubuntu (Node 22.23.4 & 24), macOS (Node 24), Windows (Node 24) + CrackMe v6–v9 |
 
 Reproduce the build benchmark locally:
 
