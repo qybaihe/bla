@@ -1086,6 +1086,11 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description: "Treat cleartext sensitive literals as non-blocking (lab only)",
         },
+        plaintext_secret_scan_all: {
+          type: "boolean",
+          description:
+            "Opt-in: scan every JS/HTML/TS source for cleartext secrets, not only entitlement-shaped filenames (lint only). Default false.",
+        },
         allow_single_point_integrity: {
           type: "boolean",
           description: "Treat single-point integrity coverage as non-blocking (lab only)",
@@ -2113,6 +2118,9 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
       : {}),
     ...(args.allow_plaintext_string === true
       ? { allowPlaintextString: true }
+      : {}),
+    ...(args.plaintext_secret_scan_all === true
+      ? { plaintextSecretScanAll: true }
       : {}),
     ...(args.allow_single_point_integrity === true
       ? { allowSinglePointIntegrity: true }

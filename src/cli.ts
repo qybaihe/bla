@@ -128,6 +128,7 @@ Options:
   --offset <n>                harden: skip the first n discovered artifacts and pass a prior nextOffset to page a large tree
   --allow-lane-independent    Allow harden/defend of lane-independent JS gates (issue #40.1); OFF by default
   --allow-plaintext-seal      Allow bankrupt harden despite plaintext/reversible seal JSON (round-2); OFF by default
+  --plaintext-secret-scan-all  lint: scan every JS/HTML/TS source for cleartext secrets, not just entitlement-shaped filenames; OFF by default
   --allow-js-wasm-hydrate-dump  Allow bankrupt despite JS←WASM hydrate param-dump (round-5); OFF by default
   --allow-wasm-xor-mask-sidecar  Allow bankrupt despite WASM XOR-mask-beside-blob packs (round-6); OFF by default
   --allow-wasm-seal-xor-known-plaintext  Allow bankrupt despite seal.revision XOR known-plaintext packs (round-7); OFF by default
@@ -195,6 +196,7 @@ interface ParsedCliArgs {
   readonly allowWasmXorMaskSidecar: boolean;
   readonly allowWasmSealXorKnownPlaintext: boolean;
   readonly allowPlaintextString: boolean;
+  readonly plaintextSecretScanAll: boolean;
   readonly allowSinglePointIntegrity: boolean;
   readonly allowMissingBindRuntime: boolean;
   readonly allowReleaseHygieneLeak: boolean;
@@ -278,6 +280,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let allowWasmXorMaskSidecar = false;
   let allowWasmSealXorKnownPlaintext = false;
   let allowPlaintextString = false;
+  let plaintextSecretScanAll = false;
   let allowSinglePointIntegrity = false;
   let allowMissingBindRuntime = false;
   let allowReleaseHygieneLeak = false;
@@ -455,6 +458,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       allowWasmSealXorKnownPlaintext = true;
     } else if (arg === "--allow-plaintext-string") {
       allowPlaintextString = true;
+    } else if (arg === "--plaintext-secret-scan-all") {
+      plaintextSecretScanAll = true;
     } else if (arg === "--allow-single-point-integrity") {
       allowSinglePointIntegrity = true;
     } else if (arg === "--allow-missing-bind-runtime") {
@@ -642,6 +647,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     allowWasmXorMaskSidecar,
     allowWasmSealXorKnownPlaintext,
     allowPlaintextString,
+    plaintextSecretScanAll,
     allowSinglePointIntegrity,
     allowMissingBindRuntime,
     allowReleaseHygieneLeak,
@@ -1111,6 +1117,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowWasmSealXorKnownPlaintext ||
             loaded.config.allowWasmSealXorKnownPlaintext === true,
           allowPlaintextString: parsed.allowPlaintextString,
+          plaintextSecretScanAll: parsed.plaintextSecretScanAll,
           allowSinglePointIntegrity: parsed.allowSinglePointIntegrity,
           allowMissingBindRuntime: parsed.allowMissingBindRuntime,
           allowReleaseHygieneLeak:
