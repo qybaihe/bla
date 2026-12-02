@@ -239,12 +239,24 @@ export function realisticIdentifier(
   // from customer identifiers such as `$1`, `_0x1f` or `π2`. Whatever is left
   // after stripping must not start with a digit, or the result is not an
   // identifier at all; an emptied hint falls back to the vocabulary.
-  const hint = options.hint
+  const hint = (options.hint
     ? options.hint
         .replace(/[^A-Za-z0-9_]/g, "")
         .replace(/^[0-9]+/, "")
         .slice(0, 24)
-    : "";
+    : "")
+    // Customer-derived hints can carry marker-like substrings (`_bla…`). Strip
+    // them so the emitted identifier never matches the anti-deblinding set.
+    .replace(/_bla/gi, "")
+    .replace(/\$00_AAA/g, "");
+
+  // Fail closed if a future vocabulary change ever reintroduces a greppable
+  // marker the anti-deblinding catalog keys on. Hints are sanitized above, so
+  // customer inputs never reach this assertion with a marker intact.
+  const finish = (name: string): string => {
+    assertNoForbiddenMarkers(name, "emitted identifier");
+    return name;
+  };
 
   if (style === "snake") {
     const a = prng.pick(SNAKE_STEMS);
@@ -252,14 +264,14 @@ export function realisticIdentifier(
     const c = hint
       ? hint.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()
       : prng.pick(SNAKE_STEMS);
-    return `${a}_${b}_${c}_${tag}`;
+    return finish(`${a}_${b}_${c}_${tag}`);
   }
 
   if (style === "pascal") {
     const head = hint
       ? hint.charAt(0).toUpperCase() + hint.slice(1)
       : adj;
-    return `${head}${noun}${capTag}`;
+    return finish(`${head}${noun}${capTag}`);
   }
 
   if (style === "privateCamel") {
@@ -267,9 +279,9 @@ export function realisticIdentifier(
       ? hint.charAt(0).toLowerCase() + hint.slice(1)
       : verb;
     const shape = prng.nextInt(0, 2);
-    if (shape === 0) return `_${body}${noun}${capTag}`;
-    if (shape === 1) return `_${body}${adj}${noun}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`;
-    return `_${body}${noun}${prng.pick(DOMAIN_SUFFIXES)}${capTag}`;
+    if (shape === 0) return finish(`_${body}${noun}${capTag}`);
+    if (shape === 1) return finish(`_${body}${adj}${noun}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`);
+    return finish(`_${body}${noun}${prng.pick(DOMAIN_SUFFIXES)}${capTag}`);
   }
 
   if (style === "earlySort") {
@@ -279,7 +291,7 @@ export function realisticIdentifier(
     const body = hint
       ? hint.charAt(0).toUpperCase() + hint.slice(1)
       : `${adj}${noun}`;
-    return `$${rank}${body}${capTag}`;
+    return finish(`$${rank}${body}${capTag}`);
   }
 
   // camel (default): rotate across natural camelCase shapes without `_<hex>` tails.
@@ -287,10 +299,10 @@ export function realisticIdentifier(
     ? hint.charAt(0).toLowerCase() + hint.slice(1)
     : verb;
   const shape = prng.nextInt(0, 3);
-  if (shape === 0) return `${body}${adj}${noun}${capTag}`;
-  if (shape === 1) return `${body}${adj}${noun}${prng.pick(DOMAIN_SUFFIXES)}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`;
-  if (shape === 2) return `${body}${noun}For${adj}${capTag}`;
-  return `${body}${adj}${noun}V${prng.nextInt(1, 9)}${tag}`;
+  if (shape === 0) return finish(`${body}${adj}${noun}${capTag}`);
+  if (shape === 1) return finish(`${body}${adj}${noun}${prng.pick(DOMAIN_SUFFIXES)}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`);
+  if (shape === 2) return finish(`${body}${noun}For${adj}${capTag}`);
+  return finish(`${body}${adj}${noun}V${prng.nextInt(1, 9)}${tag}`);
 }
 
 /**

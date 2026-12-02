@@ -111,6 +111,22 @@ describe("core domain modules previously without dedicated tests", () => {
       // legacy greppable placeholder is also forbidden
       expect(() => assertNoForbiddenMarkers("clean $00_AAA")).toThrow();
     });
+
+    it("never leaks a forbidden marker from a customer-derived hint", () => {
+      const prng = new SeededPrng("forbidden-hint");
+      const cases = [
+        { style: "privateCamel" as const, hint: "_blaSecret" },
+        { style: "pascal" as const, hint: "__blaHidden" },
+        { style: "camel" as const, hint: "$00_AAAThing" },
+        { style: "snake" as const, hint: "_bla_snake" },
+      ];
+      for (const options of cases) {
+        const name = prng.identifier(options);
+        expect(() => assertNoForbiddenMarkers(name)).not.toThrow();
+        expect(name).not.toMatch(/_bla/i);
+        expect(name).not.toMatch(/\$00_AAA/);
+      }
+    });
   });
 
   describe("sarif", () => {

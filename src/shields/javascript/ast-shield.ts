@@ -6,7 +6,6 @@ import _generate from "@babel/generator";
 import * as t from "@babel/types";
 import { generateProjectSeed } from "../../core/config.js";
 import { SeededPrng, deriveSeedLabel } from "../../core/prng.js";
-import { assertNoForbiddenMarkers } from "../../core/identifiers.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { scrambleCommentText } from "../deception/comment-scramble.js";
