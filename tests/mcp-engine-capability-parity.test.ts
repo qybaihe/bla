@@ -200,6 +200,10 @@ const EXPECTED_MCP_ENGINE_CAPABILITIES: ReadonlyArray<{
     params: ["path", "allow_missing_bind_runtime"],
   },
   {
+    tool: "bla_init",
+    params: ["directory", "overwrite", "confirm_overwrite"],
+  },
+  {
     tool: "bla_weave_plan",
     params: ["path", "max_targets"],
   },
