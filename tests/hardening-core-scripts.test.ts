@@ -421,14 +421,16 @@ describe("release workflow", () => {
     );
   });
 
-  it.skipIf(windows)("publishes the bla-shield alias from its verified tarball", () => {
+  it.skipIf(windows)("publishes the bla-shield alias only for a missing or byte-identical version", () => {
     const root = scratch();
-    put(root, "release-assets/bla-shield-1.2.3.tgz", "verified alias tarball");
+    const contents = "verified alias tarball";
+    put(root, "release-assets/bla-shield-1.2.3.tgz", contents);
+    const integrity = `sha512-${createHash("sha512").update(contents).digest("base64")}`;
     mockCommand(root, "npm", `
       case "$1" in
         view)
-          printf '%s\\n' '{"error":{"code":"E404"}}'
-          exit 1
+          printf '%s\\n' "$MOCK_NPM_METADATA"
+          exit "$MOCK_NPM_STATUS"
           ;;
         publish)
           printf '%s\\n' "$@" > npm-publish.log
@@ -437,14 +439,28 @@ describe("release workflow", () => {
     `);
     chmodSync(put(root, "bin/jq", `#!${process.execPath}
       const fs = require("node:fs");
-      const metadata = JSON.parse(fs.readFileSync(0, "utf8"));
-      process.exit(metadata.error?.code === "E404" ? 0 : 1);
+      const args = process.argv.slice(2);
+      const raw = fs.readFileSync(0, "utf8");
+      try {
+        const metadata = JSON.parse(raw);
+        const ok = args.includes("--arg")
+          ? metadata === args[args.indexOf("expected") + 1]
+          : metadata.error?.code === "E404";
+        process.exit(ok ? 0 : 1);
+      } catch { process.exit(1); }
     `), 0o700);
-
-    const result = runReleaseStep("Publish bla-shield alias", root, {});
-
-    expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(join(root, "npm-publish.log"), "utf8")).toBe(
+    const run = (metadata: unknown, status: number) => runReleaseStep("Publish bla-shield alias", root, {
+      MOCK_NPM_METADATA: JSON.stringify(metadata),
+      MOCK_NPM_STATUS: String(status),
+    });
+    const publishLog = join(root, "npm-publish.log");
+    expect(run(integrity, 0).status).toBe(0);
+    expect(run("sha512-different", 0).status).toBe(1);
+    expect(run({ error: { code: "E503" } }, 1).status).toBe(1);
+    expect(existsSync(publishLog)).toBe(false);
+    const fresh = run({ error: { code: "E404" } }, 1);
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(readFileSync(publishLog, "utf8")).toBe(
       "publish\n./release-assets/bla-shield-1.2.3.tgz\n--ignore-scripts\n--provenance\n--access\npublic\n",
     );
   });
