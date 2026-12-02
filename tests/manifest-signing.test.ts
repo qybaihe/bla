@@ -74,6 +74,16 @@ describe("manifest ed25519 signing", () => {
     ).toThrow(/not readable/);
   });
 
+  it.skipIf(process.platform === "win32")("refuses to follow a symlinked signing key", () => {
+    const pair = generateManifestSigningKeyPair();
+    const realKey = path.join(dir, "real-key.pem");
+    fs.writeFileSync(realKey, pair.privateKeyPem);
+    const link = path.join(dir, "linked-key.pem");
+    fs.symlinkSync(realKey, link);
+
+    expect(() => readManifestSigningKeyOrThrow(link)).toThrow(/symlink/i);
+  });
+
   it("defendTarget writes an ed25519-signed manifest when opted in", () => {
     const pair = generateManifestSigningKeyPair();
     const keyPath = path.join(dir, "signed-key.pem");

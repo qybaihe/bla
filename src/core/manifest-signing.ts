@@ -4,7 +4,7 @@ import {
   generateKeyPairSync,
   sign as cryptoSign,
 } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { canonicalManifestJson, type ManifestSignature } from "./manifest-signature-verification.js";
 
@@ -60,6 +60,15 @@ export function readManifestSigningKeyOrThrow(keyPath: string): string {
     );
   }
   const resolved = isAbsolute(keyPath) ? keyPath : resolve(process.cwd(), keyPath);
+  // A signing key is a security-relevant read: refuse a final-component symlink
+  // (same rule manifest verification applies) so the key path cannot quietly
+  // alias another file.
+  const linkStats = lstatSync(resolved, { throwIfNoEntry: false });
+  if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
+    throw new Error(
+      `Manifest signing key not readable: ${resolved} (expected a regular file; symlinks are not followed)`,
+    );
+  }
   try {
     return readFileSync(resolved, "utf8");
   } catch {
