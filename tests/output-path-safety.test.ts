@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -50,6 +51,23 @@ describe("protectTarget output path safety", () => {
       protectTarget({ inputPath: inputDir, outputPath: existingDir }),
     ).toThrow(/existing outputs are not overwritten/);
     expect(readFileSync(join(existingDir, "keep.txt"), "utf8")).toBe("keep\n");
+  });
+
+  it.skipIf(process.platform !== "darwin")("allows the macOS /var system alias across input and output roots", () => {
+    const root = makeTempDir();
+    const input = join(root, "bundle.js");
+    const output = join(root, "out", "bundle.js");
+    writeFileSync(input, "export const answer = 42;\n", "utf8");
+
+    expect(() =>
+      protectTarget({
+        inputPath: realpathSync(input),
+        outputPath: output,
+        intensity: "stealth",
+        seed: "macos-var-alias",
+      }),
+    ).not.toThrow();
+    expect(readFileSync(output, "utf8")).toContain("answer");
   });
 
   it("rejects symlinked directory outputs that resolve inside the input directory", () => {

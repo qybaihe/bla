@@ -198,7 +198,7 @@ export function formatBenchmarkReport(bench: BenchmarkReport): string {
     "",
     `${ANSI.bold}${ANSI.magenta}⚡ BLA vs. REA — ${bench.cases.length}-Target Counter-Showcase Benchmark Suite${ANSI.reset}`,
     "",
-    `${ANSI.bold}Showcase Target                          | Before BLA (REA Alone)        | After BLA Shield (Poison + Tarpit)       | Token Mult | Runtime Check${ANSI.reset}`,
+    `${ANSI.bold}Showcase Target                          | Before BLA (REA Alone)        | After BLA Shield (Poison + Tarpit)       | Token Mult | Fixture Check${ANSI.reset}`,
     `─────────────────────────────────────────┼───────────────────────────────┼──────────────────────────────────────────┼────────────┼──────────────`,
   ];
 
@@ -206,19 +206,19 @@ export function formatBenchmarkReport(bench: BenchmarkReport): string {
     const beforeCol = `${String(c.before.exposureScore).padStart(2)}/100 | ${c.before.estimatedTokens.toLocaleString().padStart(6)} tok | $${c.before.estimatedCostUsd.toFixed(2).padStart(5)}`;
     const afterCol = `${ANSI.green}${String(c.after.exposureScore).padStart(2)}/100 | ${c.after.estimatedTokens.toLocaleString().padStart(7)} tok | $${c.after.estimatedCostUsd.toFixed(2).padStart(6)} | LIMITED${ANSI.reset}`;
     const multCol = `${ANSI.yellow}${ANSI.bold}${String(c.tokenMultiplier + "x").padStart(8)}${ANSI.reset}`;
-    const fnCol = c.functionalCheckPassed ? `${ANSI.green}✓ 100% EXACT${ANSI.reset}` : `${ANSI.red}✗ FAILED${ANSI.reset}`;
+    const fnCol = c.functionalCheckPassed ? `${ANSI.green}✓ PASS${ANSI.reset}` : `${ANSI.red}✗ FAILED${ANSI.reset}`;
     lines.push(
       `${c.title.padEnd(40)} | ${beforeCol.padEnd(29)} | ${afterCol} | ${multCol}   | ${fnCol}`,
     );
   }
 
   const failed = bench.cases.filter((entry) => entry.functionalCheckPassed === false).length;
-  const runtimeSummary = failed
-    ? `${ANSI.red}${failed} of ${bench.cases.length} runtime checks failed${ANSI.reset}`
-    : `${ANSI.green}All ${bench.cases.length} runtime checks passed${ANSI.reset}`;
+  const fixtureSummary = failed
+    ? `${ANSI.red}${failed} of ${bench.cases.length} fixture checks failed${ANSI.reset}`
+    : `${ANSI.green}All ${bench.cases.length} fixture-specific execution, query, or structural checks passed${ANSI.reset}`;
   lines.push(
     `─────────────────────────────────────────┴───────────────────────────────┴──────────────────────────────────────────┴────────────┴──────────────`,
-    `${ANSI.bold}Aggregate Token Amplification:${ANSI.reset} ${ANSI.yellow}${ANSI.bold}${bench.aggregateTokenMultiplier}x${ANSI.reset}   |   ${ANSI.bold}Aggregate Cost Multiplier:${ANSI.reset} ${ANSI.yellow}${ANSI.bold}${bench.aggregateCostMultiplier}x${ANSI.reset}   |   ${runtimeSummary}`,
+    `${ANSI.bold}Aggregate Token Amplification:${ANSI.reset} ${ANSI.yellow}${ANSI.bold}${bench.aggregateTokenMultiplier}x${ANSI.reset}   |   ${ANSI.bold}Aggregate Cost Multiplier:${ANSI.reset} ${ANSI.yellow}${ANSI.bold}${bench.aggregateCostMultiplier}x${ANSI.reset}   |   ${fixtureSummary}`,
   );
 
   return lines.join("\n");

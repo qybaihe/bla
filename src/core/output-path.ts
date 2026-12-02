@@ -36,8 +36,14 @@ function assertNoSymlinkedOutputParents(input: string, output: string): void {
   // of a path whose immediate parent has yet to be created).
   const source = resolve(input);
   for (let parent = dirname(resolve(output)); !containsPath(parent, source); parent = dirname(parent)) {
-    if (lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new Error(`Refusing symlinked output ancestor: ${parent}`);
+    const state = lstatSync(parent, { throwIfNoEntry: false });
+    if (state?.isSymbolicLink()) {
+      const macSystemAlias = process.platform === "darwin" &&
+        ["/var", "/tmp", "/etc"].includes(parent) &&
+        realpath(parent) === `/private${parent}`;
+      if (!macSystemAlias) {
+        throw new Error(`Refusing symlinked output ancestor: ${parent}`);
+      }
     }
     if (parent === dirname(parent)) break;
   }

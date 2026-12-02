@@ -91,6 +91,101 @@ export function hasManagedClrMetadata(header: Buffer): boolean {
   );
 }
 
+function readFileRange(
+  fd: number,
+  fileSize: number,
+  offset: number,
+  length: number,
+): Buffer | null {
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(length) ||
+    offset < 0 ||
+    length < 0 ||
+    offset + length > fileSize
+  ) {
+    return null;
+  }
+  const buffer = Buffer.alloc(length);
+  let total = 0;
+  while (total < length) {
+    const read = readSync(fd, buffer, total, length - total, offset + total);
+    if (read === 0) return null;
+    total += read;
+  }
+  return buffer;
+}
+
+function mapPeRvaToFileOffset(
+  sectionTable: Buffer,
+  numberOfSections: number,
+  rva: number,
+  fileSize: number,
+): number {
+  for (let index = 0; index < numberOfSections; index++) {
+    const section = index * 40;
+    const virtualSize = sectionTable.readUInt32LE(section + 8);
+    const virtualAddress = sectionTable.readUInt32LE(section + 12);
+    const rawSize = sectionTable.readUInt32LE(section + 16);
+    const rawOffset = sectionTable.readUInt32LE(section + 20);
+    if (rva >= virtualAddress && rva - virtualAddress < Math.max(virtualSize, rawSize)) {
+      const offset = rawOffset + (rva - virtualAddress);
+      return offset >= 0 && offset < fileSize ? offset : -1;
+    }
+  }
+  return -1;
+}
+
+function hasManagedClrMetadataInFile(
+  fd: number,
+  fileSize: number,
+  header: Buffer,
+): boolean {
+  if (header.length < 0x40 || header[0] !== 0x4d || header[1] !== 0x5a) return false;
+  const peOffset = header.readUInt32LE(0x3c);
+  if (peOffset < 0x40) return false;
+  const peHeader = readFileRange(fd, fileSize, peOffset, 24);
+  if (peHeader === null || peHeader.readUInt32LE(0) !== PE_SIGNATURE) return false;
+
+  const numberOfSections = peHeader.readUInt16LE(6);
+  const sizeOfOptionalHeader = peHeader.readUInt16LE(20);
+  if (numberOfSections < 1 || numberOfSections > 96 || sizeOfOptionalHeader < 2) return false;
+  const optionalOffset = peOffset + 24;
+  const optional = readFileRange(fd, fileSize, optionalOffset, sizeOfOptionalHeader);
+  if (optional === null) return false;
+  const magic = optional.readUInt16LE(0);
+  const dataDirsOffset = magic === 0x10b ? 96 : magic === 0x20b ? 112 : -1;
+  if (dataDirsOffset < 0 || sizeOfOptionalHeader < dataDirsOffset + 15 * 8) return false;
+  if (optional.readUInt32LE(dataDirsOffset - 4) <= 14) return false;
+
+  const clrDirectory = dataDirsOffset + 14 * 8;
+  const clrRva = optional.readUInt32LE(clrDirectory);
+  if (clrRva === 0 || optional.readUInt32LE(clrDirectory + 4) < COR20_HEADER_BYTES) return false;
+  const sectionTable = readFileRange(
+    fd,
+    fileSize,
+    optionalOffset + sizeOfOptionalHeader,
+    numberOfSections * 40,
+  );
+  if (sectionTable === null) return false;
+  const cliOffset = mapPeRvaToFileOffset(sectionTable, numberOfSections, clrRva, fileSize);
+  const cli = cliOffset < 0 ? null : readFileRange(fd, fileSize, cliOffset, 16);
+  if (cli === null || cli.readUInt32LE(0) < COR20_HEADER_BYTES) return false;
+
+  const metadataRva = cli.readUInt32LE(8);
+  if (metadataRva === 0 || cli.readUInt32LE(12) < 16) return false;
+  const metadataOffset = mapPeRvaToFileOffset(
+    sectionTable,
+    numberOfSections,
+    metadataRva,
+    fileSize,
+  );
+  const signature = metadataOffset < 0
+    ? null
+    : readFileRange(fd, fileSize, metadataOffset, 4);
+  return signature !== null && signature.readUInt32LE(0) === CLR_METADATA_ROOT;
+}
+
 export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   let stats;
   try {
@@ -106,13 +201,17 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
 
   const ext = extname(targetPath).toLowerCase();
 
-  // Read up to MANAGED_HEADER_SCAN_BYTES header bytes for binary magic & CLR metadata inspection
+  // Read a small prefix for magic values. Managed PE metadata can live in a
+  // later section, so the PE path reads only the referenced headers and
+  // signature from the same descriptor instead of buffering the whole file.
   let header = Buffer.alloc(Math.min(MANAGED_HEADER_SCAN_BYTES, stats.size));
+  let managedClrMetadata = false;
   if (header.length > 0) {
     const fd = openSync(targetPath, "r");
     try {
       const bytesRead = readSync(fd, header, 0, header.length, 0);
       header = header.subarray(0, bytesRead);
+      managedClrMetadata = hasManagedClrMetadataInFile(fd, stats.size, header);
     } finally {
       closeSync(fd);
     }
@@ -212,10 +311,7 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
 
   // 8. PE binary (`MZ`) or .NET Managed CLR assembly (contains `BSJB` metadata root)
   if (header.length >= 2 && header[0] === 0x4d && header[1] === 0x5a) {
-    if (hasManagedClrMetadata(header)) {
-      return "dotnet-managed";
-    }
-    return "native-pe";
+    return managedClrMetadata ? "dotnet-managed" : "native-pe";
   }
 
   // 9. Electron ASAR archive: Pickles header (uint32LE(0) === 4, uint32LE(12) === jsonLen)

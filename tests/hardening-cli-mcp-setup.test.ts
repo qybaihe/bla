@@ -377,7 +377,7 @@ describe("MCP framing and tool verdicts", () => {
     });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     expect(await runCli(["benchmark"])).toBe(2);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("1 of 1 runtime checks failed"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("1 of 1 fixture checks failed"));
     expect(await call("bla_benchmark")).toMatchObject({
       isError: true, structuredContent: { cases: [{ functionalCheckPassed: false }] },
     });

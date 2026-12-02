@@ -49,7 +49,13 @@ describe("coverage contract surfaced on audit and verify reports", () => {
 
     const contract = verifyTarget(output, input).coverageContract;
     expect(contract).toBeDefined();
+    expect(contract!.clientArtifact.status).toBe(
+      "assessed-static-and-heuristic-cost-amplification",
+    );
     expect(contract!.clientArtifact.guaranteesConfidentialityOfShippedData).toBe(false);
     expect(contract!.clientArtifact.enforcesAccessControl).toBe(false);
+    expect(contract!.serverAuthorization.status).toBe(
+      "not-assessed/external-control-required",
+    );
   });
 });

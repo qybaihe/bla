@@ -97,8 +97,13 @@ jobs:
           set -euo pipefail
           npm run typecheck
           npm run build
-          npm test
+          npm test -- --coverage
           npm run benchmark
+
+      - name: Assert the npm tarball ships no source maps or test files
+        shell: bash
+        run: |
+          npm pack --dry-run --json | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const files=JSON.parse(s)[0].files.map((f)=>f.path);const leaked=files.filter((p)=>p.endsWith(".map")||p.endsWith(".tsbuildinfo")||p.includes(".test."));if(leaked.length>0){console.error("Unexpected files in the published package:",leaked);process.exit(1);}console.log("packed files:",files.length);});'
 
       - name: Pack primary and alias release tarballs and verify consistency
         env:
@@ -211,6 +216,28 @@ jobs:
             echo "$PACKAGE is already published with matching integrity."
           elif jq -e '.error.code == "E404"' <<< "$METADATA" >/dev/null; then
             npm publish "$PRIMARY_TGZ" --ignore-scripts --provenance --access public
+          else
+            echo "::error::Could not retrieve dist.integrity for $PACKAGE"
+            exit 1
+          fi
+
+      - name: Publish bla-shield alias tarball to npm with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          PACKAGE="bla-shield@${VERSION}"
+          ALIAS_TGZ="./release-assets/bla-shield-${VERSION}.tgz"
+          EXPECTED_INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$ALIAS_TGZ" | openssl base64 -A)"
+
+          if METADATA=$(npm view "$PACKAGE" dist.integrity --json --prefer-online); then
+            if ! jq -e --arg expected "$EXPECTED_INTEGRITY" '. == $expected' <<< "$METADATA" >/dev/null; then
+              echo "::error::Published $PACKAGE dist.integrity differs from the verified tarball"
+              exit 1
+            fi
+            echo "$PACKAGE is already published with matching integrity."
+          elif jq -e '.error.code == "E404"' <<< "$METADATA" >/dev/null; then
+            npm publish "$ALIAS_TGZ" --ignore-scripts --provenance --access public
           else
             echo "::error::Could not retrieve dist.integrity for $PACKAGE"
             exit 1

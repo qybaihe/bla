@@ -387,12 +387,19 @@ export function verifyTarget(
     details: `${sim.architecturalChaffPayloads} enclave delegation & honey-contract payloads active`,
   });
 
-  // Check 4: Electron IPC / Route / Binary Specific Invariant
+  // Check 4: Electron IPC / Route / Binary Specific Invariant. A directory is
+  // only a container; use the IPC invariant when it actually contains a JS or
+  // Electron artifact instead of failing Python/native-only trees on an
+  // irrelevant route check.
+  const directoryHasIpcShield = afterAudit.detectedFormat === "directory" &&
+    afterAudit.detectedFormats?.some((format) =>
+      format === "javascript" || format === "typescript" || format === "electron-asar"
+    ) === true;
   if (
     afterAudit.detectedFormat === "javascript" ||
     afterAudit.detectedFormat === "typescript" ||
     afterAudit.detectedFormat === "electron-asar" ||
-    afterAudit.detectedFormat === "directory"
+    directoryHasIpcShield
   ) {
     checks.push({
       id: "ipc-and-route-shield",
