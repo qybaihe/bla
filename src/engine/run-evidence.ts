@@ -21,6 +21,30 @@ const HASH_CHUNK_BYTES = 1024 * 1024;
 /** Current summary schema; v2 adds `runId`. */
 export const HARDEN_SUMMARY_SCHEMA = "bla-harden-summary/v2";
 
+export interface SerializedHardenSummary {
+  /** Indented JSON when it fits under {@link MAX_HARDEN_SUMMARY_BYTES}; null when it does not. */
+  readonly json: string | null;
+  /** UTF-8 byte length of the serialized summary (even when refused). */
+  readonly bytes: number;
+  readonly limit: number;
+}
+
+/**
+ * Serialize a harden summary for disk while honoring the same byte ceiling the
+ * reader enforces ({@link readHardenRunSummary}): a summary BLA writes is never
+ * one BLA itself would refuse to read back. Returns `json: null` above the cap
+ * so the caller can record an honest failure instead of writing it whole.
+ */
+export function serializeHardenSummary(payload: unknown): SerializedHardenSummary {
+  const json = JSON.stringify(payload, null, 2);
+  const bytes = Buffer.byteLength(json, "utf8");
+  return {
+    json: bytes <= MAX_HARDEN_SUMMARY_BYTES ? json : null,
+    bytes,
+    limit: MAX_HARDEN_SUMMARY_BYTES,
+  };
+}
+
 /** Stable inputs that identify one harden run's planned work. */
 export interface HardenRunIdentity {
   readonly blaVersion: string;
