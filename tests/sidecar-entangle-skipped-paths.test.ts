@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { protectTarget } from "../src/engine/protector.js";
+import { MAX_SIDECAR_ENTRY_BYTES } from "../src/engine/verify-sidecar.js";
 
 function withScratch(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "bla-sidecar-skipped-"));
@@ -73,6 +74,31 @@ describe("sidecar entangle reports requested paths it could not bind", () => {
 
       expect(res.sidecarEntangle).toBe(true);
       expect(res.sidecarEntangleSkipped).toBeUndefined();
+    });
+  });
+
+  it("skips a requested sidecar above the offline-verify ceiling instead of reading it whole", () => {
+    withScratch((dir) => {
+      const entry = join(dir, "main.js");
+      writeFileSync(entry, "module.exports = { v: 4 };\n", "utf8");
+      const oversized = join(dir, "oversized.js");
+      writeFileSync(oversized, "");
+      // A sparse file avoids writing 256 MiB of bytes while still reporting a
+      // size above the ceiling the reader enforces.
+      truncateSync(oversized, MAX_SIDECAR_ENTRY_BYTES + 1);
+
+      const res = protectTarget({
+        inputPath: entry,
+        outputPath: join(dir, "main.out.js"),
+        intensity: "balanced",
+        seed: "skipped-oversize",
+        honeySourceMaps: false,
+        sidecarEntangle: true,
+        sidecarEntanglePaths: ["oversized.js"],
+      });
+
+      expect(res.sidecarEntangle).toBeUndefined();
+      expect(res.sidecarEntangleSkipped).toEqual(["oversized.js"]);
     });
   });
 });
