@@ -51,6 +51,8 @@ export interface WasmSealXorKnownPlaintextReport {
   readonly findings: readonly WasmSealXorKnownPlaintextFinding[];
   readonly looksExposed: boolean;
   readonly shouldRefuseBankrupt: boolean;
+  /** True when the module was larger than the scan window (only a prefix was linted). */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -226,18 +228,14 @@ export function lintWasmSealXorKnownPlaintextBuffer(
       revisionPrefix,
     );
   }
-  if (buffer.length > MAX_SCAN_BYTES) {
-    return emptyReport(
-      pathLabel,
-      sealPath,
-      sha256Prefix,
-      "WASM too large for seal XOR known-plaintext lint.",
-      revisionPrefix,
-    );
-  }
+  // An oversized module is still linted over the window instead of skipped, so
+  // a caller that already holds the bytes never gets an empty report that reads
+  // like a clean scan.
+  const truncated = buffer.length > MAX_SCAN_BYTES;
+  const scanned = truncated ? buffer.subarray(0, MAX_SCAN_BYTES) : buffer;
 
   const findings: WasmSealXorKnownPlaintextFinding[] = [];
-  const payloads = extractWasmDataPayloads(buffer);
+  const payloads = extractWasmDataPayloads(scanned);
   for (const { memOff, payload } of payloads) {
     const bases = [0];
     if (payload.length > 256) bases.push(64, 128, 256);
@@ -262,9 +260,12 @@ export function lintWasmSealXorKnownPlaintextBuffer(
 
   const looksExposed = findings.length > 0;
   const shouldRefuseBankrupt = findings.some((f) => f.severity === "error");
-  const oneLineAdvice = shouldRefuseBankrupt
+  const advice = shouldRefuseBankrupt
     ? "ERROR: Do not place public seal.revision bytes under a repeating XOR mask in WASM data; use a one-way mask KDF (SHA-256) and keep public digests out of the masked plaintext prefix. Harden refuses unless allowWasmSealXorKnownPlaintext / --allow-wasm-seal-xor-known-plaintext / allow_wasm_seal_xor_known_plaintext."
     : "No seal.revision-as-XOR-known-plaintext entitlement pack detected (heuristic).";
+  const oneLineAdvice = truncated
+    ? `${advice} The scan window was truncated at ${MAX_SCAN_BYTES} bytes; the rest of the module was not linted.`
+    : advice;
 
   return {
     schema: WASM_SEAL_XOR_KNOWN_PLAINTEXT_SCHEMA,
@@ -275,6 +276,7 @@ export function lintWasmSealXorKnownPlaintextBuffer(
     findings,
     looksExposed,
     shouldRefuseBankrupt,
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice,
   };
 }
