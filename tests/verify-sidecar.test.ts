@@ -1,4 +1,4 @@
-import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -118,6 +118,23 @@ describe("verifySidecarTarget", () => {
     expect(result.ok).toBe(false);
     expect(result.verifier).toBe("entry-too-large");
     expect(result.reason).toContain(String(MAX_SIDECAR_ENTRY_BYTES));
+  });
+
+  it("refuses a symlinked entry instead of reading through it", () => {
+    const dir = makeTempDir();
+    const real = join(dir, "real.wasm");
+    writeFileSync(real, fixtureComputeScore());
+    const link = join(dir, "link.wasm");
+    try {
+      symlinkSync(real, link);
+    } catch {
+      return; // A Windows host without the symlink privilege cannot build the case.
+    }
+
+    const result = verifySidecarTarget(link);
+    expect(result.ok).toBe(false);
+    expect(result.verifier).toBe("entry-not-regular");
+    expect(result.reason).toMatch(/not a regular file/);
   });
 
   it("refuses a sibling sidecar past the verify ceiling under marker policy (wasm/bun)", () => {
