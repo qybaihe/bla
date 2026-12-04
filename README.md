@@ -8,7 +8,7 @@ BLA is an open-source Node.js CLI and MCP server for developers who ship proprie
 
 **26 artifact formats · 31 MCP tools · 16 showcase benchmark targets.**
 
-[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.7.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
+[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.8.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
 [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md)
 [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage)
 [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
@@ -36,7 +36,7 @@ BLA requires Node.js `^22.23.4` or `>=24.0.0`. Build your project first.
 1. Preview the files BLA would process. This command writes nothing.
 
 ```bash
-npx -y bla-agents@3.7.0 harden . --dry-run
+npx -y bla-agents@3.8.0 harden . --dry-run
 ```
 
 The default profile is `bankrupt`. Review the discovery list before writing output. Large trees may be paginated.
@@ -44,7 +44,7 @@ The default profile is `bankrupt`. Review the discovery list before writing outp
 2. Write hardened files to `.bla-hardened/`.
 
 ```bash
-npx -y bla-agents@3.7.0 harden .
+npx -y bla-agents@3.8.0 harden .
 ```
 
 This creates a partial mirror. It does not replace the build output. Review `overallSuccess`, failed artifacts, `outputSize`, exclusions, plaintext survivors, integrity coverage, and `nextSteps`.
@@ -52,10 +52,10 @@ This creates a partial mirror. It does not replace the build output. Review `ove
 3. Promote the hardened files, test the release, and restore it if needed.
 
 ```bash
-npx -y bla-agents@3.7.0 harden . --apply
+npx -y bla-agents@3.8.0 harden . --apply
 # Run your project's tests against the promoted build.
 # If the promoted build fails:
-npx -y bla-agents@3.7.0 harden . --restore
+npx -y bla-agents@3.8.0 harden . --restore
 ```
 
 `--apply` overwrites recognized build-output files, not source files. BLA keeps originals outside the project. A structural verification pass does not replace your tests.
@@ -63,8 +63,8 @@ npx -y bla-agents@3.7.0 harden . --restore
 ### Register BLA with a coding agent
 
 ```bash
-npx -y bla-agents@3.7.0 setup
-npx -y bla-agents@3.7.0 doctor --verify-handshake
+npx -y bla-agents@3.8.0 setup
+npx -y bla-agents@3.8.0 doctor --verify-handshake
 ```
 
 Then ask the agent:
@@ -100,7 +100,7 @@ The bundler plugins process JavaScript chunks and source maps. Use `harden` or `
 | --- | --- | --- | --- |
 | [Community shell-agent study](https://github.com/qybaihe/bla/issues/319) | Five BLA 3.6.0 fixtures, three runs each | Net input-token use rose 1.86 to 3.58 times on four gate-passing fixtures. All 12 reconstruction checks passed in every hardened run. | One agent setup, small fixtures, and Stage 1 hardening only. |
 | [Live REA fixture probes](docs/redteam/empirical-rea-validation.md) | Fourteen BLA 3.5.0 fixtures against REA commit `05be423` | Several analyzers returned default budget, capacity, or redaction outcomes. The report records mixed outcomes row by row. | Many REA limits are caller-adjustable. This is not a current-version guarantee. |
-| [Deterministic benchmark](#benchmark-16-targets-internal-estimates) | Sixteen BLA 3.7.0 fixtures | The internal model reports 1,293.6 times token amplification and 600.3 times cost amplification. All fixture-specific execution, query, or structural checks pass. | The multipliers are modeled, not metered agent bills. Some checks are structural rather than executable. |
+| [Deterministic benchmark](#benchmark-16-targets-internal-estimates) | Sixteen BLA 3.8.0 fixtures | The internal model reports 1,293.6 times token amplification and 600.3 times cost amplification. All fixture-specific execution, query, or structural checks pass. | The multipliers are modeled, not metered agent bills. Some checks are structural rather than executable. |
 | [Maintainer-run red-blue evaluation](https://github.com/qybaihe/bla/pull/345) | Three first-party targets, two rounds | Round 2 blocked the tested low-byte, preload, plaintext, prefix-strip, and naive-tamper paths. | Full static seed folding and unkeyed re-sealing still succeeded. |
 
 BLA can degrade REA's default analysis and increase work for a shell-capable agent. It does not provide white-box cryptographic secrecy, and it does not stop every analyzer or raised-budget retry.

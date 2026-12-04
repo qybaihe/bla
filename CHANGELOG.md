@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.0] — 2026-12-04
+
+Write-receipt and verification honesty release: complete MCP overwrite receipts, directory and managed-PE verification fixes, reproducible project seeds, opt-in full-source plaintext-secret scanning, 36% faster `hardenProject`, bounded I/O, and a task-first README. The release workflow now also publishes the `bla-shield` npm alias alongside `bla-agents`.
+
+### Added
+- **Opt-in full-source plaintext-secret scan (`--plaintext-secret-scan-all` / `plaintext_secret_scan_all`, #367):** Extends `bla lint` and `scanPackagingGates` beyond entitlement-shaped filenames to every JS/HTML/TS source (still skipping `.d.ts` and test/spec files; default `false` preserves the false-positive budget).
+- **Artifact discovery paging (`--offset` / `nextOffset`, #342):** Pages 64+ artifact trees without raising the default discovery cap.
+- **Unified lint exclusions (`--exclude`, #337):** Accepts project-relative paths or globs on `bla lint` and reports excluded files.
+- **Defense-score gap listing in one-click reports:** `bla defend` lists the `defenseScore` honesty gaps behind the reported cap.
+- **Exhaustion suite sub-module results (#366):** `generateCounterReaExhaustionSuite` returns `cdpBreaker`, `fridaSaturation`, and `regexTarpit` alongside the existing obligation, call-graph, and BPE results.
+
+### Performance
+- **36% faster `hardenProject` (#344):** Eliminates redundant full-AST `path.stop()` traversals and adds scope-free audit walking with file-stat caching while keeping emitted bytes identical.
+
+### Security
+- **Write confirmation & complete MCP receipts (#360, #361):** `bla_protect` and `bla_defend` confirm existing native `.bunfs-snapshot` and companion sidecars before writing and record every actual write via `onOutput`; `bla_init` requires `confirm_overwrite` before replacing a config or repairing an unusable seed (`wouldInitBlaConfigWrite`).
+- **Bounded & no-follow reads (#329, #338, #343, #355, #356, #363, #364):** Caps `verify-sidecar` entry and companion reads, streams manifest artifact hashing, caps run summaries at the reader's 8 MiB ceiling on both write and read (`serializeHardenSummary`), streams artifact and release tarball SHA-256 hashing, writes `SHA256SUMS.txt` atomically, skips oversized sidecar bindings, and refuses symlinked manifest signing keys.
+- **Anti-deblinding & identifier safety (#345, #350, #353, #354, #365):** Scrubs marker stems (`bla`, `00_aaa`) to a fixed point on customer-derived hints and assembled identifiers so `_bla…` or cross-seam bindings cannot leak markers or crash hardening; scopes Python weave shared state to module-level containers; stops claiming `syntaxValid` for unparsed Python/native weave targets; hardens JS/Python seed coupling, preload detection, and WASM section names against round-2 red-team peeling.
+- **Terminal & error hygiene (#334, #343):** Strips bidi controls and Unicode line/paragraph separators from terminal output, preserves MCP `structuredContent` on tool errors, and redacts host paths and URLs on token boundaries.
+
+### Fixed
+- **Offline sibling verification & apply/restore recovery (#343):** `verifyTarget` verifies bound sidecar siblings offline and fails closed when a required binding is missing; apply/restore preserves backups of deleted promoted files and drops stale carried state.
+- **Directory & format routing (#328, #335, #340, #352, #360):** Directory verification uses the IPC invariant only when JS/TS/ASAR members exist; managed PE/CLR detection follows bounded section, CLR, and metadata offsets beyond the first 4 KiB while rejecting native PEs that merely contain `BSJB` bytes; recognizes big-endian nanosecond pcap files; pads EVM fallthroughs with `STOP`; preserves customer ASAR members that own the decoy bridge path.
+- **Path, seed & platform parity (#336, #341, #352, #360, #368):** Persists real-run project seeds and includes the seed in the one-way run ID; allows macOS `/var`, `/tmp`, and `/etc` system aliases during apply staging; invalidates output-registry hashes on `ctime` changes; preserves relative paths and reports unreadable nested JS files in directory audits; validates CLI value flags; leaves foreign Windows bin shims untouched.
+- **Scan & report truncation honesty (#330–#333, #339, #368, #369):** Marks partial baseline audits, nested unreadable artifacts, truncated plaintext-survivor and encrypt-strings walks, and oversized WASM XOR / seal-XOR lint windows instead of returning empty reports that read as clean scans.
+
+### Changed
+- **Task-first README & evaluation evidence (#346, #358, #360, #370):** Reorders the landing page around fit, non-goals, dry-run, mirror, apply/test/restore, MCP setup, and scoped evidence tiers (live probes, shell-agent study, red-blue rounds, modeled benchmark); clarifies bundler scope and benchmark fixture checks; syncs localized READMEs and refreshes the agent module map and skip/truncation contract.
+- **Release & CI gates (#360):** Release workflow enforces coverage floors, rejects `.map`, `.tsbuildinfo`, and `.test.` tarball members, and publishes the `bla-shield` alias to npm with the same integrity and retry checks as `bla-agents`; benchmark reporter labels results as `Fixture Check`.
+
 ## [3.7.0] — 2026-11-29
 
 Anti-static-de-blinding hardening across JS/runtime/sourcemap/comment/string-stub shields, standalone offline `bla-readonly` audit/verification CLI, bounded I/O & ReDoS hardening, and benchmark honesty updates.
