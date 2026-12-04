@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 /**
@@ -129,7 +129,9 @@ interface PackageManifest {
 
 function readPackageManifest(packageRoot: string): PackageManifest | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
+    const text = readSmallTextFile(join(packageRoot, "package.json"));
+    if (text === undefined) return undefined;
+    const parsed: unknown = JSON.parse(text);
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as PackageManifest)
       : undefined;
@@ -178,15 +180,28 @@ const PYPROJECT_SCRIPT_TABLES: ReadonlySet<string> = new Set([
 ]);
 const SETUP_CFG_SCRIPT_GROUPS: ReadonlySet<string> = new Set(["console_scripts", "gui_scripts"]);
 const PYTHON_MODULE_PATH_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
-const PYTHON_MANIFEST_MAX_BYTES = 512 * 1024;
+const MANIFEST_MAX_BYTES = 512 * 1024;
 
 function readSmallTextFile(path: string): string | undefined {
+  let fd: number | undefined;
   try {
-    const stat = statSync(path);
-    if (!stat.isFile() || stat.size > PYTHON_MANIFEST_MAX_BYTES) return undefined;
-    return readFileSync(path, "utf8");
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return undefined;
+    // Read from the checked handle and reserve one byte to detect growth.
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length !== stat.size) return undefined;
+    return buffer.subarray(0, length).toString("utf8");
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
