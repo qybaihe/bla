@@ -167,4 +167,18 @@ describe("version and public-claim drift", () => {
     expect(readme).toContain("[contributing guide](CONTRIBUTING.md)");
     expect(readme).not.toContain("shield `.wasm` assets automatically at bundle time");
   });
+
+  it("keeps README quick-start npx pins on the package version", () => {
+    for (const rel of ["README.md", "docs/readme/README_zh.md"]) {
+      const pins = [...read(rel).matchAll(/bla-agents@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/g)].map(
+        (match) => match[1],
+      );
+      if (rel === "README.md") {
+        expect(pins.length, `${rel} must show a pinned npx command`).toBeGreaterThan(0);
+      }
+      for (const pin of pins) {
+        expect(pin, `${rel} quick-start pin`).toBe(packageJson.version);
+      }
+    }
+  });
 });

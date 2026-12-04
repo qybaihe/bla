@@ -85,14 +85,21 @@ for (const rel of ["README.md", "docs/readme/README_zh.md"]) {
   const docPath = resolve(root, rel);
   try {
     const docText = readFileSync(docPath, "utf8");
-    const next = docText.replace(
-      // The badge color is a separate final dash-delimited field.
-      new RegExp(`npm-bla--agents_v${SEMVER_TOKEN.source}(?=-[^-/?#\\s)]+(?:[/?#\\s)]|$))`, "g"),
-      `npm-bla--agents_v${version}`,
-    );
+    const next = docText
+      .replace(
+        // The badge color is a separate final dash-delimited field.
+        new RegExp(`npm-bla--agents_v${SEMVER_TOKEN.source}(?=-[^-/?#\\s)]+(?:[/?#\\s)]|$))`, "g"),
+        `npm-bla--agents_v${version}`,
+      )
+      // Quick-start `npx -y bla-agents@<version>` commands must not install an
+      // older release after a version bump.
+      .replace(
+        new RegExp(`bla-agents@${SEMVER_TOKEN.source}`, "g"),
+        `bla-agents@${version}`,
+      );
     if (next !== docText) {
       writeFileSync(docPath, next, "utf8");
-      console.log(`Synced ${rel} badge -> ${version}`);
+      console.log(`Synced ${rel} version references -> ${version}`);
     }
   } catch {
     // ignore missing optional docs

@@ -100,6 +100,29 @@ describe("sync-version.mjs semver guard", () => {
     );
   });
 
+  it("syncs both the README badge and quick-start npx version pins", () => {
+    const root = makeSandbox("9.9.9");
+    writeFileSync(
+      join(root, "README.md"),
+      [
+        "[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.7.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)",
+        "npx -y bla-agents@3.7.0 harden . --dry-run",
+        "npx -y bla-agents@3.7.0 setup",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(0);
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    expect(readme).toContain("npm-bla--agents_v9.9.9-2563eb");
+    expect(readme).toContain("npx -y bla-agents@9.9.9 harden . --dry-run");
+    expect(readme).toContain("npx -y bla-agents@9.9.9 setup");
+    expect(readme).not.toContain("3.7.0");
+  });
+
   it("accepts prerelease and build-metadata versions", () => {
     const root = makeSandbox("4.0.0-nightly.2+sha.abc");
     const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
