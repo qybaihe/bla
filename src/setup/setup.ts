@@ -155,30 +155,23 @@ function hashMcpEntry(entry: McpServerRegistration): string {
 }
 
 function isBlaOwnedMcpEntry(entry: McpServerRegistration): boolean {
-  const cmd = entry.command.trim();
-  const joinedArgs = entry.args.join(" ");
-  if (
-    cmd === "bla" ||
-    cmd === "bla-agents" ||
-    cmd === "bla-shield" ||
-    cmd.endsWith("/bla") ||
-    cmd.endsWith("\\bla") ||
-    cmd.endsWith("/bla-agents") ||
-    cmd.endsWith("\\bla-agents") ||
-    cmd.endsWith("/bla-shield") ||
-    cmd.endsWith("\\bla-shield")
-  ) {
+  const executable = entry.command.trim().split(/[\\/]/).pop() ?? "";
+  if (["bla", "bla-agents", "bla-shield"].includes(executable.replace(/\.cmd$/i, ""))) {
     return true;
   }
-  if (
-    joinedArgs.includes(BLA_IDENTITY.packageName) ||
-    joinedArgs.includes(BLA_IDENTITY.packageAlias) ||
-    joinedArgs.includes("dist/cli.js") ||
-    joinedArgs.includes("src/cli.ts")
-  ) {
-    return true;
-  }
-  return false;
+  // Only infer ownership from the package npx actually launches. A substring
+  // in another package name, an argument, or a generic dist/cli.js path does
+  // not identify BLA. Custom registrations remain owned through the manifest.
+  if (!/^npx(?:\.cmd)?$/i.test(executable)) return false;
+  let index = 0;
+  while (["-y", "--yes", "--no-install", "--"].includes(entry.args[index] ?? "")) index++;
+  const packageSpec = entry.args[index] ?? "";
+  const isBlaPackage = [BLA_IDENTITY.packageName, BLA_IDENTITY.packageAlias].some(
+    (name) => packageSpec === name ||
+      (packageSpec.startsWith(`${name}@`) && packageSpec.length > name.length + 1 &&
+        !/[\s/\\]/.test(packageSpec.slice(name.length + 1))),
+  );
+  return isBlaPackage && entry.args[index + 1] === "mcp";
 }
 
 interface ConfigSnapshot {
