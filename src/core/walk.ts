@@ -70,6 +70,7 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
         if (skipDirs?.has(entry.name)) continue;
         if (skipHiddenDirs && entry.name.startsWith(".")) continue;
         const fullDir = join(dir, entry.name);
+        if (skipDir?.(fullDir, entry.name) === true) continue;
         if ((!descendAtMaxDepth && depth >= maxDepth) || depth + 1 > maxDepth) {
           onError?.(
             fullDir,
@@ -79,7 +80,6 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
           );
           continue;
         }
-        if (skipDir?.(fullDir, entry.name) === true) continue;
         visit(fullDir, depth + 1);
         continue;
       }
