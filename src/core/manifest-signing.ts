@@ -4,7 +4,7 @@ import {
   generateKeyPairSync,
   sign as cryptoSign,
 } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { canonicalManifestJson, type ManifestSignature } from "./manifest-signature-verification.js";
 
@@ -72,9 +72,33 @@ export function readManifestSigningKeyOrThrow(keyPath: string): string {
       `Manifest signing key not readable: ${resolved} (expected a regular file; symlinks are not followed)`,
     );
   }
+  const maxKeyBytes = 64 * 1024;
+  if (linkStats.size > maxKeyBytes) {
+    throw new Error(`Manifest signing key exceeds the 64 KiB size limit: ${resolved}`);
+  }
+  let fd: number | undefined;
   try {
-    return readFileSync(resolved, "utf8");
+    fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.dev !== linkStats.dev || stat.ino !== linkStats.ino || stat.size > maxKeyBytes) {
+      throw new Error("Signing key changed before opening");
+    }
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    const after = fstatSync(fd);
+    if (length !== stat.size || after.size !== stat.size ||
+        after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
+      throw new Error("Signing key changed during reading");
+    }
+    return buffer.subarray(0, length).toString("utf8");
   } catch {
     throw new Error(`Manifest signing key not readable: ${resolved}`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
