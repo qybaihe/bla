@@ -212,7 +212,8 @@ const CLIENT_ID_ALIASES: Readonly<Record<string, SupportedAgentClientId>> = Obje
 });
 
 export function normalizeClientId(id: string): SupportedAgentClientId | null {
-  return CLIENT_ID_ALIASES[id.trim().toLowerCase()] ?? null;
+  const key = id.trim().toLowerCase();
+  return Object.hasOwn(CLIENT_ID_ALIASES, key) ? CLIENT_ID_ALIASES[key]! : null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -1514,7 +1515,7 @@ export function getClientConfigAdapter(
     return ADAPTERS[clientOrFormat.format];
   }
   if (typeof clientOrFormat === "string") {
-    if (clientOrFormat in ADAPTERS) {
+    if (Object.hasOwn(ADAPTERS, clientOrFormat)) {
       return ADAPTERS[clientOrFormat as ClientConfigFormat];
     }
     const normalized = normalizeClientId(clientOrFormat);
