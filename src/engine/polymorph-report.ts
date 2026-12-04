@@ -58,7 +58,7 @@ export interface PolymorphReportOptions {
   readonly dirB: string;
   /**
    * `same` → refuse when driftScore ≥ sameThreshold (default 0.01).
-   * `different` → refuse when driftScore < differentThreshold (default 0.35).
+   * `different` → refuse when driftScore < differentThreshold (default 0.25).
    * `report` (default) → never refuse; just emit metrics.
    */
   readonly expect?: PolymorphExpectMode;
@@ -134,7 +134,9 @@ function jaccard(a: readonly string[], b: readonly string[]): number {
 
 /**
  * Kendall-tau distance normalized to [0,1] over the intersection order.
- * 0 = identical order among shared names; 1 = fully reversed (or no shared).
+ * 0 = identical order among shared names; 1 = fully reversed. Returns 0 when
+ * fewer than two names are shared, so a disjoint pair is not reported as
+ * maximal reordering by this metric.
  */
 export function kendallTauDistance(
   orderA: readonly string[],
