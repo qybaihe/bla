@@ -54,9 +54,15 @@ function readText(path: string): string | undefined {
   }
 }
 
-function stripQueryAndHash(ref: string): string {
+function referencePath(ref: string): string | undefined {
   const cut = ref.search(/[?#]/);
-  return cut === -1 ? ref : ref.slice(0, cut);
+  try {
+    // URL delimiters are removed before decoding so an encoded # or ? remains
+    // part of the filename rather than becoming a fragment or query.
+    return decodeURIComponent(cut === -1 ? ref : ref.slice(0, cut));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -114,7 +120,9 @@ export function classifyBrowserBundles(
   };
   const markImports = (source: string, importer: string, reason: string): void => {
     for (const match of source.matchAll(RELATIVE_IMPORT_RE)) {
-      const target = resolve(dirname(importer), stripQueryAndHash(match[1]!));
+      const ref = referencePath(match[1]!);
+      if (ref === undefined) continue;
+      const target = resolve(dirname(importer), ref);
       for (const path of [target, `${target}.js`, `${target}.mjs`]) {
         if (byPath.has(path) && existsSync(path)) {
           mark(path, reason);
@@ -135,8 +143,8 @@ export function classifyBrowserBundles(
     for (const match of html.matchAll(HTML_SCRIPT_REF_RE)) {
       const raw = match.slice(1).find((group) => group !== undefined);
       if (raw === undefined) continue;
-      const ref = stripQueryAndHash(raw.trim());
-      if (ref.length === 0 || /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(ref) || /^data:/i.test(ref)) {
+      const ref = referencePath(raw.trim());
+      if (ref === undefined || ref.length === 0 || /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(ref) || /^data:/i.test(ref)) {
         continue;
       }
       // `/assets/app.js` is relative to the web root — taken to be the page's directory.
