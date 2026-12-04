@@ -86,18 +86,13 @@ export function isTestFileName(name: string): boolean {
   return TEST_FILE_RE.test(name);
 }
 
-const packageRootCache = new Map<string, boolean>();
-
 function isPackageRoot(dir: string): boolean {
-  const cached = packageRootCache.get(dir);
-  if (cached !== undefined) return cached;
-  const result =
-    existsSync(join(dir, "package.json")) ||
+  // MCP processes outlive project edits: neither a positive nor a negative
+  // package-root result can be cached for the lifetime of this module.
+  return existsSync(join(dir, "package.json")) ||
     existsSync(join(dir, "pyproject.toml")) ||
     existsSync(join(dir, "deno.json")) ||
     existsSync(join(dir, "deno.jsonc"));
-  packageRootCache.set(dir, result);
-  return result;
 }
 
 /**
