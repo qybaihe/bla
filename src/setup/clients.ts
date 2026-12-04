@@ -1380,14 +1380,14 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (
         !Array.isArray(rawEntry.command) ||
         rawEntry.command.length === 0 ||
-        !rawEntry.command.every((c) => typeof c === "string" && c.length > 0) ||
+        !rawEntry.command.every((c) => typeof c === "string") ||
         rawEntry.command[0].trim().length === 0
       ) {
         return {
           status: "invalid_entry",
           entry: null,
           rawEntry,
-          error: `Invalid OpenCode MCP entry '${serverName}': 'command' must be a non-empty string array`,
+          error: `Invalid OpenCode MCP entry '${serverName}': 'command' must be a string array with a non-empty executable`,
           otherServersCount,
         };
       }
