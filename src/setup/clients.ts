@@ -650,6 +650,10 @@ function tomlAssignment(assignments: ReadonlyMap<string, string>, key: string): 
   return undefined;
 }
 
+function tomlServerKey(serverName: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(serverName) ? serverName : JSON.stringify(serverName);
+}
+
 function codexUnsupportedMcpRepresentation(
   document: Extract<ReturnType<typeof inspectCodexTomlDocument>, { ok: true }>,
   serverName: string,
@@ -657,12 +661,12 @@ function codexUnsupportedMcpRepresentation(
   if (tomlAssignment(document.topLevelAssignments, "mcp_servers") !== undefined) {
     return "Codex mcp_servers uses an inline table. Convert it to [mcp_servers.<name>] sections before editing with BLA.";
   }
-  const target = `mcp_servers.${serverName}`;
+  const target = `mcp_servers.${tomlServerKey(serverName)}`;
   const parent = document.sections.find((section) => section.name === "mcp_servers");
   const definesTarget = (key: string, name: string) => key === name || key.startsWith(`${name}.`);
   if (
     [...document.topLevelAssignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), target)) ||
-    (parent && [...parent.assignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), serverName)))
+    (parent && [...parent.assignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), tomlServerKey(serverName))))
   ) {
     return `Codex ${target} uses an inline or dotted assignment. Convert it to a [${target}] section before editing with BLA.`;
   }
@@ -688,7 +692,7 @@ export function readCodexTomlMcp(
     return { status: "malformed", entry: null, error: unsupported, otherServersCount: 0 };
   }
 
-  const targetTable = `mcp_servers.${serverName}`;
+  const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
   let otherServersCount = 0;
   let targetSection: ParsedTomlSectionRange | undefined;
 
@@ -785,7 +789,7 @@ export function writeCodexTomlMcp(
     const unsupported = codexUnsupportedMcpRepresentation(inspected, serverName);
     if (unsupported) throw new Error(unsupported);
 
-    const targetTable = `mcp_servers.${serverName}`;
+    const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
     const existingSection = inspected.sections.find((s) => s.name === targetTable);
     const preservedAssignments: string[] = [];
     if (existingSection) {
@@ -827,7 +831,7 @@ export function writeCodexTomlMcp(
   }
 
   return [
-    `[mcp_servers.${serverName}]`,
+    `[mcp_servers.${tomlServerKey(serverName)}]`,
     `command = ${JSON.stringify(reg.command)}`,
     `args = [${reg.args.map((a) => JSON.stringify(a)).join(", ")}]`,
     "",
@@ -844,7 +848,7 @@ export function removeCodexTomlMcp(
   }
   const unsupported = codexUnsupportedMcpRepresentation(inspected, serverName);
   if (unsupported) throw new Error(unsupported);
-  const targetTable = `mcp_servers.${serverName}`;
+  const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
   const sections = inspected.sections.filter(
     (section) => section.name === targetTable || section.name.startsWith(`${targetTable}.`),
   );
