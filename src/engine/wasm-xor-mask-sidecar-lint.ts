@@ -47,6 +47,8 @@ export interface WasmXorMaskSidecarReport {
   readonly looksExposed: boolean;
   /** True when bankrupt harden/protect should refuse (error findings). */
   readonly shouldRefuseBankrupt: boolean;
+  /** True when the module was larger than the scan window (only a prefix was linted). */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -297,12 +299,14 @@ export function lintWasmXorMaskSidecarBuffer(
   if (buffer.length < 8 || !buffer.subarray(0, 4).equals(WASM_MAGIC)) {
     return emptyReport(pathLabel, sha256Prefix, "Not a WASM module — XOR-mask sidecar lint skipped.");
   }
-  if (buffer.length > MAX_SCAN_BYTES) {
-    return emptyReport(pathLabel, sha256Prefix, "WASM too large for XOR-mask sidecar lint.");
-  }
+  // An oversized module is still linted over the window instead of skipped, so
+  // a caller that already holds the bytes never gets an empty report that reads
+  // like a clean scan.
+  const truncated = buffer.length > MAX_SCAN_BYTES;
+  const scanned = truncated ? buffer.subarray(0, MAX_SCAN_BYTES) : buffer;
 
   const findings: WasmXorMaskSidecarFinding[] = [];
-  const payloads = extractWasmDataPayloads(buffer);
+  const payloads = extractWasmDataPayloads(scanned);
   for (const { memOff, payload } of payloads) {
     // Scan a few bases inside the payload (data@0 is the common case).
     const bases = [0];
@@ -328,9 +332,12 @@ export function lintWasmXorMaskSidecarBuffer(
 
   const looksExposed = findings.length > 0;
   const shouldRefuseBankrupt = findings.some((f) => f.severity === "error");
-  const oneLineAdvice = shouldRefuseBankrupt
+  const advice = shouldRefuseBankrupt
     ? "ERROR: Prefer key-dependent unmask / omit plaintext XOR masks from WASM data; use one-way commitments instead of reversible expected words. Harden refuses unless allowWasmXorMaskSidecar / --allow-wasm-xor-mask-sidecar / allow_wasm_xor_mask_sidecar."
     : "No XOR-mask-beside-blob entitlement pack detected in WASM data sections (heuristic).";
+  const oneLineAdvice = truncated
+    ? `${advice} The scan window was truncated at ${MAX_SCAN_BYTES} bytes; the rest of the module was not linted.`
+    : advice;
 
   return {
     schema: WASM_XOR_MASK_SIDECAR_SCHEMA,
@@ -339,6 +346,7 @@ export function lintWasmXorMaskSidecarBuffer(
     findings,
     looksExposed,
     shouldRefuseBankrupt,
+    ...(truncated ? { truncated: true } : {}),
     oneLineAdvice,
   };
 }
