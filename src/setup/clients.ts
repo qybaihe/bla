@@ -262,24 +262,41 @@ function stripTomlInlineComment(line: string): {
 
 function parseTomlStringLiteral(raw: string): { readonly ok: true; readonly value: string } | { readonly ok: false } {
   const trimmed = raw.trim();
-  if (trimmed.length < 2) return { ok: false };
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed === "string") {
-        return { ok: true, value: parsed };
-      }
-    } catch {
-      return { ok: false };
-    }
+  const quote = trimmed[0];
+  if (trimmed.length < 2 || (quote !== '"' && quote !== "'") || trimmed.at(-1) !== quote) {
     return { ok: false };
   }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    const inner = trimmed.slice(1, -1);
-    if (inner.includes("'")) return { ok: false };
-    return { ok: true, value: inner };
+  const escapes: Readonly<Record<string, string>> = {
+    b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\",
+  };
+  let value = "";
+  for (let i = 1; i < trimmed.length - 1; i++) {
+    const ch = trimmed[i]!;
+    if (quote === '"' && ch === "\\") {
+      const escape = trimmed[++i];
+      if (escape === undefined || i >= trimmed.length - 1) return { ok: false };
+      if (escape === "u" || escape === "U") {
+        const digits = escape === "u" ? 4 : 8;
+        const hex = trimmed.slice(i + 1, i + 1 + digits);
+        if (hex.length !== digits || !/^[\dA-Fa-f]+$/.test(hex)) return { ok: false };
+        const code = Number.parseInt(hex, 16);
+        if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return { ok: false };
+        value += String.fromCodePoint(code);
+        i += digits;
+      } else {
+        const decoded = escapes[escape];
+        if (decoded === undefined) return { ok: false };
+        value += decoded;
+      }
+      continue;
+    }
+    const code = trimmed.codePointAt(i)!;
+    if (ch === quote || (code < 0x20 && code !== 0x09) || code === 0x7f ||
+        (code >= 0xd800 && code <= 0xdfff)) return { ok: false };
+    value += String.fromCodePoint(code);
+    if (code > 0xffff) i++;
   }
-  return { ok: false };
+  return { ok: true, value };
 }
 
 function parseTomlStringArray(raw: string): { readonly ok: true; readonly values: string[] } | { readonly ok: false } {
