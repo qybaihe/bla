@@ -64,6 +64,29 @@ function readDebugConfig(path: string): string | undefined {
   }
 }
 
+/** Ignore dotenv comments while retaining # inside quoted values. */
+function withoutEnvComments(source: string): string {
+  let result = "";
+  let quote: string | undefined;
+  let escaped = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (quote) {
+      result += ch;
+      if (escaped) escaped = false;
+      else if (quote === '"' && ch === "\\") escaped = true;
+      else if (ch === quote) quote = undefined;
+    } else if (ch === "#") {
+      while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i++;
+      if (i < source.length) result += source[i];
+    } else {
+      if (ch === '"' || ch === "'") quote = ch;
+      result += ch;
+    }
+  }
+  return result;
+}
+
 /**
  * Read-only production debug exposure inspector (Issue #19).
  *
@@ -123,8 +146,9 @@ export function inspectProductionDebugPosture(
     }
 
     if (envText !== undefined) {
+      const activeEnvText = withoutEnvComments(envText);
       sources.push(".env.production");
-      if (/(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE\s*=\s*1)/.test(envText)) {
+      if (/(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE\s*=\s*1)/.test(activeEnvText)) {
         exposedFlags.push(`.env.production contains inspector/run-as-node directive`);
       }
     }
@@ -202,7 +226,7 @@ export function inspectProductionDebugPosture(
   // 3. macOS Entitlements / Hardened Runtime debug posture
   {
     if (entitlementsText !== undefined) {
-      const xml = entitlementsText;
+      const xml = entitlementsText.replace(/<!--[\s\S]*?-->/g, "");
       const riskyKeys = [
         "com.apple.security.get-task-allow",
         "com.apple.security.cs.allow-dyld-environment-variables",
@@ -245,7 +269,7 @@ export function inspectProductionDebugPosture(
   // 4. Android Manifest debuggable posture
   {
     if (androidManifestText !== undefined) {
-      const xml = androidManifestText;
+      const xml = androidManifestText.replace(/<!--[\s\S]*?-->/g, "");
       const isDebuggable = /android:debuggable\s*=\s*["']true["']/i.test(xml);
       checks.push({
         id: "android-manifest-debuggable-posture",
