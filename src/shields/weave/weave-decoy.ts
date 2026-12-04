@@ -261,6 +261,12 @@ export interface WeaveVerificationReport {
   readonly files: readonly WeaveFileVerification[];
   /** Actions for `required` files only — an empty list means nothing is pending. */
   readonly agentActions: readonly WeaveAgentAction[];
+  /** Candidate files the walk found, before the `maxTargets` slice. */
+  readonly candidateFilesConsidered: number;
+  /** Candidate files actually examined; lower than `candidateFilesConsidered` when truncated. */
+  readonly filesVerified: number;
+  /** True when some candidates were never examined — the verdict covers a window. */
+  readonly truncated: boolean;
   readonly summary: string;
 }
 
@@ -1911,11 +1917,20 @@ function scoreCandidatePriority(filePath: string): number {
   return 2;
 }
 
+/** A candidate walk plus what it had to leave out, so a verdict can disclose its window. */
+interface WeaveCandidateScan {
+  readonly files: readonly string[];
+  /** Candidates found before the `limit` slice. */
+  readonly considered: number;
+  /** True when the walk itself stopped at its own cap instead of listing the tree. */
+  readonly walkTruncated: boolean;
+}
+
 function walkWeaveCandidateFiles(
   root: string,
   limit: number,
   skipBuildDirs: boolean,
-): string[] {
+): WeaveCandidateScan {
   const out: string[] = [];
   const scanCap = Math.max(limit * 6, 256);
   // Build / test / release scripts are toolchain, not product: asking an agent
@@ -1963,12 +1978,22 @@ function walkWeaveCandidateFiles(
     if (pa !== pb) return pa - pb;
     return a.localeCompare(b);
   });
-  return out.slice(0, limit);
+  return {
+    files: out.slice(0, limit),
+    considered: out.length,
+    walkTruncated: out.length >= scanCap,
+  };
 }
 
 function listCandidateFiles(root: string, limit: number): string[] {
   const primary = walkWeaveCandidateFiles(root, limit, true);
-  if (primary.length > 0) return primary;
+  if (primary.files.length > 0) return [...primary.files];
+  return [...walkWeaveCandidateFiles(root, limit, false).files];
+}
+
+function scanCandidateFiles(root: string, limit: number): WeaveCandidateScan {
+  const primary = walkWeaveCandidateFiles(root, limit, true);
+  if (primary.files.length > 0) return primary;
   return walkWeaveCandidateFiles(root, limit, false);
 }
 
@@ -3937,9 +3962,8 @@ export function verifyWeaveTarget(
   const maxTargets = options.maxTargets ?? 48;
   const st = statSync(abs);
   const isDirectoryTarget = st.isDirectory();
-  const candidateFiles = isDirectoryTarget
-    ? listCandidateFiles(abs, maxTargets)
-    : [abs];
+  const scan = isDirectoryTarget ? scanCandidateFiles(abs, maxTargets) : undefined;
+  const candidateFiles = scan !== undefined ? scan.files : [abs];
   const rootAbs = isDirectoryTarget ? abs : resolve(abs, "..");
 
   const verified: Array<{
@@ -4059,12 +4083,18 @@ export function verifyWeaveTarget(
       : scope === "agent-selected"
         ? `${requiredReports.length} agent-selected file(s)`
         : `${requiredReports.length} file(s)`;
+  const scanTruncated =
+    scan !== undefined && (scan.considered > scan.files.length || scan.walkTruncated);
+  const coverageNote = scanTruncated
+    ? ` Verified ${scan!.files.length} of ${scan!.considered} candidate file(s); the rest were not examined — raise maxTargets to widen the window.`
+    : "";
   const summary =
-    fileReports.length === 0
+    (fileReports.length === 0
       ? "No JS/TS/Python source files found to verify weave entanglement."
       : overallPassed
         ? `All ${scopePhrase} passed structural weave verification (weaveScore: ${weaveScore}/100). Ready for bla_harden.${advisoryNote}`
-        : `${pendingRequired.length}/${scopePhrase} need structural weave adjustments (weaveScore: ${weaveScore}/100). Follow the ${allActions.length} agentActions and re-run bla_verify_weave.${advisoryNote}`;
+        : `${pendingRequired.length}/${scopePhrase} need structural weave adjustments (weaveScore: ${weaveScore}/100). Follow the ${allActions.length} agentActions and re-run bla_verify_weave.${advisoryNote}`) +
+    coverageNote;
 
   return {
     schema: WEAVE_VERIFY_SCHEMA,
@@ -4077,6 +4107,9 @@ export function verifyWeaveTarget(
     advisoryFiles: advisoryReports.map((f) => f.relativePath),
     files: [...requiredReports, ...advisoryReports],
     agentActions: allActions,
+    candidateFilesConsidered: scan?.considered ?? candidateFiles.length,
+    filesVerified: candidateFiles.length,
+    truncated: scanTruncated,
     summary,
   };
 }
