@@ -153,23 +153,28 @@ export function classifyBrowserBundles(
     }
   }
 
-  // 2. Everything a browser module imports is a browser module too.
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const source = readText(current);
-    if (source === undefined) continue;
-    markImports(source, current, `imported by ${basename(current)}, which a web page loads`);
-  }
+  const propagateImports = (context: string): void => {
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const source = readText(current);
+      if (source === undefined) continue;
+      markImports(source, current, `imported by ${basename(current)}, ${context}`);
+    }
+  };
 
-  // 3. Browser globals and nothing Node about it.
+  // 2. HTML evidence has precedence over the browser-global heuristic.
+  propagateImports("which a web page loads");
+
+  // 3. Browser globals also seed the dependency walk when HTML is unavailable.
   for (const candidate of scripts) {
     const path = resolve(candidate.path);
     if (verdicts.has(path)) continue;
     const source = readText(path);
     if (source === undefined) continue;
     if (BROWSER_GLOBAL_RE.test(source) && !NODE_MARKER_RE.test(source)) {
-      verdicts.set(path, "uses browser globals (document / window / navigator) and no Node API");
+      mark(path, "uses browser globals (document / window / navigator) and no Node API");
     }
   }
+  propagateImports("which runs in a browser");
   return verdicts;
 }
