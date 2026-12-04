@@ -150,6 +150,7 @@ import {
   computeHardenRunId,
   HARDEN_SUMMARY_FILE_NAME,
   HARDEN_SUMMARY_SCHEMA,
+  serializeHardenSummary,
   sha256File,
 } from "./run-evidence.js";
 import {
@@ -3068,34 +3069,37 @@ function hardenProjectCore(
   if (discovered.length > 0) {
     const intendedSummaryPath = join(outputRoot, HARDEN_SUMMARY_FILE_NAME);
     summaryPath = intendedSummaryPath;
-    try {
-      writeFileAtomicSync(
-        intendedSummaryPath,
-        JSON.stringify(
-          {
-            schema: HARDEN_SUMMARY_SCHEMA,
-            runId,
-            signature: "unsigned",
-            directory: absDir,
-            intensity,
-            weaveDecoys: options.weaveDecoys === true,
-            selfSeal: options.selfSeal === true,
-            sidecarEntangle: options.sidecarEntangle === true,
-            artifacts: summaries,
-            written,
-            ...(cancelled ? { cancelled: true } : {}),
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
-    } catch (error) {
+    const serialized = serializeHardenSummary({
+      schema: HARDEN_SUMMARY_SCHEMA,
+      runId,
+      signature: "unsigned",
+      directory: absDir,
+      intensity,
+      weaveDecoys: options.weaveDecoys === true,
+      selfSeal: options.selfSeal === true,
+      sidecarEntangle: options.sidecarEntangle === true,
+      artifacts: summaries,
+      written,
+      ...(cancelled ? { cancelled: true } : {}),
+    });
+    if (serialized.json === null) {
+      // Never write a summary the reader would refuse: it would be invisible to
+      // bla_run_lookup and any run-evidence consumer. Fail the write honestly.
       summaryPath = undefined;
       summaryWriteFailure = {
         path: intendedSummaryPath,
-        error: error instanceof Error ? error.message : String(error),
+        error: `Run summary is ${serialized.bytes} bytes, above the ${serialized.limit}-byte ceiling; refusing to write it whole.`,
       };
+    } else {
+      try {
+        writeFileAtomicSync(intendedSummaryPath, serialized.json, "utf8");
+      } catch (error) {
+        summaryPath = undefined;
+        summaryWriteFailure = {
+          path: intendedSummaryPath,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
     }
   }
 
