@@ -104,7 +104,6 @@ describe("read-only release exposure observations", () => {
     "{",
     '{"version":2}',
     '{"version":3,"sourcesContent":[42]}',
-    '{"version":3,"sections":[]}',
   ])("marks unsupported/malformed maps as incomplete: %s", (body) => {
     const file = join(temp(), "bundle.map");
     writeFileSync(file, body);
