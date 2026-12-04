@@ -421,6 +421,7 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
   if (requestedList && requestedList.length > 0) {
     for (const rawId of requestedList) {
       const norm = normalizeClientId(String(rawId));
+      if (!norm) throw new Error(`Unknown agent client selector: ${String(rawId)}`);
       if (norm && !explicitClients.includes(norm)) {
         explicitClients.push(norm);
       }
@@ -845,6 +846,7 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
     const normalizedSet = new Set<SupportedAgentClientId>();
     for (const rawId of requestedList) {
       const norm = normalizeClientId(String(rawId));
+      if (!norm) throw new Error(`Unknown agent client selector: ${String(rawId)}`);
       if (norm) normalizedSet.add(norm);
     }
     targetClients = allClients.filter((c) => normalizedSet.has(c.id));
