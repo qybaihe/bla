@@ -871,6 +871,8 @@ export function removeCodexTomlMcp(
  * rejection of unclosed braces, unclosed quotes, and invalid tokens.
  */
 function parseJsonOrJsonc(rawContent: string): unknown {
+  // UTF-8 BOMs and CR-only files are common in settings edited across platforms.
+  rawContent = rawContent.replace(/^\uFEFF/, "");
   try {
     return JSON.parse(rawContent);
   } catch {
@@ -900,7 +902,7 @@ function parseJsonOrJsonc(rawContent: string): unknown {
     }
     if (ch === "/" && rawContent[i + 1] === "/") {
       i += 2;
-      while (i < rawContent.length && rawContent[i] !== "\n") i++;
+      while (i < rawContent.length && rawContent[i] !== "\n" && rawContent[i] !== "\r") i++;
       if (i < rawContent.length) noComments += "\n";
       continue;
     }
