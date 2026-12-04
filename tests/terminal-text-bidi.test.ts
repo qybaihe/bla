@@ -9,6 +9,13 @@ describe("terminal text sanitization — bidi and separators", () => {
     expect(safe).toBe("ok?evil?x??line?para");
   });
 
+  it("replaces zero-width, directional-mark and BOM characters", () => {
+    const raw = "a\u200bb\u200cc\u200ed\u200fe\ufefff";
+    const safe = sanitizeTerminalText(raw);
+    expect(safe).not.toMatch(/[\u200b\u200c\u200e\u200f\ufeff]/);
+    expect(safe).toBe("a?b?c?d?e?f");
+  });
+
   it("keeps ordinary paths and newlines untouched", () => {
     expect(sanitizeTerminalText("dist/a.js\nnext\tcol")).toBe("dist/a.js\nnext\tcol");
   });
