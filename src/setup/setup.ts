@@ -391,8 +391,13 @@ function removeOwnedSkillSupportFiles(
 ): void {
   const rels = new Set<string>([...Object.keys(recorded ?? {}), ...bundled.keys()]);
   const touchedDirs = new Set<string>();
+  // A manifest key is data, not a path we trust: resolve it and refuse anything
+  // that lands outside the skill directory before it is hashed or unlinked, so a
+  // poisoned `writtenSkillFiles` cannot delete through `../`.
+  const root = resolve(skillDirectory);
   for (const rel of rels) {
-    const full = join(skillDirectory, ...rel.split("/"));
+    const full = resolve(root, ...rel.split("/"));
+    if (full === root || !full.startsWith(`${root}${sep}`)) continue;
     if (!existsSync(full)) continue;
     const current = sha256Hex(readFileSync(full));
     if (force || current === recorded?.[rel] || current === bundled.get(rel)) {
