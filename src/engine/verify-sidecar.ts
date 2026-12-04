@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { detectArtifactFormat } from "../core/detector.js";
 import {
@@ -37,7 +37,8 @@ export type SidecarVerifierKind =
   | "dex-string-pool-note"
   | "sqlite-schema-comment"
   | "runtime-only"
-  | "entry-missing";
+  | "entry-missing"
+  | "entry-not-regular";
 
 export interface SidecarVerifyReport {
   readonly ok: boolean;
@@ -69,6 +70,55 @@ function report(
 }
 
 /**
+ * Reads a path that must be a regular file no larger than `ceiling`, through one
+ * descriptor.
+ *
+ * A `statSync` size check is not a guard: it follows a final-component symlink,
+ * and a FIFO reports size 0, so a FIFO passed the ceiling and then blocked the
+ * whole-file read forever. `lstat` refuses a link, FIFO, device or directory
+ * before anything is read, `O_NOFOLLOW | O_NONBLOCK` closes the swap after that
+ * check, and the descriptor's own `fstat` is the size that is enforced.
+ */
+function readBoundedRegularFile(
+  path: string,
+  ceiling: number,
+):
+  | { readonly kind: "missing" }
+  | { readonly kind: "not-regular"; readonly detail: string }
+  | { readonly kind: "too-large"; readonly bytes: number }
+  | { readonly kind: "ok"; readonly bytes: Buffer } {
+  let linkStats;
+  try {
+    linkStats = lstatSync(path);
+  } catch {
+    return { kind: "missing" };
+  }
+  if (!linkStats.isFile()) {
+    return {
+      kind: "not-regular",
+      detail: "path is not a regular file; a link, FIFO, device or directory is never read through",
+    };
+  }
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      return {
+        kind: "not-regular",
+        detail: "path changed to a non-regular file while it was being opened",
+      };
+    }
+    if (stats.size > ceiling) return { kind: "too-large", bytes: stats.size };
+    return { kind: "ok", bytes: readFileSync(fd) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Offline strip⇒fail verification for an artifact's sidecar entanglement.
  * Dispatches to the format-specific `verify*Sidecar*` host check; formats
  * whose binding only exists inside the runtime preamble are reported as
@@ -79,21 +129,24 @@ export function verifySidecarTarget(
   baseDir?: string,
 ): SidecarVerifyReport {
   const abs = resolve(entryPath);
-  if (!existsSync(abs)) {
+  const entry = readBoundedRegularFile(abs, MAX_SIDECAR_ENTRY_BYTES);
+  if (entry.kind === "missing") {
     return report(false, abs, "unknown", "entry-missing", "entry path not found");
   }
+  if (entry.kind === "not-regular") {
+    return report(false, abs, "unknown", "entry-not-regular", entry.detail);
+  }
   const format = detectArtifactFormat(abs);
-  const entryBytes = statSync(abs).size;
-  if (entryBytes > MAX_SIDECAR_ENTRY_BYTES) {
+  if (entry.kind === "too-large") {
     return report(
       false,
       abs,
       format,
       "entry-too-large",
-      `entry is ${entryBytes} bytes, above the ${MAX_SIDECAR_ENTRY_BYTES}-byte offline-verify ceiling; refusing to read it whole`,
+      `entry is ${entry.bytes} bytes, above the ${MAX_SIDECAR_ENTRY_BYTES}-byte offline-verify ceiling; refusing to read it whole`,
     );
   }
-  const bytes = readFileSync(abs);
+  const bytes = entry.bytes;
   const dir = baseDir !== undefined ? resolve(baseDir) : dirname(abs);
 
   switch (format) {
@@ -201,19 +254,29 @@ export function verifySidecarTarget(
     case "native-macho":
     case "native-pe": {
       const companionPath = `${abs}${BUN_SIDECAR_COMPANION_SUFFIX}`;
-      if (existsSync(companionPath)) {
-        const companionBytes = statSync(companionPath).size;
-        if (companionBytes > MAX_SIDECAR_COMPANION_BYTES) {
-          return report(
-            false,
-            abs,
-            format,
-            "bun-companion-note",
-            `companion note is ${companionBytes} bytes, above the ${MAX_SIDECAR_COMPANION_BYTES}-byte ceiling; refusing to read it whole`,
-          );
-        }
+      const companion = readBoundedRegularFile(companionPath, MAX_SIDECAR_COMPANION_BYTES);
+      if (companion.kind === "missing") break;
+      if (companion.kind === "too-large") {
+        return report(
+          false,
+          abs,
+          format,
+          "bun-companion-note",
+          `companion note is ${companion.bytes} bytes, above the ${MAX_SIDECAR_COMPANION_BYTES}-byte ceiling; refusing to read it whole`,
+        );
+      }
+      if (companion.kind === "not-regular") {
+        return report(
+          false,
+          abs,
+          format,
+          "bun-companion-note",
+          `companion note ${companion.detail}`,
+        );
+      }
+      {
         const result = verifyBunSidecarCompanionNote({
-          noteBytes: readFileSync(companionPath),
+          noteBytes: companion.bytes,
           baseDir: dir,
         });
         return report(
