@@ -1452,7 +1452,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         registerBlaOutput(res.outputPath);
         if (parsed.json) console.log(JSON.stringify(res, null, 2));
         else console.log(formatProtectionResult(res));
-        return 0;
+        // `protectionSkipped` means the engine recorded that a shield did not do
+        // its work (e.g. an XML plist whose root is not a <dict>). Reporting
+        // success here lets `bla protect ... && publish` ship that artifact.
+        return res.protectionSkipped !== undefined ? 2 : 0;
       }
 
       case "verify": {
