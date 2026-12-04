@@ -209,8 +209,9 @@ export function readPythonDeclaredEntryModules(projectRoot: string): string[] {
       const line = raw.trim();
       if (line.length === 0 || line.startsWith("#")) continue;
       const header = /^\[\s*([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
-      if (header) {
-        table = header[1]!.replace(/\s+/g, "");
+      if (line.startsWith("[")) {
+        // An array-of-tables or unsupported header also ends the script table.
+        table = header ? header[1]!.replace(/\s+/g, "") : "";
         continue;
       }
       if (!PYPROJECT_SCRIPT_TABLES.has(table)) continue;
