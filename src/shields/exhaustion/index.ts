@@ -79,6 +79,9 @@ export interface CounterReaExhaustionSuiteResult {
   readonly obligationFlood: ObligationFloodResult;
   readonly callGraphLabyrinth: CallGraphLabyrinthResult;
   readonly bpeAmplifier: BpeTokenAmplifierResult;
+  readonly cdpBreaker: CdpShapeBudgetBreakerResult;
+  readonly fridaSaturation: FridaCaptureSaturationResult;
+  readonly regexTarpit: RegexWorkerTarpitResult;
   readonly totalDecoyObligations: number;
   readonly mandatoryVerificationCasesInduced: number;
   readonly totalLabyrinthNodes: number;
@@ -116,6 +119,9 @@ export function generateCounterReaExhaustionSuite(
     obligationFlood,
     callGraphLabyrinth,
     bpeAmplifier,
+    cdpBreaker,
+    fridaSaturation,
+    regexTarpit,
     totalDecoyObligations: obligationFlood.totalDecoyObligations,
     mandatoryVerificationCasesInduced:
       obligationFlood.mandatoryVerificationCasesInduced,

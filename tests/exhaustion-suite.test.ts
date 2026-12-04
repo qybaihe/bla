@@ -84,4 +84,21 @@ describe("Counter-REA Resource Exhaustion Suite", () => {
     expect(suiteA.totalDecoyObligations).toBe(26);
     expect(suiteA.totalLabyrinthNodes).toBe(40);
   });
+
+  it("reports every sub-module it actually injects into the combined code", () => {
+    const suite = generateCounterReaExhaustionSuite(
+      new SeededPrng("suite-metrics"),
+      "bankrupt",
+    );
+    // The suite concatenates six generators; the result must not silently drop
+    // the cdp/frida/regex metrics while still shipping their code.
+    for (const part of [
+      suite.cdpBreaker,
+      suite.fridaSaturation,
+      suite.regexTarpit,
+    ]) {
+      expect(part.code.length).toBeGreaterThan(0);
+      expect(suite.combinedJsCode).toContain(part.code);
+    }
+  });
 });
