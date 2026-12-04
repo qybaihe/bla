@@ -230,6 +230,16 @@ export function validateBindScopeContract(
     reasons.push("not-public");
   }
 
+  // Supplied constraints must not disappear during normalization: doing so
+  // would silently widen the caller's public domain or validity contract.
+  if (obj.domains !== undefined &&
+      (!Array.isArray(obj.domains) || !obj.domains.every((domain) => typeof domain === "string"))) {
+    reasons.push("invalid-domain");
+  }
+  for (const key of ["validFrom", "validUntil"] as const) {
+    if (obj[key] !== undefined && typeof obj[key] !== "string") reasons.push("invalid-date");
+  }
+
   const domains = Array.isArray(obj.domains)
     ? obj.domains.filter((d): d is string => typeof d === "string")
     : undefined;
