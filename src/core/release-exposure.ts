@@ -168,11 +168,11 @@ export function inspectReleaseExposure(
         limit(path, "file-count-limit");
         return;
       }
-      if (stat.size > MAX_FILE_BYTES || report.bytesRead + stat.size + 1 > maxTotalBytes) {
+      if (stat.size > MAX_FILE_BYTES || report.bytesRead + stat.size > maxTotalBytes) {
         limit(path, "read-size-limit");
         return;
       }
-      const buffer = Buffer.alloc(stat.size + 1);
+      const buffer = Buffer.alloc(Math.min(stat.size + 1, maxTotalBytes - report.bytesRead));
       let length = 0;
       while (length < buffer.length) {
         const count = readSync(fd, buffer, length, buffer.length - length, null);
@@ -180,7 +180,9 @@ export function inspectReleaseExposure(
         length += count;
       }
       report.bytesRead += length;
-      if (length !== stat.size) {
+      const after = fstatSync(fd);
+      if (length !== stat.size || after.size !== stat.size ||
+          after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
         limit(path, "file-changed-during-read");
         return;
       }
