@@ -994,7 +994,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       }
       const servers = parsed.mcpServers;
       const otherServersCount = Object.keys(servers).filter((k) => k !== serverName).length;
-      if (!(serverName in servers)) {
+      if (!Object.hasOwn(servers, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1072,7 +1072,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingServers = isPlainObject(root.mcpServers) ? { ...root.mcpServers } : {};
+      const existingServers: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.mcpServers) ? root.mcpServers : {});
       const prevEntry = isPlainObject(existingServers[serverName])
         ? { ...existingServers[serverName] }
         : {};
@@ -1099,7 +1099,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       if (parsed.mcpServers !== undefined && !isPlainObject(parsed.mcpServers)) {
         throw new Error("Invalid configuration schema: 'mcpServers' must be a JSON object");
       }
-      if (!isPlainObject(parsed.mcpServers) || !(serverName in parsed.mcpServers)) {
+      if (!isPlainObject(parsed.mcpServers) || !Object.hasOwn(parsed.mcpServers, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextServers = { ...parsed.mcpServers };
@@ -1161,7 +1161,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       }
       const servers = parsed.servers;
       const otherServersCount = Object.keys(servers).filter((k) => k !== serverName).length;
-      if (!(serverName in servers)) {
+      if (!Object.hasOwn(servers, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1249,7 +1249,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingServers = isPlainObject(root.servers) ? { ...root.servers } : {};
+      const existingServers: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.servers) ? root.servers : {});
       const prevEntry = isPlainObject(existingServers[serverName])
         ? { ...existingServers[serverName] }
         : {};
@@ -1277,7 +1277,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       if (parsed.servers !== undefined && !isPlainObject(parsed.servers)) {
         throw new Error("Invalid VS Code mcp.json schema: 'servers' must be a JSON object");
       }
-      if (!isPlainObject(parsed.servers) || !(serverName in parsed.servers)) {
+      if (!isPlainObject(parsed.servers) || !Object.hasOwn(parsed.servers, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextServers = { ...parsed.servers };
@@ -1339,7 +1339,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       }
       const mcp = parsed.mcp;
       const otherServersCount = Object.keys(mcp).filter((k) => k !== serverName).length;
-      if (!(serverName in mcp)) {
+      if (!Object.hasOwn(mcp, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1430,7 +1430,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingMcp = isPlainObject(root.mcp) ? { ...root.mcp } : {};
+      const existingMcp: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.mcp) ? root.mcp : {});
       const prevEntry = isPlainObject(existingMcp[serverName])
         ? { ...existingMcp[serverName] }
         : {};
@@ -1458,7 +1458,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (parsed.mcp !== undefined && !isPlainObject(parsed.mcp)) {
         throw new Error("Invalid OpenCode configuration schema: 'mcp' must be a JSON object");
       }
-      if (!isPlainObject(parsed.mcp) || !(serverName in parsed.mcp)) {
+      if (!isPlainObject(parsed.mcp) || !Object.hasOwn(parsed.mcp, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextMcp = { ...parsed.mcp };
