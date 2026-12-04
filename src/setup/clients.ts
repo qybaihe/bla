@@ -395,6 +395,16 @@ function inspectCodexTomlDocument(
     assignments: Map<string, string>;
   }[] = [];
   const topLevelAssignments = new Map<string, string>();
+  const assignmentKeys = new WeakMap<Map<string, string>, Set<string>>();
+  const recordAssignment = (target: Map<string, string>, key: string, value: string): boolean => {
+    let keys = assignmentKeys.get(target);
+    if (!keys) { keys = new Set(); assignmentKeys.set(target, keys); }
+    const normalized = normalizeTomlKey(key);
+    if (keys.has(normalized)) return false;
+    keys.add(normalized);
+    target.set(key, value);
+    return true;
+  };
   let currentSection: {
     name: string;
     headerLineIndex: number;
@@ -476,7 +486,9 @@ function inspectCodexTomlDocument(
       }
       pendingMultilineBuffer += "\n" + rawLine.slice(0, closePos + 3);
       const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-      targetMap.set(pendingMultilineKey, pendingMultilineBuffer);
+      if (!recordAssignment(targetMap, pendingMultilineKey, pendingMultilineBuffer)) {
+        return { ok: false, error: `Duplicate TOML assignment for key '${pendingMultilineKey}' at line ${idx + 1}` };
+      }
       pendingMultilineQuote = null;
       pendingMultilineKey = null;
       pendingMultilineBuffer = "";
@@ -510,7 +522,9 @@ function inspectCodexTomlDocument(
               };
             }
             const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-            targetMap.set(candidateKey, rhsTrimmed.slice(0, 3 + closePos + 3));
+            if (!recordAssignment(targetMap, candidateKey, rhsTrimmed.slice(0, 3 + closePos + 3))) {
+              return { ok: false, error: `Duplicate TOML assignment for key '${candidateKey}' at line ${idx + 1}` };
+            }
             continue;
           }
           pendingMultilineQuote = tripleQuote;
@@ -540,7 +554,9 @@ function inspectCodexTomlDocument(
       }
       if (bracketBalance === 0) {
         const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-        targetMap.set(pendingKey, pendingArrayBuffer.trim());
+        if (!recordAssignment(targetMap, pendingKey, pendingArrayBuffer.trim())) {
+          return { ok: false, error: `Duplicate TOML assignment for key '${pendingKey}' at line ${idx + 1}` };
+        }
         pendingKey = null;
         pendingArrayBuffer = "";
       }
@@ -613,7 +629,9 @@ function inspectCodexTomlDocument(
     }
 
     const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-    targetMap.set(key, val);
+    if (!recordAssignment(targetMap, key, val)) {
+      return { ok: false, error: `Duplicate TOML assignment for key '${key}' at line ${idx + 1}` };
+    }
   }
 
   if (pendingMultilineQuote !== null) {
