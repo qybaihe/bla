@@ -465,6 +465,47 @@ describe("release workflow", () => {
     );
   });
 
+  it.skipIf(windows)("warns and continues when an unprovisioned alias cannot be created, but fails on server errors", () => {
+    const root = scratch();
+    put(root, "release-assets/bla-shield-1.2.3.tgz", "verified alias tarball");
+    mockCommand(root, "npm", `
+      case "$1" in
+        view)
+          printf '%s\\n' '{"error":{"code":"E404"}}'
+          exit 1
+          ;;
+        publish)
+          printf '%s\\n' "$MOCK_PUBLISH_ERROR" >&2
+          exit "$MOCK_PUBLISH_STATUS"
+          ;;
+      esac
+    `);
+    chmodSync(put(root, "bin/jq", `#!${process.execPath}
+      const fs = require("node:fs");
+      const metadata = JSON.parse(fs.readFileSync(0, "utf8"));
+      process.exit(metadata.error?.code === "E404" ? 0 : 1);
+    `), 0o700);
+    const run = (errorText: string, status: number) => runReleaseStep("Publish bla-shield alias", root, {
+      MOCK_PUBLISH_ERROR: errorText,
+      MOCK_PUBLISH_STATUS: String(status),
+      RUNNER_TEMP: root,
+    });
+
+    const e404 = run("npm error code E404\nnpm error 404 Not Found - PUT https://registry.npmjs.org/bla-shield - Not found", 1);
+    expect(e404.status, e404.stderr).toBe(0);
+    expect(e404.stdout).toContain("::warning::Could not create bla-shield@1.2.3");
+
+    const e403 = run("npm error code E403\nnpm error 403 Forbidden - PUT https://registry.npmjs.org/bla-shield", 1);
+    expect(e403.status, e403.stderr).toBe(0);
+    expect(e403.stdout).toContain("::warning::Could not create bla-shield@1.2.3");
+
+    const e500 = run("npm error code E500\nnpm error 500 Internal Server Error", 1);
+    expect(e500.status).toBe(1);
+    expect(e500.stdout).not.toContain("::warning::");
+
+    expect(run("npm error code E404", 0).status).toBe(0);
+  });
+
   it.skipIf(windows)("verifies peeled remote tags and reads back a newly created tag", () => {
     const root = scratch();
     mockCommand(root, "git", `
