@@ -155,4 +155,16 @@ describe("version and public-claim drift", () => {
     );
     expect(missing, `undocumented MCP tools: ${missing.join(", ")}`).toEqual([]);
   });
+
+  it("keeps the landing page task-first and explicit about its limits", () => {
+    const readme = read("README.md");
+    expect(readme.indexOf("## Quick start")).toBeLessThan(
+      readme.indexOf("## Empirical results vs. real REA"),
+    );
+    expect(readme).toContain("BLA requires Node.js `^22.23.4` or `>=24.0.0`.");
+    expect(readme).toContain("It does not provide white-box cryptographic secrecy");
+    expect(readme).toContain("Use `harden` or `defend` after the build for WebAssembly");
+    expect(readme).toContain("[contributing guide](CONTRIBUTING.md)");
+    expect(readme).not.toContain("shield `.wasm` assets automatically at bundle time");
+  });
 });

@@ -22,6 +22,24 @@ module.exports.unlock = function unlock(key) {
 };
 `;
 
+function buildSignedPe64Fixture(): Buffer {
+  const buffer = Buffer.alloc(512);
+  buffer.write("MZ", 0, "ascii");
+  const peOffset = 0x80;
+  buffer.writeUInt32LE(peOffset, 0x3c);
+  buffer.write("PE\0\0", peOffset, "ascii");
+  buffer.writeUInt16LE(0x8664, peOffset + 4);
+  buffer.writeUInt16LE(1, peOffset + 6);
+  buffer.writeUInt16LE(240, peOffset + 20);
+  buffer.writeUInt16LE(0x0022, peOffset + 22);
+  const optionalHeader = peOffset + 24;
+  buffer.writeUInt16LE(0x020b, optionalHeader);
+  buffer.writeUInt32LE(16, optionalHeader + 108);
+  buffer.writeUInt32LE(384, optionalHeader + 144);
+  buffer.writeUInt32LE(128, optionalHeader + 148);
+  return buffer;
+}
+
 async function call(name: string, args: Record<string, unknown>) {
   const res = await handleMcpRequest({
     jsonrpc: "2.0",
@@ -164,6 +182,55 @@ describe("MCP in-place writes require confirm_overwrite", () => {
       status: "written",
       wrote: [join(dir, "bind-scope.json"), entry],
       overwrote: [entry],
+      confirmed: true,
+    });
+  });
+
+  it("bla_protect confirms an existing native sidecar before writing anything", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-mcp-native-confirm-"));
+    tempDirs.push(dir);
+    const input = join(dir, "signed.exe");
+    const output = join(dir, "out.exe");
+    const snapshot = `${output}.bunfs-snapshot`;
+    writeFileSync(input, buildSignedPe64Fixture());
+    writeFileSync(snapshot, "SENTINEL", "utf8");
+
+    const refused = await call("bla_protect", {
+      input_path: input,
+      output_path: output,
+      intensity: "stealth",
+      seed: "mcp-native-confirm",
+    });
+
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent.status).toBe("confirmation_required");
+    expect(refused.structuredContent.wouldOverwrite).toEqual([snapshot]);
+    expect(readFileSync(snapshot, "utf8")).toBe("SENTINEL");
+  });
+
+  it("bla_protect receipts every native sidecar it writes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-mcp-native-receipt-"));
+    tempDirs.push(dir);
+    const input = join(dir, "signed.exe");
+    const output = join(dir, "out.exe");
+    const snapshot = `${output}.bunfs-snapshot`;
+    writeFileSync(input, buildSignedPe64Fixture());
+    writeFileSync(snapshot, "SENTINEL", "utf8");
+
+    const ok = await call("bla_protect", {
+      input_path: input,
+      output_path: output,
+      intensity: "stealth",
+      seed: "mcp-native-receipt",
+      confirm_overwrite: true,
+    });
+
+    expect(ok.isError).toBe(false);
+    expect(readFileSync(snapshot, "utf8")).not.toBe("SENTINEL");
+    expect(ok.structuredContent.writeReceipt).toEqual({
+      status: "written",
+      wrote: [output, snapshot],
+      overwrote: [snapshot],
       confirmed: true,
     });
   });

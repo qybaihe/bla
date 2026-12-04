@@ -1,11 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -322,8 +326,41 @@ export interface DualPackResult {
   readonly sha256SumsPath: string;
 }
 
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
 function sha256File(filePath: string): string {
-  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+  const hash = createHash("sha256");
+  const fd = openSync(filePath, "r");
+  try {
+    const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    let read = 0;
+    while ((read = readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, read));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Write through a same-directory temp file and rename, so a crash cannot leave
+ * a half-written checksum file behind.
+ */
+function writeTextFileAtomicSync(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.bla-tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  const fd = openSync(tmpPath, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, content, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
 }
 
 function resolveTarCommand(): string {
@@ -425,7 +462,7 @@ export function packDualReleaseTarballs(repoDir: string, outDir: string): DualPa
     `${aliasSha256}  ${basename(aliasPath)}`,
     "",
   ].join("\n");
-  writeFileSync(sha256SumsPath, sumsContent, "utf8");
+  writeTextFileAtomicSync(sha256SumsPath, sumsContent);
 
   return {
     version,

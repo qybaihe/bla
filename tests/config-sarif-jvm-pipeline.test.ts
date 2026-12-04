@@ -78,6 +78,13 @@ describe("BLA Config, SARIF 2.1.0, JVM Bytecode & 22-Format Directory Pipeline",
       writeFileSync(clrPath, buildPeFixture({ managed: true }));
       expect(detectArtifactFormat(clrPath)).toBe("dotnet-managed");
 
+      const distantClrPath = join(dir, "ManagedDistant.dll");
+      writeFileSync(
+        distantClrPath,
+        buildPeFixture({ managed: true, rawDataOffset: 0x1000 }),
+      );
+      expect(detectArtifactFormat(distantClrPath)).toBe("dotnet-managed");
+
       const clrOut = join(dir, "ManagedCore.shielded.dll");
       const clrRes = protectTarget({ inputPath: clrPath, outputPath: clrOut, intensity: "balanced", seed: "clr" });
       expect(clrRes.detectedFormat).toBe("dotnet-managed");

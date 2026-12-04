@@ -146,7 +146,7 @@ describe("reporter branches", () => {
       aggregateTokenMultiplier: 1,
       aggregateCostMultiplier: 1,
     } as unknown as BenchmarkReport;
-    expect(formatBenchmarkReport(report)).toContain("1 of 2 runtime checks failed");
+    expect(formatBenchmarkReport(report)).toContain("1 of 2 fixture checks failed");
   });
 
   it("marks a preserved disabled MCP registration in setup output", () => {

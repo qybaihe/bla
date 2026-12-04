@@ -3390,8 +3390,10 @@ function verifyPythonWeaveFile(
     }
   }
 
+  // Module-level only: an indented `cache = {}` inside a def is a local, and
+  // counting it as shared state let a purely local weave satisfy the gate.
   const stateRegex =
-    /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:\{|\[|dict\(|set\(|bytearray\(|[A-Z][A-Za-z0-9_]*\()/gm;
+    /^([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*(?:\{|\[|dict\(|set\(|bytearray\(|[A-Z][A-Za-z0-9_]*\()/gm;
   let sm: RegExpExecArray | null;
   while ((sm = stateRegex.exec(strippedSource)) !== null) {
     const varName = sm[1]!;
@@ -3643,7 +3645,8 @@ function verifyPythonWeaveFile(
       format: "python-source",
       passed: passedCount === checks.length,
       score: Math.round((passedCount / checks.length) * 100),
-      syntaxValid: true,
+      // No parser or compiler is bundled for this format; leave syntaxValid unset
+      // instead of claiming a syntax check that never ran.
       checks,
       discoveredFunctions: fnNames,
       reachableFunctions: [...reachable],
@@ -3911,7 +3914,8 @@ function verifyNativeWeaveFile(
       format: "native-source",
       passed: passedCount === checks.length,
       score: Math.round((passedCount / checks.length) * 100),
-      syntaxValid: true,
+      // No parser or compiler is bundled for this format; leave syntaxValid unset
+      // instead of claiming a syntax check that never ran.
       checks,
       discoveredFunctions: fnNames,
       reachableFunctions: [...reachable],
