@@ -775,7 +775,7 @@ export function lintPlaintextSecretsFile(
   });
 }
 
-function walkTargets(root: string, depth: number, out: string[]): void {
+function walkTargets(root: string, depth: number, out: string[], scanAllFiles: boolean): void {
   if (depth > MAX_WALK_DEPTH || out.length >= MAX_FILES) return;
   let entries;
   try {
@@ -789,7 +789,7 @@ function walkTargets(root: string, depth: number, out: string[]): void {
     const full = join(root, ent.name);
     if (ent.isDirectory()) {
       if (SKIP_DIR_NAMES.has(ent.name)) continue;
-      walkTargets(full, depth + 1, out);
+      walkTargets(full, depth + 1, out, scanAllFiles);
     } else if (ent.isFile()) {
       if (
         /\.d\.ts$/i.test(ent.name) ||
@@ -798,9 +798,10 @@ function walkTargets(root: string, depth: number, out: string[]): void {
         continue;
       }
       if (TARGET_BASENAME.test(ent.name) || SCAN_EXT.test(ent.name)) {
-        // Prefer entitlement-shaped basenames; still accept other JS/HTML but
-        // only if basename matches target OR path contains panel/license/vault/auth/gate/entitlement.
+        // Prefer entitlement-shaped basenames; a broad scan can opt in to every
+        // JS/HTML/TS source so a secret in e.g. `src/config.js` is not missed.
         if (
+          scanAllFiles ||
           TARGET_BASENAME.test(ent.name) ||
           /(?:^|\/)(?:panel|license|vault|auth|gate|entitlement)[^/]*$/i.test(ent.name)
         ) {
@@ -813,7 +814,11 @@ function walkTargets(root: string, depth: number, out: string[]): void {
 
 export function discoverAndLintPlaintextSecrets(
   directory: string,
-  options: { readonly allowPlaintextString?: boolean } = {},
+  options: {
+    readonly allowPlaintextString?: boolean;
+    /** Opt-in: scan every JS/HTML/TS source, not only entitlement-shaped filenames. */
+    readonly scanAllFiles?: boolean;
+  } = {},
 ): PlaintextSecretReport[] {
   const abs = resolve(directory);
   const reports: PlaintextSecretReport[] = [];
@@ -823,7 +828,7 @@ export function discoverAndLintPlaintextSecrets(
     return [lintPlaintextSecretsFile(abs, options)];
   }
   const files: string[] = [];
-  walkTargets(abs, 0, files);
+  walkTargets(abs, 0, files, options.scanAllFiles === true);
   // Hardened output is decoys by design; lint what it was built from.
   for (const f of withoutKnownBlaOutputs(files)) {
     try {

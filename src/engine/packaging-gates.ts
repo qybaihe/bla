@@ -197,6 +197,12 @@ export interface PackagingGatesScanOptions extends PackagingGatesAllowOptions {
   /** Intensity used to decide which findings refuse bankrupt (default bankrupt). */
   readonly intensity?: ProtectionIntensity;
   /**
+   * Opt-in (lint only): scan every JS/HTML/TS source for cleartext secrets, not
+   * just entitlement-shaped filenames. Default false preserves the existing
+   * false-positive budget.
+   */
+  readonly plaintextSecretScanAll?: boolean;
+  /**
    * When true (default), also scan JS/HTML for lane-independence + panel-derive.
    * Harden project-level refuse historically used the six carrier/JS/WASM gates
    * only — lanes/panel stay protect-time unless includeProtectTimeGates.
@@ -525,6 +531,7 @@ export function scanPackagingGates(
   const plaintextSecrets = keep(
     discoverAndLintPlaintextSecrets(absDir, {
       allowPlaintextString: options.allowPlaintextString,
+      scanAllFiles: options.plaintextSecretScanAll === true,
     }),
   );
   const integrityCoverage = keep(discoverAndLintIntegrityCoverage(absDir));
