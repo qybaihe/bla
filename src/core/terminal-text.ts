@@ -11,10 +11,13 @@
  */
 export function sanitizeTerminalText(text: string): string {
   // Bidi overrides/isolates can reorder a rendered line without any escape
-  // byte, and U+2028/U+2029 break lines outside the ESC alphabet. Replace them
-  // together with C0/C1 so artifact-derived names cannot rewrite the report.
+  // byte, and U+2028/U+2029 break lines outside the ESC alphabet. The invisible
+  // marks below (zero-width space/non-joiner, LRM/RLM, BOM) carry no escape byte
+  // either and can hide or reorder a crafted artifact name, so they are replaced
+  // too. U+200D (zero-width joiner) is deliberately kept: it is structural in
+  // emoji sequences and does not reorder text on its own.
   return text.replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g,
     "?",
   );
 }
