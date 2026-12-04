@@ -753,7 +753,7 @@ export function readCodexTomlMcp(
       tomlAssignment(targetSection.assignments, "disabled") === "true") {
     return {
       status: "invalid_entry",
-      entry: null,
+      entry: { command: parsedCommand.value, args: parsedArgs },
       disabled: true,
       error: `Codex [${targetTable}] is explicitly disabled`,
       otherServersCount,
@@ -1036,7 +1036,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       if (rawEntry.disabled === true || rawEntry.enabled === false) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { command: rawEntry.command, args },
           rawEntry,
           disabled: true,
           error: `MCP server entry '${serverName}' is disabled`,
@@ -1212,7 +1212,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       if (rawEntry.enabled === false || rawEntry.disabled === true) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { type: "stdio", command: rawEntry.command, args },
           rawEntry,
           disabled: true,
           error: `VS Code MCP entry '${serverName}' is disabled`,
@@ -1391,7 +1391,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (rawEntry.enabled === false || rawEntry.disabled === true) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { type: "local", command: rawEntry.command[0], args: rawEntry.command.slice(1), enabled: false },
           rawEntry,
           disabled: true,
           error: `OpenCode MCP entry '${serverName}' is disabled`,
