@@ -1904,6 +1904,21 @@ const INTERESTING_EXT = new Set([
 const HIGH_RISK_FILENAME_RE =
   /(?:auth|license|verify|gate|token|policy|entitle|secret|key|sign|vault|ipc|main|preload|panel|guard|crypto)/i;
 
+/**
+ * Repository text becomes an imperative string that the host coding agent reads
+ * and acts on: a file name, a directory name, or a captured source token. Treat
+ * it as data — strip control characters and collapse newlines so a crafted name
+ * cannot open a new directive, and cap the length so one file cannot flood the
+ * agent's context.
+ */
+export function sanitizeAgentText(value: string, maxChars = 240): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxChars);
+}
+
 function scoreCandidatePriority(filePath: string): number {
   const base = basename(filePath);
   if (HIGH_RISK_FILENAME_RE.test(base)) return 0;
@@ -3012,10 +3027,10 @@ function verifyJsWeaveFile(
   if (!checkNoMarkers.passed) {
     actions.push({
       priority: "high",
-      file: relPath,
+      file: sanitizeAgentText(relPath),
       checkId: "no-forbidden-markers",
-      targetSymbol: bannerMatch?.[0],
-      instruction: `Remove or rename forbidden marker '${bannerMatch?.[0]}' in ${relPath}; use domain-plausible business identifiers instead.`,
+      targetSymbol: sanitizeAgentText(bannerMatch?.[0] ?? ""),
+      instruction: `Remove or rename forbidden marker '${sanitizeAgentText(bannerMatch?.[0] ?? "")}' in ${sanitizeAgentText(relPath)}; use domain-plausible business identifiers instead.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -4041,9 +4056,9 @@ export function verifyWeaveTarget(
   if (scope === "agent-selected" && !overallPassed && requiredReports[0] !== undefined) {
     allActions.unshift({
       priority: "high",
-      file: requiredReports[0].relativePath,
+      file: sanitizeAgentText(requiredReports[0].relativePath),
       checkId: "crown-jewel-entanglement",
-      instruction: `No function or file in ${basename(abs)}/ is named like a gate (auth / license / verify / token / entitlement …), so the verifier cannot tell which module holds the logic worth protecting. Choose the module that carries your proprietary or entitlement logic, weave it per its bla_weave_plan surgicalWorkorder, and re-run bla_verify_weave: at least one source file must pass. '${requiredReports[0].relativePath}' is only the closest candidate so far — its actions follow.`,
+      instruction: `No function or file in ${sanitizeAgentText(basename(abs))}/ is named like a gate (auth / license / verify / token / entitlement …), so the verifier cannot tell which module holds the logic worth protecting. Choose the module that carries your proprietary or entitlement logic, weave it per its bla_weave_plan surgicalWorkorder, and re-run bla_verify_weave: at least one source file must pass. '${sanitizeAgentText(requiredReports[0].relativePath)}' is only the closest candidate so far — its actions follow.`,
       verifyTool: "bla_verify_weave",
     });
   }
