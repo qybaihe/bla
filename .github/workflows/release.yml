@@ -237,7 +237,25 @@ jobs:
             fi
             echo "$PACKAGE is already published with matching integrity."
           elif jq -e '.error.code == "E404"' <<< "$METADATA" >/dev/null; then
-            npm publish "$ALIAS_TGZ" --ignore-scripts --provenance --access public
+            # The optional alias may not be provisioned on npm yet: a granular
+            # NPM_TOKEN scoped to bla-agents gets E404/E403 when creating a new
+            # package. That must not block the primary package's GitHub Release,
+            # while integrity conflicts and registry/server errors still fail.
+            ALIAS_LOG="${RUNNER_TEMP:-/tmp}/bla-alias-publish.log"
+            set +e
+            npm publish "$ALIAS_TGZ" --ignore-scripts --provenance --access public 2>&1 | tee "$ALIAS_LOG"
+            PUBLISH_STATUS=${PIPESTATUS[0]}
+            set -e
+            if (( PUBLISH_STATUS != 0 )); then
+              if grep -Eq 'npm error (code )?E(404|403)([^0-9]|$)' "$ALIAS_LOG"; then
+                echo "::warning::Could not create $PACKAGE with the configured NPM_TOKEN (E404/E403 on first publish). Skipping the optional npm alias; provision bla-shield on npm or widen NPM_TOKEN to publish future aliases."
+                if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+                  echo "- Skipped optional npm alias \`$PACKAGE\`: token cannot create the new package (E404/E403)." >> "$GITHUB_STEP_SUMMARY"
+                fi
+                exit 0
+              fi
+              exit "$PUBLISH_STATUS"
+            fi
           else
             echo "::error::Could not retrieve dist.integrity for $PACKAGE"
             exit 1
