@@ -220,6 +220,30 @@ function drawNaturalTag(prng: SeededPrng, entropy: number): string {
 }
 
 /**
+ * Remove marker stems until stable. A single pass can splice surrounding
+ * characters into a fresh match (`bblala` → `bla`, `_b00_aaala` → `_bla`).
+ * Each pass strictly shortens the string, so the loop terminates quickly.
+ */
+function stripMarkerStems(value: string): string {
+  let cleaned = value;
+  for (;;) {
+    const next = cleaned.replace(/bla/gi, "").replace(/00_aaa/gi, "");
+    if (next === cleaned) return cleaned;
+    cleaned = next;
+  }
+}
+
+/**
+ * Sanitize a customer-derived hint before it leads an identifier. Leading
+ * digits are dropped after stripping so `bla123` cannot leave an invalid
+ * `123…` identifier; an emptied hint falls back to the internal vocabulary.
+ */
+function sanitizeIdentifierHint(raw: string | undefined): string {
+  const cleaned = stripMarkerStems((raw ?? "").replace(/[^A-Za-z0-9_]/g, ""));
+  return cleaned.replace(/^[0-9]+/, "").slice(0, 24);
+}
+
+/**
  * Draw a realistic identifier from a seeded distribution.
  * Guarantees: no `_bla`, `__bla`, `$00_AAA` substring; valid JS/TS/Python ident;
  * varies morphology across natural naming shapes with no uniform `_<hex>` tag.
@@ -236,27 +260,16 @@ export function realisticIdentifier(
   const noun = prng.pick(NOUNS);
   const adj = prng.pick(ADJECTIVES);
   // A hint leads the name in the camel / pascal styles, and callers derive it
-  // from customer identifiers such as `$1`, `_0x1f` or `π2`. Strip the marker
-  // stems themselves (not just `_bla`): `privateCamel` prepends `_` and `snake`
-  // both splits camelCase and joins with `_`, so a hint like `blank` or `myBla`
-  // would otherwise synthesize `_bla` after sanitization. Reject leading digits
-  // after stripping so `bla123` cannot leave an invalid `123…` identifier; an
-  // emptied hint falls back to the vocabulary.
-  const hint = options.hint
-    ? options.hint
-        .replace(/[^A-Za-z0-9_]/g, "")
-        .replace(/bla/gi, "")
-        .replace(/00_aaa/gi, "")
-        .replace(/^[0-9]+/, "")
-        .slice(0, 24)
-    : "";
+  // from customer identifiers such as `$1`, `_0x1f` or `π2`.
+  const hint = sanitizeIdentifierHint(options.hint);
 
-  // Fail closed if a future vocabulary change ever reintroduces a greppable
-  // marker the anti-deblinding catalog keys on. Hints are sanitized above, so
-  // customer inputs never reach this assertion with a marker intact.
+  // A sanitized hint can still splice with a following vocabulary word across
+  // `_b` + `la…` to form `_bla`. Scrub the assembled identifier to a fixed
+  // point instead of throwing on customer input, then assert the invariant.
   const finish = (name: string): string => {
-    assertNoForbiddenMarkers(name, "emitted identifier");
-    return name;
+    const clean = stripMarkerStems(name);
+    assertNoForbiddenMarkers(clean, "emitted identifier");
+    return clean;
   };
 
   if (style === "snake") {
