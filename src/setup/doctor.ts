@@ -176,10 +176,10 @@ export interface DoctorDiagnosticReport {
 /** `bla-agents@3.4.1` / `blind-llm-agents@3.4.1` in an MCP entry's arguments. */
 export function pinnedBlaVersionOf(args: readonly string[]): string | null {
   for (const arg of args) {
+    const packageSpec = arg.startsWith("--package=") ? arg.slice("--package=".length) : arg;
     for (const name of [BLA_IDENTITY.packageName, BLA_IDENTITY.packageAlias]) {
-      const at = arg.lastIndexOf(`${name}@`);
-      if (at === -1) continue;
-      const version = arg.slice(at + name.length + 1).trim();
+      if (!packageSpec.startsWith(`${name}@`)) continue;
+      const version = packageSpec.slice(name.length + 1);
       if (/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) return version;
     }
   }
