@@ -30,9 +30,9 @@ export interface BindScopeContract {
   readonly public: true;
   /** Allowed hostnames (exact) or suffix globs like "*.example.com". */
   readonly domains?: readonly string[];
-  /** Inclusive start (ISO 8601). */
+  /** Inclusive start: ISO date (UTC midnight) or timestamp with an explicit zone. */
   readonly validFrom?: string;
-  /** Inclusive end (ISO 8601). */
+  /** Inclusive end: ISO date (UTC midnight) or timestamp with an explicit zone. */
   readonly validUntil?: string;
   readonly honestyNote: string;
 }
@@ -110,9 +110,17 @@ const HIDDEN_KEY_HINTS = [
 ];
 
 function isIsoDate(value: string): boolean {
-  if (typeof value !== "string" || value.trim().length === 0) return false;
-  const t = Date.parse(value);
-  return Number.isFinite(t);
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/i.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  // Date.parse normalizes February 30 and accepts locale-dependent date strings.
+  return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]! &&
+    (match[4] === undefined || (Number(match[4]) < 24 && Number(match[5]) < 60 && Number(match[6]) < 60));
 }
 
 function isValidDomainPattern(d: string): boolean {
@@ -165,13 +173,14 @@ export function evaluateBindTime(
   validFrom?: string,
   validUntil?: string,
 ): boolean {
+  if (!Number.isFinite(nowMs)) return false;
   if (validFrom) {
     const from = Date.parse(validFrom);
-    if (!Number.isFinite(from) || nowMs < from) return false;
+    if (!isIsoDate(validFrom) || nowMs < from) return false;
   }
   if (validUntil) {
     const until = Date.parse(validUntil);
-    if (!Number.isFinite(until) || nowMs > until) return false;
+    if (!isIsoDate(validUntil) || nowMs > until) return false;
   }
   return true;
 }
