@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export type DebugPostureStatus = "exposed" | "not-observed" | "unknown";
@@ -37,6 +37,33 @@ export interface InspectDebugPostureOptions {
   readonly androidManifestPath?: string;
 }
 
+const MAX_DEBUG_CONFIG_BYTES = 1024 * 1024;
+
+/** Unreadable, special, oversized or changing inputs cannot establish posture. */
+function readDebugConfig(path: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_DEBUG_CONFIG_BYTES) return undefined;
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    const after = fstatSync(fd);
+    if (length !== stat.size || after.size !== stat.size ||
+        after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) return undefined;
+    return buffer.subarray(0, length).toString("utf8");
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /**
  * Read-only production debug exposure inspector (Issue #19).
  *
@@ -64,6 +91,10 @@ export function inspectProductionDebugPosture(
     ? resolve(options.androidManifestPath)
     : join(rootDir, "AndroidManifest.xml");
 
+  const packageText = readDebugConfig(pkgPath);
+  const envText = readDebugConfig(envPath);
+  const entitlementsText = readDebugConfig(entitlementsPath);
+  const androidManifestText = readDebugConfig(androidManifestPath);
   const checks: DebugPostureCheck[] = [];
 
   // 1. Node CLI inspector & NODE_OPTIONS check
@@ -71,9 +102,9 @@ export function inspectProductionDebugPosture(
     const sources: string[] = [];
     const exposedFlags: string[] = [];
 
-    if (existsSync(pkgPath) && statSync(pkgPath).isFile()) {
+    if (packageText !== undefined) {
       try {
-        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        const pkg = JSON.parse(packageText) as {
           scripts?: Record<string, string>;
         };
         if (pkg.scripts && typeof pkg.scripts === "object") {
@@ -91,8 +122,7 @@ export function inspectProductionDebugPosture(
       }
     }
 
-    if (existsSync(envPath) && statSync(envPath).isFile()) {
-      const envText = readFileSync(envPath, "utf8");
+    if (envText !== undefined) {
       sources.push(".env.production");
       if (/(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE\s*=\s*1)/.test(envText)) {
         exposedFlags.push(`.env.production contains inspector/run-as-node directive`);
@@ -115,7 +145,7 @@ export function inspectProductionDebugPosture(
           ? exposedFlags.join("; ")
           : sources.length > 0
             ? `Inspected ${sources.join(", ")}; no --inspect or ELECTRON_RUN_AS_NODE flags found.`
-            : "No package.json or .env.production found to verify Node launch flags.",
+            : "No readable package.json or .env.production within the 1 MiB limit to verify Node launch flags.",
       restrictedChannel: "Node.js V8 Inspector WebSocket (--inspect / NODE_OPTIONS)",
       remediation:
         "Remove --inspect, --inspect-brk, and ELECTRON_RUN_AS_NODE=1 from production start scripts and environment files, and disable RunAsNode / EnableNodeCliInspectArguments in Electron fuses.",
@@ -127,9 +157,9 @@ export function inspectProductionDebugPosture(
     const sources: string[] = [];
     const exposedFlags: string[] = [];
 
-    if (existsSync(pkgPath) && statSync(pkgPath).isFile()) {
+    if (packageText !== undefined) {
       try {
-        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        const pkg = JSON.parse(packageText) as {
           scripts?: Record<string, string>;
         };
         if (pkg.scripts && typeof pkg.scripts === "object") {
@@ -162,7 +192,7 @@ export function inspectProductionDebugPosture(
           ? exposedFlags.join("; ")
           : sources.length > 0
             ? `Inspected ${sources.join(", ")}; no --remote-debugging-port flags found.`
-            : "No launch configuration found to verify Chromium remote debugging flags.",
+            : "No readable launch configuration within the 1 MiB limit to verify Chromium remote debugging flags.",
       restrictedChannel: "Chrome DevTools Protocol (CDP) HTTP/WebSocket endpoint",
       remediation:
         "Remove --remote-debugging-port and --remote-allow-origins from production launch scripts and BrowserWindow startup switches.",
@@ -171,8 +201,8 @@ export function inspectProductionDebugPosture(
 
   // 3. macOS Entitlements / Hardened Runtime debug posture
   {
-    if (existsSync(entitlementsPath) && statSync(entitlementsPath).isFile()) {
-      const xml = readFileSync(entitlementsPath, "utf8");
+    if (entitlementsText !== undefined) {
+      const xml = entitlementsText;
       const riskyKeys = [
         "com.apple.security.get-task-allow",
         "com.apple.security.cs.allow-dyld-environment-variables",
@@ -204,7 +234,7 @@ export function inspectProductionDebugPosture(
         id: "macos-entitlements-debug-posture",
         platform: "macos",
         status: "unknown",
-        observedConfig: "No macOS entitlements.plist provided or discovered in target directory.",
+        observedConfig: "No readable macOS entitlements.plist within the 1 MiB limit provided or discovered.",
         restrictedChannel: "macOS task_for_pid / LLDB / Frida attach & DYLD_INSERT_LIBRARIES",
         remediation:
           "Provide macosEntitlementsPath to verify that com.apple.security.get-task-allow is omitted in release builds.",
@@ -214,8 +244,8 @@ export function inspectProductionDebugPosture(
 
   // 4. Android Manifest debuggable posture
   {
-    if (existsSync(androidManifestPath) && statSync(androidManifestPath).isFile()) {
-      const xml = readFileSync(androidManifestPath, "utf8");
+    if (androidManifestText !== undefined) {
+      const xml = androidManifestText;
       const isDebuggable = /android:debuggable\s*=\s*["']true["']/i.test(xml);
       checks.push({
         id: "android-manifest-debuggable-posture",
@@ -233,7 +263,7 @@ export function inspectProductionDebugPosture(
         id: "android-manifest-debuggable-posture",
         platform: "android",
         status: "unknown",
-        observedConfig: "No AndroidManifest.xml provided or discovered in target directory.",
+        observedConfig: "No readable AndroidManifest.xml within the 1 MiB limit provided or discovered.",
         restrictedChannel: "Android JDWP / run-as / Frida gadget attach on non-rooted devices",
         remediation:
           "Provide androidManifestPath to verify that android:debuggable is false in release builds.",
