@@ -220,6 +220,30 @@ function drawNaturalTag(prng: SeededPrng, entropy: number): string {
 }
 
 /**
+ * Remove marker stems until stable. A single pass can splice surrounding
+ * characters into a fresh match (`bblala` → `bla`, `_b00_aaala` → `_bla`).
+ * Each pass strictly shortens the string, so the loop terminates quickly.
+ */
+function stripMarkerStems(value: string): string {
+  let cleaned = value;
+  for (;;) {
+    const next = cleaned.replace(/bla/gi, "").replace(/00_aaa/gi, "");
+    if (next === cleaned) return cleaned;
+    cleaned = next;
+  }
+}
+
+/**
+ * Sanitize a customer-derived hint before it leads an identifier. Leading
+ * digits are dropped after stripping so `bla123` cannot leave an invalid
+ * `123…` identifier; an emptied hint falls back to the internal vocabulary.
+ */
+function sanitizeIdentifierHint(raw: string | undefined): string {
+  const cleaned = stripMarkerStems((raw ?? "").replace(/[^A-Za-z0-9_]/g, ""));
+  return cleaned.replace(/^[0-9]+/, "").slice(0, 24);
+}
+
+/**
  * Draw a realistic identifier from a seeded distribution.
  * Guarantees: no `_bla`, `__bla`, `$00_AAA` substring; valid JS/TS/Python ident;
  * varies morphology across natural naming shapes with no uniform `_<hex>` tag.
@@ -236,15 +260,17 @@ export function realisticIdentifier(
   const noun = prng.pick(NOUNS);
   const adj = prng.pick(ADJECTIVES);
   // A hint leads the name in the camel / pascal styles, and callers derive it
-  // from customer identifiers such as `$1`, `_0x1f` or `π2`. Whatever is left
-  // after stripping must not start with a digit, or the result is not an
-  // identifier at all; an emptied hint falls back to the vocabulary.
-  const hint = options.hint
-    ? options.hint
-        .replace(/[^A-Za-z0-9_]/g, "")
-        .replace(/^[0-9]+/, "")
-        .slice(0, 24)
-    : "";
+  // from customer identifiers such as `$1`, `_0x1f` or `π2`.
+  const hint = sanitizeIdentifierHint(options.hint);
+
+  // A sanitized hint can still splice with a following vocabulary word across
+  // `_b` + `la…` to form `_bla`. Scrub the assembled identifier to a fixed
+  // point instead of throwing on customer input, then assert the invariant.
+  const finish = (name: string): string => {
+    const clean = stripMarkerStems(name);
+    assertNoForbiddenMarkers(clean, "emitted identifier");
+    return clean;
+  };
 
   if (style === "snake") {
     const a = prng.pick(SNAKE_STEMS);
@@ -252,14 +278,14 @@ export function realisticIdentifier(
     const c = hint
       ? hint.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()
       : prng.pick(SNAKE_STEMS);
-    return `${a}_${b}_${c}_${tag}`;
+    return finish(`${a}_${b}_${c}_${tag}`);
   }
 
   if (style === "pascal") {
     const head = hint
       ? hint.charAt(0).toUpperCase() + hint.slice(1)
       : adj;
-    return `${head}${noun}${capTag}`;
+    return finish(`${head}${noun}${capTag}`);
   }
 
   if (style === "privateCamel") {
@@ -267,9 +293,9 @@ export function realisticIdentifier(
       ? hint.charAt(0).toLowerCase() + hint.slice(1)
       : verb;
     const shape = prng.nextInt(0, 2);
-    if (shape === 0) return `_${body}${noun}${capTag}`;
-    if (shape === 1) return `_${body}${adj}${noun}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`;
-    return `_${body}${noun}${prng.pick(DOMAIN_SUFFIXES)}${capTag}`;
+    if (shape === 0) return finish(`_${body}${noun}${capTag}`);
+    if (shape === 1) return finish(`_${body}${adj}${noun}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`);
+    return finish(`_${body}${noun}${prng.pick(DOMAIN_SUFFIXES)}${capTag}`);
   }
 
   if (style === "earlySort") {
@@ -279,7 +305,7 @@ export function realisticIdentifier(
     const body = hint
       ? hint.charAt(0).toUpperCase() + hint.slice(1)
       : `${adj}${noun}`;
-    return `$${rank}${body}${capTag}`;
+    return finish(`$${rank}${body}${capTag}`);
   }
 
   // camel (default): rotate across natural camelCase shapes without `_<hex>` tails.
@@ -287,10 +313,10 @@ export function realisticIdentifier(
     ? hint.charAt(0).toLowerCase() + hint.slice(1)
     : verb;
   const shape = prng.nextInt(0, 3);
-  if (shape === 0) return `${body}${adj}${noun}${capTag}`;
-  if (shape === 1) return `${body}${adj}${noun}${prng.pick(DOMAIN_SUFFIXES)}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`;
-  if (shape === 2) return `${body}${noun}For${adj}${capTag}`;
-  return `${body}${adj}${noun}V${prng.nextInt(1, 9)}${tag}`;
+  if (shape === 0) return finish(`${body}${adj}${noun}${capTag}`);
+  if (shape === 1) return finish(`${body}${adj}${noun}${prng.pick(DOMAIN_SUFFIXES)}${prng.nextInt(10, 999)}${tag.slice(0, 2)}`);
+  if (shape === 2) return finish(`${body}${noun}For${adj}${capTag}`);
+  return finish(`${body}${adj}${noun}V${prng.nextInt(1, 9)}${tag}`);
 }
 
 /**
