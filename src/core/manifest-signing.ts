@@ -38,7 +38,10 @@ export function signManifestPayload<T extends object>(
   if (privateKey.asymmetricKeyType !== "ed25519") {
     throw new TypeError("Manifest signing requires an Ed25519 private key");
   }
-  const canonical = canonicalManifestJson(payload);
+  // Verification excludes the reserved signature member. Re-signing must use
+  // the same payload rather than signing the signature that will be replaced.
+  const { signature: _previous, ...unsigned } = payload as T & { signature?: unknown };
+  const canonical = canonicalManifestJson(unsigned);
   const value = cryptoSign(null, Buffer.from(canonical, "utf8"), privateKey).toString("base64");
   const publicKeyPem = String(
     createPublicKey(privateKey).export({ type: "spki", format: "pem" }),
