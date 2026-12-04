@@ -144,6 +144,7 @@ import {
   relativeSqlitePathFromLoader,
   SQLITE_SIDECAR_LOADER_MARKER,
 } from "../shields/runtime/sidecar-entangle.js";
+import { MAX_SIDECAR_ENTRY_BYTES } from "./verify-sidecar.js";
 
 /**
  * Crash-safe output write: write to a temp file in the same directory, then
@@ -217,7 +218,15 @@ function collectSidecarBindings(
   for (const rel of paths) {
     const abs = isAbsolute(rel) ? rel : join(base, rel);
     try {
-      if (!lstatUnlinkedPath(abs)?.isFile()) {
+      const state = lstatUnlinkedPath(abs);
+      if (!state?.isFile()) {
+        skipped.push(rel);
+        continue;
+      }
+      // Mirror the offline-verify ceiling: never bind a sidecar so large the
+      // verifier would refuse to read it back, or protect would plant a binding
+      // its own verify pass then rejects (write/read symmetry).
+      if (state.size > MAX_SIDECAR_ENTRY_BYTES) {
         skipped.push(rel);
         continue;
       }
