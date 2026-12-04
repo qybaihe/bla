@@ -1,8 +1,22 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { auditTarget } from "../src/engine/auditor.js";
+
+// A permission error cannot be produced portably (chmod 000 is ignored on Windows
+// and by root), so inject one read failure for a single path and pass everything
+// else through to the real filesystem.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = ((path: Parameters<typeof actual.readFileSync>[0], ...rest: unknown[]) => {
+    if (String(path).endsWith("locked.js")) {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    }
+    return (actual.readFileSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.readFileSync;
+  return { ...actual, readFileSync };
+});
 
 const tempDirs: string[] = [];
 
@@ -27,6 +41,19 @@ describe("directory audit completeness", () => {
 
     expect(report.unreadableFiles).toEqual(["broken.asar"]);
     expect(report.reaSimulation.parseStatus).toBe("partial");
+  });
+
+  it("names a JavaScript file it could not read instead of failing the whole audit", () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "app.js"), "export const answer = 42;\n", "utf8");
+    writeFileSync(join(dir, "locked.js"), "export const secret = 7;\n", "utf8");
+
+    const report = auditTarget(dir);
+
+    expect(report.unreadableFiles).toEqual(["locked.js"]);
+    expect(report.reaSimulation.parseStatus).toBe("partial");
+    // The readable sibling was still read and counted.
+    expect(report.byteSize).toBeGreaterThan(0);
   });
 
   it("still reports complete when every nested artifact was audited", () => {

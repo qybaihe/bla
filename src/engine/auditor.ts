@@ -671,7 +671,13 @@ function auditTargetUncached(targetPath: string): AuditReport {
     let chaff = 0;
 
     for (const f of filesToScan) {
-      const content = readFileSync(f);
+      let content: Buffer;
+      try {
+        content = readFileSync(f);
+      } catch {
+        unreadableFiles.push(relative(absPath, f).split(sep).join("/"));
+        continue;
+      }
       byteSize += content.length;
       hash.update(content);
       const fileLabel = relative(absPath, f).split(sep).join("/");
