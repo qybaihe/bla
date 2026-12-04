@@ -547,8 +547,8 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
       }
 
       if (readRes.status === "invalid_entry" && !options.force) {
-        const prevManifestRecord = updatedManifestClients[client.id];
-        if (!prevManifestRecord) {
+        // A previous installation does not prove ownership of a replaced entry.
+        if (!readRes.entry) {
           anyError = true;
           completedActions.push({
             clientId: client.id,
@@ -572,7 +572,7 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
         }
       }
 
-      if (readRes.status === "valid" && readRes.entry && !options.force) {
+      if (readRes.entry && !options.force) {
         const prevManifestRecord = updatedManifestClients[client.id];
         const entryHash = hashMcpEntry(readRes.entry);
         const ownedByManifest = prevManifestRecord?.writtenEntryHash === entryHash;
@@ -880,7 +880,7 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
       const readRes = adapter.readServer(rawConfig, BLA_IDENTITY.mcpServerName);
       if (readRes.status === "malformed") {
         conflictReason = readRes.error ?? `Malformed configuration at '${client.configPath}'; refusing to modify`;
-      } else if (readRes.status === "invalid_entry" && !manifestRecord && !options.force) {
+      } else if (readRes.status === "invalid_entry" && !readRes.entry && !options.force) {
         conflictReason = readRes.error ??
           `Invalid non-BLA entry '${BLA_IDENTITY.mcpServerName}' in '${client.configPath}'; refusing to remove`;
       } else if (readRes.entry && !options.force &&
