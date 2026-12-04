@@ -1,5 +1,5 @@
 import { BLA_IDENTITY } from "../identity.js";
-import { initBlaConfig, loadBlaConfig } from "../core/config.js";
+import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
 import { detectArtifactFormat } from "../core/detector.js";
@@ -971,6 +971,11 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
         overwrite: {
           type: "boolean",
           description: "Overwrite an existing bla.config.json if present",
+        },
+        confirm_overwrite: {
+          type: "boolean",
+          description:
+            "Explicit write-confirmation boundary. Required (true) when this call would create or replace an existing bla.config.json; without it the call is refused with a confirmation_required receipt listing the path. Default false.",
         },
       },
       required: ["directory"],
@@ -3078,10 +3083,24 @@ export async function handleMcpRequest(
             ...(maxTotalBytes !== undefined ? { maxTotalBytes } : {}),
           });
         } else if (name === "bla_init") {
-          payload = handlers.initBlaConfig(
-            args.directory as string,
-            Boolean(args.overwrite),
-          );
+          const initDir =
+            typeof args.directory === "string" && args.directory.trim().length > 0
+              ? (args.directory as string)
+              : process.cwd();
+          const configPath = joinPath(resolvePath(initDir), "bla.config.json");
+          // Gate only the writes initBlaConfig would actually perform, so a
+          // no-op call on a config with a usable seed stays confirmation-free.
+          const wouldWrite = wouldInitBlaConfigWrite(initDir, args.overwrite === true);
+          const clobbered = wouldWrite && existsSync(configPath) ? [configPath] : [];
+          if (clobbered.length > 0 && !confirmed) {
+            refused = true;
+            payload = confirmationRequiredPayload(name, clobbered);
+          } else {
+            const report = handlers.initBlaConfig(initDir, Boolean(args.overwrite));
+            payload = wouldWrite
+              ? { ...report, writeReceipt: writeReceipt([configPath], clobbered, confirmed) }
+              : report;
+          }
         } else if (name === "bla_weave_plan") {
           payload = buildWeavePlan(args.path as string, {
             ...(typeof args.max_targets === "number"

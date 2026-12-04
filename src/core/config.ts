@@ -383,3 +383,34 @@ export function initBlaConfig(
     config,
   };
 }
+
+/**
+ * Would `initBlaConfig` write `bla.config.json` for this directory? Mirrors the
+ * exact write decision so a caller (the MCP `bla_init` tool) can ask for
+ * confirmation only when a file is actually going to be created or replaced.
+ * A fresh directory (create), an explicit `overwrite`, or a config whose seed is
+ * unusable (the mandatory seed-repair write) all count; a readable config with a
+ * usable seed does not.
+ */
+export function wouldInitBlaConfigWrite(
+  targetDir: string = process.cwd(),
+  overwrite = false,
+): boolean {
+  const configPath = join(resolve(targetDir), "bla.config.json");
+  let stats: Stats | undefined;
+  try {
+    stats = configFileStats(configPath);
+  } catch {
+    // A symlinked / non-regular config makes initBlaConfig throw before writing.
+    return false;
+  }
+  if (!stats) return true;
+  if (overwrite) return true;
+  try {
+    const existing = readConfigFile(configPath, stats);
+    return !isUsableSeed({ ...DEFAULT_BLA_CONFIG, ...existing }.seed);
+  } catch {
+    // An invalid config makes initBlaConfig throw instead of writing.
+    return false;
+  }
+}
