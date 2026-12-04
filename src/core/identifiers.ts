@@ -236,19 +236,20 @@ export function realisticIdentifier(
   const noun = prng.pick(NOUNS);
   const adj = prng.pick(ADJECTIVES);
   // A hint leads the name in the camel / pascal styles, and callers derive it
-  // from customer identifiers such as `$1`, `_0x1f` or `π2`. Whatever is left
-  // after stripping must not start with a digit, or the result is not an
-  // identifier at all; an emptied hint falls back to the vocabulary.
-  const hint = (options.hint
+  // from customer identifiers such as `$1`, `_0x1f` or `π2`. Strip the marker
+  // stems themselves (not just `_bla`): `privateCamel` prepends `_` and `snake`
+  // both splits camelCase and joins with `_`, so a hint like `blank` or `myBla`
+  // would otherwise synthesize `_bla` after sanitization. Reject leading digits
+  // after stripping so `bla123` cannot leave an invalid `123…` identifier; an
+  // emptied hint falls back to the vocabulary.
+  const hint = options.hint
     ? options.hint
         .replace(/[^A-Za-z0-9_]/g, "")
+        .replace(/bla/gi, "")
+        .replace(/00_aaa/gi, "")
         .replace(/^[0-9]+/, "")
         .slice(0, 24)
-    : "")
-    // Customer-derived hints can carry marker-like substrings (`_bla…`). Strip
-    // them so the emitted identifier never matches the anti-deblinding set.
-    .replace(/_bla/gi, "")
-    .replace(/\$00_AAA/g, "");
+    : "";
 
   // Fail closed if a future vocabulary change ever reintroduces a greppable
   // marker the anti-deblinding catalog keys on. Hints are sanitized above, so
