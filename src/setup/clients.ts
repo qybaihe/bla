@@ -375,6 +375,15 @@ interface ParsedTomlSectionRange {
   readonly assignments: ReadonlyMap<string, string>;
 }
 
+/** TOML numbers may contain digit separators, non-decimal bases and special floats. */
+function isTomlNumber(value: string): boolean {
+  return /^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(value) ||
+    /^0x[\dA-Fa-f](?:_?[\dA-Fa-f])*$/.test(value) ||
+    /^0o[0-7](?:_?[0-7])*$/.test(value) ||
+    /^0b[01](?:_?[01])*$/.test(value) ||
+    /^[+-]?(?:inf|nan)$/.test(value);
+}
+
 function inspectCodexTomlDocument(
   rawToml: string,
 ):
@@ -607,7 +616,7 @@ function inspectCodexTomlDocument(
     } else if (
       val !== "true" &&
       val !== "false" &&
-      !/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(val) &&
+      !isTomlNumber(val) &&
       !/^\d{4}-\d{2}-\d{2}/.test(val)
     ) {
       return { ok: false, error: `Invalid TOML literal '${val}' for key '${key}' at line ${idx + 1}` };
