@@ -70,6 +70,13 @@ export interface AsarValidationOptions {
 const ASAR_BLOCK_SIZE = 4 * 1024 * 1024;
 const MAX_ASAR_DIRECTORY_DEPTH = 64;
 const MAX_ASAR_SHARED_PAYLOAD_ALLOWANCE = 64 * 1024 * 1024;
+/**
+ * The header is a JSON directory tree, not a data channel. Its size is read
+ * straight from the archive, so without a ceiling a crafted (or corrupt)
+ * `jsonStringSize` forces a full-size string allocation plus a parse before any
+ * node validation runs. Real headers stay well under this.
+ */
+const MAX_ASAR_HEADER_JSON_BYTES = 32 * 1024 * 1024;
 const ALLOWED_NODE_KEYS = new Set([
   "files",
   "link",
@@ -237,6 +244,12 @@ export function unpackAsarBuffer(
     dataOffsetBase > asarBytes.length
   ) {
     throw new UnsupportedAsarError("Invalid ASAR archive: header exceeds buffer bounds");
+  }
+  if (jsonStringSize > MAX_ASAR_HEADER_JSON_BYTES) {
+    throw new UnsupportedAsarError(
+      `Invalid ASAR archive: header JSON is ${jsonStringSize} bytes, above the ` +
+        `${MAX_ASAR_HEADER_JSON_BYTES}-byte limit; refusing to parse it`,
+    );
   }
 
   const headerJson = asarBytes.subarray(16, 16 + jsonStringSize).toString("utf8");
