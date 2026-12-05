@@ -156,7 +156,7 @@ describe("version and public-claim drift", () => {
     expect(missing, `undocumented MCP tools: ${missing.join(", ")}`).toEqual([]);
   });
 
-  it("keeps the landing page task-first and explicit about its limits", () => {
+  it("keeps quick start ahead of detailed evidence and explicit about its limits", () => {
     const readme = read("README.md");
     expect(readme.indexOf("## Quick start")).toBeLessThan(
       readme.indexOf("## Empirical results vs. real REA"),
@@ -166,6 +166,20 @@ describe("version and public-claim drift", () => {
     expect(readme).toContain("Use `harden` or `defend` after the build for WebAssembly");
     expect(readme).toContain("[contributing guide](CONTRIBUTING.md)");
     expect(readme).not.toContain("shield `.wasm` assets automatically at bundle time");
+  });
+
+  it("keeps the centered hero, showcase graphic, and comparison table ahead of quick start", () => {
+    const readme = read("README.md");
+    const quickStart = readme.indexOf("## Quick start");
+    const hero = readme.slice(0, quickStart);
+    expect(readme.startsWith('<div align="center">')).toBe(true);
+    expect(hero).toContain('<img src="docs/assets/logo.png" alt="BLA Shield" width="88" />');
+    expect(hero).toContain("Poison → Exhaust → Hallucinate.");
+    expect(hero).toContain('src="docs/assets/bla-vs-rea-showcase.svg"');
+    expect(hero).toContain("Illustrative internal cost model");
+    expect(hero).toContain("GitHub_Trending");
+    expect(hero.match(/<td width="33%" valign="top">/g)).toHaveLength(3);
+    expect(readme.match(/bla-vs-rea-showcase\.svg/g)).toHaveLength(1);
   });
 
   it("keeps README quick-start npx pins on the package version", () => {
