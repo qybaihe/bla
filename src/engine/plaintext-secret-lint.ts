@@ -21,7 +21,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../core/types.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
@@ -35,7 +35,8 @@ export type PlaintextSecretFindingId =
   | "plaintext-pem-header"
   | "plaintext-b64-or-hex"
   | "plaintext-derive-keyname"
-  | "plaintext-scan-truncated";
+  | "plaintext-scan-truncated"
+  | "plaintext-walk-truncated";
 
 export type PlaintextSecretSeverity = "warning" | "error";
 
@@ -686,6 +687,7 @@ function severityFor(id: PlaintextSecretFindingId): PlaintextSecretSeverity {
   switch (id) {
     case "plaintext-url-endpoint":
     case "plaintext-scan-truncated":
+    case "plaintext-walk-truncated":
       return "warning";
     default:
       return "error";
@@ -775,21 +777,42 @@ export function lintPlaintextSecretsFile(
   });
 }
 
-function walkTargets(root: string, depth: number, out: string[], scanAllFiles: boolean): void {
-  if (depth > MAX_WALK_DEPTH || out.length >= MAX_FILES) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+function walkTargets(
+  root: string,
+  depth: number,
+  out: string[],
+  scanAllFiles: boolean,
+  notes: string[],
+): void {
+  if (depth > MAX_WALK_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${root}`);
+    return;
+  }
+  if (out.length >= MAX_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_FILES})`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(root, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot list ${root}: ${(error as Error).message}`);
     return;
   }
   for (const ent of entries) {
-    if (out.length >= MAX_FILES) return;
+    if (out.length >= MAX_FILES) {
+      noteOnce(notes, `walk stopped at the file limit (${MAX_FILES})`);
+      return;
+    }
     if (ent.name.startsWith(".") && ent.name !== ".fixture") continue;
     const full = join(root, ent.name);
     if (ent.isDirectory()) {
       if (SKIP_DIR_NAMES.has(ent.name)) continue;
-      walkTargets(full, depth + 1, out, scanAllFiles);
+      walkTargets(full, depth + 1, out, scanAllFiles, notes);
     } else if (ent.isFile()) {
       if (
         /\.d\.ts$/i.test(ent.name) ||
@@ -812,6 +835,36 @@ function walkTargets(root: string, depth: number, out: string[], scanAllFiles: b
   }
 }
 
+/**
+ * The discovery layer can stop at its walk caps or fail to read a candidate.
+ * The per-file lint reports its own character window, but an inventory that was
+ * cut short must not look like a clean scan, so the cut-offs are surfaced as
+ * their own report entry (same contract as `plaintext-scan-truncated`).
+ */
+function buildWalkHonestyReport(root: string, notes: readonly string[]): PlaintextSecretReport {
+  return {
+    schema: PLAINTEXT_SECRET_SCHEMA,
+    path: root,
+    sha256Prefix: "",
+    findings: [
+      {
+        id: "plaintext-walk-truncated",
+        severity: "warning",
+        summary:
+          `Plaintext-secret discovery did not inspect every candidate under ${root}; ` +
+          "the inventory is incomplete, so an empty result is not a clean scan.",
+        evidence: notes.join("; ").slice(0, 400),
+        literal: "",
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      `WARNING: plaintext-secret discovery is incomplete (${notes.length} cut-off(s)); ` +
+      "raise the walk limits or scan the remaining files directly before treating the artifact as clean.",
+  };
+}
+
 export function discoverAndLintPlaintextSecrets(
   directory: string,
   options: {
@@ -828,15 +881,17 @@ export function discoverAndLintPlaintextSecrets(
     return [lintPlaintextSecretsFile(abs, options)];
   }
   const files: string[] = [];
-  walkTargets(abs, 0, files, options.scanAllFiles === true);
+  const notes: string[] = [];
+  walkTargets(abs, 0, files, options.scanAllFiles === true, notes);
   // Hardened output is decoys by design; lint what it was built from.
   for (const f of withoutKnownBlaOutputs(files)) {
     try {
       reports.push(lintPlaintextSecretsFile(f, options));
-    } catch {
-      /* skip unreadable */
+    } catch (error) {
+      noteOnce(notes, `cannot read ${relative(abs, f) || f}: ${(error as Error).message}`);
     }
   }
+  if (notes.length > 0) reports.push(buildWalkHonestyReport(abs, notes));
   return reports;
 }
 

@@ -13,7 +13,7 @@
 
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -26,7 +26,8 @@ export type LaneIndependenceFindingId =
   | "per-byte-wasm-lane-oracle"
   | "chained-per-index-compare"
   | "split-segment-lane-compare"
-  | "lane-scan-truncated";
+  | "lane-scan-truncated"
+  | "lane-walk-truncated";
 
 export type LaneIndependenceSeverity = "error" | "warning";
 
@@ -479,17 +480,63 @@ const SKIP_DIR_NAMES = new Set([
 ]);
 
 const JS_EXT = /\.(?:[cm]?[jt]s|tsx?)$/i;
-const MAX_JS_FILES = 64;
+/** Candidate-file cap for the discovery walk; past it the inventory is named, not hidden. */
+export const MAX_JS_FILES = 64;
 const MAX_WALK_DEPTH = 8;
 
-function walkJsGateCandidates(dir: string): string[] {
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+function walkJsGateCandidates(dir: string, notes: string[]): string[] {
   return walkBounded(dir, {
     maxDepth: MAX_WALK_DEPTH,
     maxFiles: MAX_JS_FILES,
     skipDirs: SKIP_DIR_NAMES,
     skipHiddenDirs: true,
     accept: (_full, name) => JS_EXT.test(name),
+    onError: (path, error) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      noteOnce(
+        notes,
+        code === "EMAXDEPTH"
+          ? `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${path}`
+          : `cannot read ${path}: ${error.message}`,
+      );
+    },
   });
+}
+
+/**
+ * The discovery layer can stop at its walk caps or fail to lint a candidate.
+ * A per-file report already names its own character window; an inventory that
+ * was cut short must not look like a clean scan, so it gets its own entry.
+ */
+function buildWalkHonestyReport(
+  root: string,
+  notes: readonly string[],
+): LaneIndependenceReport & { readonly path: string } {
+  return {
+    schema: LANE_INDEPENDENCE_SCHEMA,
+    path: root,
+    findings: [
+      {
+        id: "lane-walk-truncated",
+        severity: "warning",
+        summary:
+          `Lane-independence discovery did not lint every JS/TS candidate under ${root}; ` +
+          "the inventory is incomplete, so an empty result is not a clean scan.",
+        evidence: notes.join("; ").slice(0, 400),
+      },
+    ],
+    looksLaneIndependent: false,
+    scannedChars: 0,
+    sourceChars: 0,
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: lane-independence discovery is incomplete (${notes.length} cut-off(s)); ` +
+      "raise the walk limits or lint the remaining files directly before treating the artifact as clean.",
+  };
 }
 
 /** File wrapper matching other packaging lints. */
@@ -520,6 +567,19 @@ export function discoverAndLintLaneIndependence(
     return [lintLaneIndependenceFile(abs)];
   }
   // Hardened output is decoys by design; lint what it was built from.
-  const candidates = withoutKnownBlaOutputs(walkJsGateCandidates(abs));
-  return candidates.map((p) => lintLaneIndependenceFile(p));
+  const notes: string[] = [];
+  const candidates = withoutKnownBlaOutputs(walkJsGateCandidates(abs, notes));
+  if (candidates.length >= MAX_JS_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+  }
+  const reports: Array<LaneIndependenceReport & { readonly path: string }> = [];
+  for (const p of candidates) {
+    try {
+      reports.push(lintLaneIndependenceFile(p));
+    } catch (error) {
+      noteOnce(notes, `cannot lint ${relative(abs, p) || p}: ${(error as Error).message}`);
+    }
+  }
+  if (notes.length > 0) reports.push(buildWalkHonestyReport(abs, notes));
+  return reports;
 }
