@@ -1,5 +1,5 @@
 import { parse } from "@babel/parser";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 
 export function parseNodeRuntimeJavaScript(
@@ -36,6 +36,13 @@ export function readNodePackageType(manifest: string): "module" | "commonjs" | u
 const PACKAGE_TYPE_SENSITIVE_EXTENSIONS: ReadonlySet<string> = new Set([".js", ".ts"]);
 
 /**
+ * A real `package.json` is small. The lookup walks up to the filesystem root, so
+ * a manifest above the project (or a hostile one inside it) is read through a
+ * size check rather than slurped whole; an oversize manifest counts as unreadable.
+ */
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+/**
  * Return the "type" of the nearest enclosing `package.json` for `filePath`,
  * following Node's lookup: the first `package.json` found walking up wins
  * (missing "type" means CommonJS). Returns `undefined` when no package.json
@@ -49,6 +56,7 @@ export function resolveNodePackageModuleType(
     const candidate = join(dir, "package.json");
     if (existsSync(candidate)) {
       try {
+        if (statSync(candidate).size > MAX_MANIFEST_BYTES) return undefined;
         return readNodePackageType(readFileSync(candidate, "utf8")) ?? "commonjs";
       } catch {
         return undefined;
