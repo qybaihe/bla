@@ -2235,10 +2235,30 @@ function hardenProjectCore(
       }
     }
     const relFromProject = relative(absDir, outputRoot);
-    const checkSegments =
-      !isAbsolute(relFromProject) && !relFromProject.startsWith("..")
-        ? relFromProject.split(/[\\/]+/).filter(Boolean)
-        : [basename(outputRoot)];
+    const insideProject =
+      relFromProject === "" ||
+      (!isAbsolute(relFromProject) && relFromProject !== ".." && !relFromProject.startsWith(`..${sep}`));
+    // The default output lives inside the project (or beside a single-file
+    // target), so an explicit outputDirectory must stay under the same root.
+    // Without this, an agent-driven bla_harden call can write hardened output,
+    // manifests and integrity-coverage files to any path the process can reach.
+    const containmentRoot =
+      existsSync(absDir) && statSync(absDir).isDirectory() ? absDir : dirname(absDir);
+    const relToContainment = relative(resolve(containmentRoot), outputRoot);
+    const contained =
+      relToContainment === "" ||
+      (!isAbsolute(relToContainment) &&
+        relToContainment !== ".." &&
+        !relToContainment.startsWith(`..${sep}`));
+    if (!contained && internal.buildOutputOnly !== true) {
+      throw new Error(
+        `Refusing to write hardened output outside the project: ${outputRoot} is not inside ${containmentRoot}. ` +
+          "Pass an outputDirectory under the project, or omit it to use the default.",
+      );
+    }
+    const checkSegments = insideProject
+      ? relFromProject.split(/[\\/]+/).filter(Boolean)
+      : [basename(outputRoot)];
     for (const seg of checkSegments) {
       if (seg === ".git" || seg === "node_modules" || seg === ".hg" || seg === ".svn") {
         throw new Error(`Refusing to use protected directory as output: ${outputRoot}`);
