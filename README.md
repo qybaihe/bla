@@ -1,81 +1,111 @@
-<p align="center">
-  <img src="docs/assets/logo.png" alt="BLA logo" width="72" />
-</p>
-
-# BLA: Blind LLM Agents
-
-BLA is an open-source Node.js CLI and MCP server for developers who ship proprietary logic in client-side artifacts. It adds seeded, format-specific decoys and structures that can make analysis by Reverse Engineer Anything (REA) slower, partial, or more expensive.
-
-**26 artifact formats · 31 MCP tools · 16 showcase benchmark targets.**
-
-[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.8.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
-[![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md)
-[![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage)
-[![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
-
-<details>
-<summary>Read this page in another language</summary>
+<div align="center">
 
 **English** · [简体中文](docs/readme/README_zh.md) · [繁體中文](docs/readme/README_zh-TW.md) · [日本語](docs/readme/README_ja.md) · [한국어](docs/readme/README_ko.md) · [Türkçe](docs/readme/README_tr.md) · [Русский](docs/readme/README_ru.md) · [Tiếng Việt](docs/readme/README_vi.md) · [ไทย](docs/readme/README_th.md) · [Deutsch](docs/readme/README_de.md) · [Español](docs/readme/README_es.md) · [Français](docs/readme/README_fr.md) · [Українська](docs/readme/README_uk.md) · [Polski](docs/readme/README_pl.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [العربية](docs/readme/README_ar.md) · [فارسی](docs/readme/README_fa.md) · [Bahasa Indonesia](docs/readme/README_id.md) · [Italiano](docs/readme/README_it.md) · [Ελληνικά](docs/readme/README_el.md) · [മലയാളം](docs/readme/README_ml.md) · [Roman Urdu](docs/readme/README_ur-Latn.md) · [Română](docs/readme/README_ro.md)
 
-</details>
+<br />
+
+<img src="docs/assets/logo.png" alt="BLA Shield" width="88" />
+
+# BLA: Blind LLM Agents
+
+### **Poison → Exhaust → Hallucinate. Make Reverse Engineering Bankrupt Again.**
+
+**The open-source Counter-REA Blue Defense MCP & CLI that protects your own software releases against AI reverse-engineering agents (`morluto/rea`, autonomous decompilers, and LLM recon pipelines) — benchmarked across 16 showcase benchmark targets.**
+
+[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.8.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents) [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569) [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md) [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage) [![Counter-REA](https://img.shields.io/badge/Counter--REA-Empirically_Verified-1d4ed8?style=for-the-badge)](#empirical-results-vs-real-rea) [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/323569" target="_blank" rel="noopener noreferrer">
+    <img src="docs/assets/bla-github-trending-badge.png" alt="GitHub Trending — #5 Repository Of The Day" width="270" height="54"/>
+  </a>
+</p>
+
+**[🌐 Official Website](https://bla.tools/) · [📖 Defense Guides](https://bla.tools/guides/) · [📊 Live Benchmarks](https://bla.tools/showcase/) · [🎯 CrackMe Arena](https://bla.tools/crackme/) · [🏢 Enterprise](https://bla.tools/enterprise/) · [⚖️ Disclaimer](DISCLAIMER.md)**
+
+[Quick Start](#quick-start) · [How It Works](#how-bla-works) · [Evidence & Limits](#evidence-and-limits) · [Empirical Results](#empirical-results-vs-real-rea) · [Format Coverage](#format-coverage) · [16-Target Benchmark](#benchmark-16-targets-internal-estimates) · [CrackMe Arena](#-red-vs-blue-crackme-arena) · [FAQ](#faq)
+
+</div>
+
+---
 
 > [!IMPORTANT]
-> Run BLA on software you own or are authorized to modify and distribute. BLA is a defensive tool, not a tool for attacking third-party software. Read the [legal and technical disclaimer](DISCLAIMER.md).
+> **Defensive Use Only:** Run BLA on software you own or are authorized to modify and distribute. BLA is a defensive tool, not a tool for attacking third-party software. Read the [legal and technical disclaimer](DISCLAIMER.md).
+> Always install from official sources: [qybaihe/bla](https://github.com/qybaihe/bla) or [`npm i bla-agents`](https://www.npmjs.com/package/bla-agents).
 
-## Decide if BLA fits your release
+<div align="center">
+<img src="docs/assets/bla-vs-rea-showcase.svg" alt="Side-by-side: REA on an unprotected artifact vs BLA-protected output (internal cost model)" width="1200" />
 
-Use BLA when valuable business logic must ship to a user-controlled device, you can test the hardened release, and you can accept larger artifacts plus some build or startup overhead.
+*Illustrative internal cost model, not a recorded agent session. See [Evidence and limits](#evidence-and-limits) for measured results and caveats.*
+</div>
 
-BLA raises analysis cost. It does not encrypt an application or guarantee secrecy from a determined analyst. Keep private API keys, signing keys, and master secrets on a server. Use code signing, authorization, and server-side validation where they belong.
+<br />
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🔴 Without BLA
+AI reverse-engineering agents (`REA` + coding agents) can unpack `.asar` archives, recover SourceMaps, trace IPC bridges, and inspect `.wasm` / `.sqlite` / `.safetensors` artifacts with default analyzer settings.
+
+</td>
+<td width="33%" valign="top">
+
+### 🛡️ With BLA (`bla harden .`)
+Format-specific shields target REA's default resource budgets (`primitive-candidates > 256`, `ASAR > 16 MiB`, `WASM > Wabt cap`, `SQLite virtual trap`) and follow realistic shadow state machines, projecting **105.6×–4,817.7× modeled token amplification** across the 16-target showcase (`token-estimator.ts`). Most of those budgets can be raised by the caller, so a plant may cost one retry — [what that means](#empirical-results-vs-real-rea).
+
+</td>
+<td width="33%" valign="top">
+
+### ⚡ Fixture-Checked by Design
+Exhaustion graphs and decoy payloads sit behind $O(1)$ number-theoretic opaque predicates ($7x^2 - 1 \neq y^2 \pmod 7$) or inert format sections. **16/16 bundled benchmark targets** pass format-specific execution, query, or structural checks (`bla verify` checks Counter-REA structural gates; run your project's test suite for custom artifacts). It does not provide white-box cryptographic secrecy.
+
+</td>
+</tr>
+</table>
+
+---
 
 ## Quick start
 
 BLA requires Node.js `^22.23.4` or `>=24.0.0`. Build your project first.
 
-1. Preview the files BLA would process. This command writes nothing.
+### 1. One-Command CLI Hardening
+Point BLA at any project or release directory. It auto-discovers build outputs (`dist/`, `build/`, `.asar`, `.wasm`, `.sqlite`, `.safetensors`, native binaries, Python/C/Rust/Go) and runs **audit → protect → verify**:
 
 ```bash
+# 1. Preview the files BLA would process (writes nothing)
 npx -y bla-agents@3.8.0 harden . --dry-run
-```
 
-The default profile is `bankrupt`. Review the discovery list before writing output. Large trees may be paginated.
-
-2. Write hardened files to `.bla-hardened/`.
-
-```bash
+# 2. Write hardened files to a partial mirror in .bla-hardened/ — nothing ships yet
 npx -y bla-agents@3.8.0 harden .
-```
 
-This creates a partial mirror. It does not replace the build output. Review `overallSuccess`, failed artifacts, `outputSize`, exclusions, plaintext survivors, integrity coverage, and `nextSteps`.
-
-3. Promote the hardened files, test the release, and restore it if needed.
-
-```bash
+# 3. Ship it: replace recognized build output with the hardened files
 npx -y bla-agents@3.8.0 harden . --apply
-# Run your project's tests against the promoted build.
-# If the promoted build fails:
+
+# Undo: put the original build output back
 npx -y bla-agents@3.8.0 harden . --restore
 ```
 
-`--apply` overwrites recognized build-output files, not source files. BLA keeps originals outside the project. A structural verification pass does not replace your tests.
+The default profile is `bankrupt`. `harden` targets what your build produced and leaves the toolchain alone. `--apply` only overwrites recognized build-output files (never source) and keeps the originals outside the project. Review `overallSuccess`, failed artifacts, `outputSize`, exclusions, plaintext survivors, integrity coverage, and `nextSteps`, then run your project's own tests against the promoted build before releasing.
 
-### Register BLA with a coding agent
+### 2. Agent-Driven Closed-Loop Defense (MCP + Skill)
+Register BLA once with your coding agent, then verify the MCP handshake:
 
 ```bash
 npx -y bla-agents@3.8.0 setup
 npx -y bla-agents@3.8.0 doctor --verify-handshake
 ```
 
-Then ask the agent:
+Then simply prompt your coding agent:
 
 ```text
 Harden my own software against REA. Preview first, show size and coverage limits, ask before apply, and run my tests.
 ```
 
-The installed skill guides source review, packaging checks, artifact hardening, promotion, and testing. See the [installation guide](docs/installation.md) for supported clients and manual setup.
+Your host agent orchestrates BLA's MCP tools (`bla_weave_plan` → source-level logic weaving & string encryption → `bla_verify_weave` → `bla_harden` → `bla_verify`) and uses `nextSteps` to finish the loop: it asks before promoting hardened files over the build output (`apply`), then runs your tests. See the [installation guide](docs/installation.md) for supported clients and manual setup.
 
-### Protect JavaScript during bundling
+### 3. Build Bundler Plugin (Vite / Rollup / Webpack / esbuild)
+Protect JS chunks and replace emitted SourceMaps with VLQ v3 honey maps at bundle time:
 
 ```typescript
 import { defineConfig } from "vite";
@@ -93,6 +123,14 @@ export default defineConfig({
 ```
 
 The bundler plugins process JavaScript chunks and source maps. Use `harden` or `defend` after the build for WebAssembly and other artifact formats. See the [bundler and CI guide](docs/bundler-and-ci-integration.md).
+
+---
+
+## Decide if BLA fits your release
+
+Use BLA when valuable business logic must ship to a user-controlled device, you can test the hardened release, and you can accept larger artifacts plus some build or startup overhead.
+
+BLA raises analysis cost. It does not encrypt an application or guarantee secrecy from a determined analyst. Keep private API keys, signing keys, and master secrets on a server. Use code signing, authorization, and server-side validation where they belong.
 
 ## Evidence and limits
 
@@ -148,10 +186,6 @@ BLA publishes four distinct tiers of evaluation evidence so modeled projections 
 | **2. Black-box agent red team** | Independent coding agents given only hardened first-party artifacts (no source or secrets) | Static secret recovery, entitlement bypass, runtime-hook evasion, and automated layer stripping across 2 rounds | [Red-blue evaluation below](#tier-2-black-box-agent-red-blue-evaluation) · PR [#345](https://github.com/qybaihe/bla/pull/345) |
 | **3. Real shell-agent study** | Independent shell-enabled agent on BLA v3.6.0 ([issue #319](https://github.com/qybaihe/bla/issues/319)) | Actual agent input tokens and functional reconstruction rate | [Measured agent baseline](#tier-3-real-shell-agent-reconstruction-study) |
 | **4. Deterministic showcase & overhead** | `node dist/cli.js benchmark --json` + [`scripts/bench-harden.mjs`](scripts/bench-harden.mjs) | Per-target exposure drop, obligation growth, modeled REA cost, fixture checks, and build/runtime overhead | [16-target benchmark & overhead](#benchmark-16-targets-internal-estimates) |
-
-<img src="docs/assets/bla-vs-rea-showcase.svg" alt="Internal model comparing an unprotected artifact with BLA-protected output" width="1200" />
-
-*Illustrative internal model, not a recorded agent session. See the evidence tiers and limitations above.*
 
 > **How to read this:** “Empirically verified” means the live REA analyzer path returned the listed budget / capacity / redaction failure in this environment. It is **not** a claim about Ghidra/Frida/LLDB/Rizin/JADX sessions we did not run here, nor a claim of white-box cryptographic secrecy against a systematic human or agent attacker.
 
