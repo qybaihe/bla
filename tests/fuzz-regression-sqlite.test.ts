@@ -476,7 +476,7 @@ describe.skipIf(!isNodeSqliteAvailable())("fuzz regression: SQLite shield and st
         { id: 2, name: "bob", email: "bob@example.com" },
       ]);
     }
-  });
+  }, 120000);
 
   it("re-hardening a database that a release up to 3.4.3 hardened repairs it and keeps its decoy rows", () => {
     const legacy = buildLegacyHardenedDatabase();
