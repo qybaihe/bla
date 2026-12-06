@@ -330,7 +330,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   // A value flag's value must not be another flag: `bla protect app.js --output
   // --in-place` used to set the output path to the literal string `--in-place`.
-  // Only a separate `--`-prefixed token counts as a flag here; an explicit
+  // Separate long options and known short options cannot be values. An explicit
   // `--flag=--value` binds its value unambiguously, and negative numbers
   // (`--fail-under=-1`) keep their meaning for the range check.
   const readFlagValue = (flag: string): string | undefined => {
@@ -340,7 +340,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       argErrors.push(`${flag} requires a value`);
       return undefined;
     }
-    if (value.startsWith("--") && !equalsBoundValues.has(nextIndex)) {
+    if ((value.startsWith("--") || /^-[cfhovy]$/.test(value)) && !equalsBoundValues.has(nextIndex)) {
       argErrors.push(`${flag} requires a value; '${value}' is another flag`);
       return undefined;
     }
@@ -1169,11 +1169,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA lane-independence lint — ${resolve(target)}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA lane-independence lint — ${sanitizeTerminalText(resolve(target))}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1191,11 +1191,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA seal-commitment lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA seal-commitment lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1215,11 +1215,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA wasm-param-carrier lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA wasm-param-carrier lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary} @${f.offset}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)} @${f.offset}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1239,11 +1239,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA panel-derive ABI lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA panel-derive ABI lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1265,11 +1265,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA js-aes-unwrap lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA js-aes-unwrap lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1290,11 +1290,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA js-wasm-hydrate-dump lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA js-wasm-hydrate-dump lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1314,11 +1314,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA wasm-xor-mask-sidecar lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA wasm-xor-mask-sidecar lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1341,11 +1341,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`BLA wasm-seal-xor-known-plaintext lint — ${report.path}`);
-          console.log(report.oneLineAdvice);
+          console.log(`BLA wasm-seal-xor-known-plaintext lint — ${sanitizeTerminalText(report.path)}`);
+          console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
-            if (f.evidence) console.log(`    evidence: ${f.evidence}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
+            if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
             console.log("  (no findings)");
@@ -1452,7 +1452,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         registerBlaOutput(res.outputPath);
         if (parsed.json) console.log(JSON.stringify(res, null, 2));
         else console.log(formatProtectionResult(res));
-        return 0;
+        // `protectionSkipped` means the engine recorded that a shield did not do
+        // its work (e.g. an XML plist whose root is not a <dict>). Reporting
+        // success here lets `bla protect ... && publish` ship that artifact.
+        return res.protectionSkipped !== undefined ? 2 : 0;
       }
 
       case "verify": {
@@ -1554,9 +1557,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`${report.overallPassed ? "PASSED" : "FAILED"} (weaveScore: ${report.weaveScore}/100): ${report.summary}`);
+          console.log(`${report.overallPassed ? "PASSED" : "FAILED"} (weaveScore: ${report.weaveScore}/100): ${sanitizeTerminalText(report.summary)}`);
           for (const action of report.agentActions) {
-            console.log(`  - [${action.priority}] ${action.file} (${action.checkId}): ${action.instruction}`);
+            console.log(`  - [${action.priority}] ${sanitizeTerminalText(action.file)} (${action.checkId}): ${sanitizeTerminalText(action.instruction)}`);
           }
         }
         return report.overallPassed ? 0 : 2;

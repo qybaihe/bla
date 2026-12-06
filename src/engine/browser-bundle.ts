@@ -54,9 +54,16 @@ function readText(path: string): string | undefined {
   }
 }
 
-function stripQueryAndHash(ref: string): string {
+function referencePath(ref: string): string | undefined {
   const cut = ref.search(/[?#]/);
-  return cut === -1 ? ref : ref.slice(0, cut);
+  try {
+    // URL delimiters are removed before decoding so an encoded # or ? remains
+    // part of the filename rather than becoming a fragment or query.
+    return decodeURIComponent(cut === -1 ? ref : ref.slice(0, cut));
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -114,7 +121,9 @@ export function classifyBrowserBundles(
   };
   const markImports = (source: string, importer: string, reason: string): void => {
     for (const match of source.matchAll(RELATIVE_IMPORT_RE)) {
-      const target = resolve(dirname(importer), stripQueryAndHash(match[1]!));
+      const ref = referencePath(match[1]!);
+      if (ref === undefined) continue;
+      const target = resolve(dirname(importer), ref);
       for (const path of [target, `${target}.js`, `${target}.mjs`]) {
         if (byPath.has(path) && existsSync(path)) {
           mark(path, reason);
@@ -135,8 +144,8 @@ export function classifyBrowserBundles(
     for (const match of html.matchAll(HTML_SCRIPT_REF_RE)) {
       const raw = match.slice(1).find((group) => group !== undefined);
       if (raw === undefined) continue;
-      const ref = stripQueryAndHash(raw.trim());
-      if (ref.length === 0 || /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(ref) || /^data:/i.test(ref)) {
+      const ref = referencePath(raw.trim());
+      if (ref === undefined || ref.length === 0 || /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(ref) || /^data:/i.test(ref)) {
         continue;
       }
       // `/assets/app.js` is relative to the web root — taken to be the page's directory.
@@ -153,23 +162,28 @@ export function classifyBrowserBundles(
     }
   }
 
-  // 2. Everything a browser module imports is a browser module too.
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const source = readText(current);
-    if (source === undefined) continue;
-    markImports(source, current, `imported by ${basename(current)}, which a web page loads`);
-  }
+  const propagateImports = (context: string): void => {
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const source = readText(current);
+      if (source === undefined) continue;
+      markImports(source, current, `imported by ${basename(current)}, ${context}`);
+    }
+  };
 
-  // 3. Browser globals and nothing Node about it.
+  // 2. HTML evidence has precedence over the browser-global heuristic.
+  propagateImports("which a web page loads");
+
+  // 3. Browser globals also seed the dependency walk when HTML is unavailable.
   for (const candidate of scripts) {
     const path = resolve(candidate.path);
     if (verdicts.has(path)) continue;
     const source = readText(path);
     if (source === undefined) continue;
     if (BROWSER_GLOBAL_RE.test(source) && !NODE_MARKER_RE.test(source)) {
-      verdicts.set(path, "uses browser globals (document / window / navigator) and no Node API");
+      mark(path, "uses browser globals (document / window / navigator) and no Node API");
     }
   }
+  propagateImports("which runs in a browser");
   return verdicts;
 }

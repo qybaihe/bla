@@ -94,6 +94,8 @@ export interface PolymorphReport {
   readonly pairedFileCount: number;
   /** `true` when either walk hit `maxFiles`; the comparison is partial. */
   readonly truncated: boolean;
+  /** Walk or read failures that prevented a complete comparison. */
+  readonly scanErrors?: readonly string[];
   readonly onlyInA: readonly string[];
   readonly onlyInB: readonly string[];
   readonly files: readonly FilePairMetric[];
@@ -104,10 +106,12 @@ export interface PolymorphReport {
 /** Comparable files inspected per side before the walk is reported as partial. */
 export const DEFAULT_MAX_PAIR_FILES = 4096;
 
-function walkFiles(root: string, maxFiles: number, maxDepth = 8): string[] {
+function walkFiles(root: string, maxFiles: number, scanErrors: string[], maxDepth = 8): string[] {
   return walkBounded(resolve(root), {
     maxDepth,
     maxFiles,
+    sortEntries: true,
+    onError: (path, error) => scanErrors.push(`${path}: ${error.message}`),
     skipDirs: SKIP_DIR_NAMES,
     skipHiddenDirs: true,
     descendAtMaxDepth: false,
@@ -357,18 +361,28 @@ export function comparePolymorphArtifacts(
   }
 
   const maxFiles = options.maxFiles ?? DEFAULT_MAX_PAIR_FILES;
-  const filesA = walkFiles(dirA, maxFiles);
-  const filesB = walkFiles(dirB, maxFiles);
-  const truncated = filesA.length >= maxFiles || filesB.length >= maxFiles;
+  const scanErrors: string[] = [];
+  // One lookahead entry distinguishes a complete inventory at the cap from
+  // an inventory whose remaining files were never inspected.
+  const walkedA = walkFiles(dirA, maxFiles + 1, scanErrors);
+  const walkedB = walkFiles(dirB, maxFiles + 1, scanErrors);
+  const filesA = walkedA.slice(0, maxFiles);
+  const filesB = walkedB.slice(0, maxFiles);
   const mapA = new Map(filesA.map((f) => [relKey(dirA, f), f]));
   const mapB = new Map(filesB.map((f) => [relKey(dirB, f), f]));
   const onlyInA = [...mapA.keys()].filter((k) => !mapB.has(k)).sort();
   const onlyInB = [...mapB.keys()].filter((k) => !mapA.has(k)).sort();
   const shared = [...mapA.keys()].filter((k) => mapB.has(k)).sort();
 
-  const files = shared.map((rel) =>
-    comparePair(rel, mapA.get(rel)!, mapB.get(rel)!),
-  );
+  const files: FilePairMetric[] = [];
+  for (const rel of shared) {
+    try {
+      files.push(comparePair(rel, mapA.get(rel)!, mapB.get(rel)!));
+    } catch (error) {
+      scanErrors.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const truncated = walkedA.length > maxFiles || walkedB.length > maxFiles || scanErrors.length > 0;
 
   // Unpaired files contribute full drift (structure not shared).
   const unpairedPenalty =
@@ -382,19 +396,20 @@ export function comparePolymorphArtifacts(
 
   const baseDrift = aggregateDrift(files);
   const driftScore = Math.min(1, baseDrift * 0.85 + unpairedPenalty * 0.15);
-  const reproducible = driftScore < sameThreshold && onlyInA.length === 0 && onlyInB.length === 0;
-  const polymorphic = driftScore >= differentThreshold;
+  const reproducible = !truncated && driftScore < sameThreshold && onlyInA.length === 0 && onlyInB.length === 0;
+  const polymorphic = !truncated && driftScore >= differentThreshold;
 
   let status: PolymorphReport["status"] = "ok";
   if (expect === "same" && !reproducible) status = "fail";
   if (expect === "different" && !polymorphic) status = "fail";
+  if (truncated) status = "error";
 
   const summary =
     `driftScore=${driftScore.toFixed(4)} paired=${files.length} ` +
     `onlyA=${onlyInA.length} onlyB=${onlyInB.length} ` +
     `reproducible=${reproducible} polymorphic=${polymorphic}` +
     (truncated
-      ? ` truncated=true (compared at most ${maxFiles} files per side; the rest were not inspected)`
+      ? ` truncated=true (comparison incomplete; at most ${maxFiles} files per side inspected; ${scanErrors.length} scan error(s))`
       : "");
 
   return {
@@ -408,6 +423,7 @@ export function comparePolymorphArtifacts(
     polymorphic,
     pairedFileCount: files.length,
     truncated,
+    ...(scanErrors.length > 0 ? { scanErrors } : {}),
     onlyInA,
     onlyInB,
     files,

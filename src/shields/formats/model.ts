@@ -44,6 +44,22 @@ const DTYPE_BYTES: Readonly<Record<string, number>> = Object.freeze({
   I32: 4, U32: 4, F32: 4, I64: 8, U64: 8, F64: 8,
 });
 
+/**
+ * True when the next non-whitespace character after `at` is a `:` — i.e. the
+ * preceding string token was a JSON key. `text.slice(at).trimStart().startsWith(":")`
+ * does the same thing, but allocates and trims the whole remaining header for
+ * every string token, which is quadratic on the 100 MB header this parser admits.
+ * Only JSON whitespace can appear here: `JSON.parse` already accepted the text.
+ */
+function nextNonSpaceIsColon(text: string, at: number): boolean {
+  for (let i = at; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) continue;
+    return code === 0x3a;
+  }
+  return false;
+}
+
 /** Structural validation only: this does not run model inference. */
 export function validateSafetensorsBuffer(bytes: Buffer): {
   header: Record<string, unknown>; tensorData: Buffer;
@@ -81,7 +97,7 @@ export function validateSafetensorsBuffer(bytes: Buffer): {
         if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(decoded)) {
           fail("invalid Unicode string");
         }
-        if (text.slice(token.index! + value.length).trimStart().startsWith(":")) {
+        if (nextNonSpaceIsColon(text, token.index! + value.length)) {
           const keys = stack.at(-1);
           if (keys?.has(decoded)) fail("duplicate JSON field");
           keys?.add(decoded);

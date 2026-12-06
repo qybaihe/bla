@@ -717,9 +717,9 @@ describe("v1.6.0 Cross-Platform Windows SARIF & CrackMe v5.2 Anti-Virtualization
     const locs = sarif.runs[0]!.results.map(
       (r) => r.locations[0]!.physicalLocation,
     );
-    expect(locs[0]!.artifactLocation.uri).toBe("C:/Users/runner/project/dist/main.js");
+    expect(locs[0]!.artifactLocation.uri).toBe("file:///C:/Users/runner/project/dist/main.js");
     expect(locs[0]!.region?.startLine).toBe(42);
-    expect(locs[1]!.artifactLocation.uri).toBe("D:/artifacts/preload.cjs");
+    expect(locs[1]!.artifactLocation.uri).toBe("file:///D:/artifacts/preload.cjs");
     expect(locs[1]!.region).toBeUndefined();
     expect(locs[2]!.artifactLocation.uri).toBe("dist/assets/app.js.map");
   });

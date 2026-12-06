@@ -7,7 +7,8 @@ export type ReleaseHygieneLeakKind =
   | "leaked-solution-or-writeup"
   | "leaked-dotenv-secrets"
   | "leaked-private-key"
-  | "leaked-debug-symbols";
+  | "leaked-debug-symbols"
+  | "release-hygiene-scan-truncated";
 
 export interface ReleaseHygieneFinding {
   readonly kind: ReleaseHygieneLeakKind;
@@ -48,15 +49,25 @@ const PRIVATE_KEY_EXACT_NAMES: ReadonlySet<string> = new Set([
 
 const DOTENV_TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];
 
-function readBoundedHeadUtf8(filePath: string, maxBytes = 4096): string {
+// A real .env is tiny; this cap is only here so a hostile multi-gigabyte .env
+// cannot make the scanner allocate without bound. Any file past the cap is
+// reported as a truncated scan rather than silently read as "clean".
+const DOTENV_SCAN_MAX_BYTES = 256 * 1024;
+
+function readBoundedHead(
+  filePath: string,
+  maxBytes: number,
+): { readonly text: string; readonly truncated: boolean } {
   let fd: number | undefined;
   try {
+    const size = statSync(filePath).size;
+    const toRead = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(toRead);
     fd = openSync(filePath, "r");
-    const buf = Buffer.alloc(maxBytes);
-    const n = readSync(fd, buf, 0, maxBytes, 0);
-    return buf.subarray(0, n).toString("utf8");
+    const n = readSync(fd, buf, 0, toRead, 0);
+    return { text: buf.subarray(0, n).toString("utf8"), truncated: size > maxBytes };
   } catch {
-    return "";
+    return { text: "", truncated: false };
   } finally {
     if (fd !== undefined) {
       try {
@@ -66,6 +77,10 @@ function readBoundedHeadUtf8(filePath: string, maxBytes = 4096): string {
       }
     }
   }
+}
+
+function readBoundedHeadUtf8(filePath: string, maxBytes = 4096): string {
+  return readBoundedHead(filePath, maxBytes).text;
 }
 
 export function intensityEnforcesReleaseHygieneRefusal(
@@ -78,7 +93,10 @@ export function releaseHygieneRefuseMessage(
   report: ReleaseHygieneFileReport,
   filePath = report.path,
 ): string {
-  const kinds = report.findings.map((f) => f.kind).join(", ");
+  const kinds = report.findings
+    .filter((f) => f.kind !== "release-hygiene-scan-truncated")
+    .map((f) => f.kind)
+    .join(", ");
   return (
     `Refusing bankrupt/maximum harden on leaked release environment artifact ${filePath} (${kinds}). ` +
     `Autonomous RE agents routinely bypass binary obfuscation by reading residual SOLUTION/writeup notes, ` +
@@ -107,11 +125,17 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     (lower.startsWith(".env.") &&
       !DOTENV_TEMPLATE_SUFFIXES.some((sfx) => lower.endsWith(sfx)))
   ) {
-    const head = readBoundedHeadUtf8(abs, 4096);
-    if (/(?:^|\r?\n)\s*[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(head)) {
+    const { text, truncated } = readBoundedHead(abs, DOTENV_SCAN_MAX_BYTES);
+    if (/(?:^|\r?\n)\s*[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(text)) {
       findings.push({
         kind: "leaked-dotenv-secrets",
         summary: `Dotenv file "${name}" contains populated secret/key/token assignments inside the target directory`,
+      });
+    }
+    if (truncated) {
+      findings.push({
+        kind: "release-hygiene-scan-truncated",
+        summary: `Dotenv file "${name}" is larger than ${DOTENV_SCAN_MAX_BYTES} bytes, so only the first ${DOTENV_SCAN_MAX_BYTES} bytes were scanned for secret assignments; a later assignment could go unreported`,
       });
     }
   }
@@ -142,10 +166,16 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     });
   }
 
-  const shouldRefuseBankrupt = findings.length > 0;
+  const leakKinds = findings
+    .filter((f) => f.kind !== "release-hygiene-scan-truncated")
+    .map((f) => f.kind);
+  const scanTruncated = findings.some((f) => f.kind === "release-hygiene-scan-truncated");
+  const shouldRefuseBankrupt = leakKinds.length > 0;
   const oneLineAdvice = shouldRefuseBankrupt
-    ? `Remove leaked release-environment artifact "${name}" (${findings.map((f) => f.kind).join(", ")}) from the shipping tree before hardening.`
-    : "No release-hygiene leaks detected.";
+    ? `Remove leaked release-environment artifact "${name}" (${leakKinds.join(", ")}) from the shipping tree before hardening.`
+    : scanTruncated
+      ? `Dotenv file "${name}" exceeded the ${DOTENV_SCAN_MAX_BYTES}-byte scan window; inspect it by hand before release.`
+      : "No release-hygiene leaks detected.";
 
   return {
     path: abs,

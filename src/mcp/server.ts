@@ -2974,6 +2974,10 @@ export async function handleMcpRequest(
                 : runProtect(handlers, args, recordOutput),
             ) as Record<string, unknown>;
             if (name === "bla_defend" && report.overallSuccess === false) refused = true;
+            // A recorded skip is not a success either: `ProtectionResult` carries
+            // `protectionSkipped` when a shield refused to touch the artifact, and
+            // an agent that sees `isError: false` would build on it.
+            if (name === "bla_protect" && report.protectionSkipped !== undefined) refused = true;
             // A later bla_harden / bla_lint must recognise every file BLA wrote,
             // not just the primary output, as hardened output.
             for (const path of written) registerBlaOutput(path);

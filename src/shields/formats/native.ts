@@ -4,6 +4,7 @@ import {
 } from "./bun-standalone.js";
 import { deflateSync } from "node:zlib";
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
+import { hasManagedClrMetadata } from "../../core/detector.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ArtifactFormat, ProtectionIntensity } from "../../core/types.js";
 import {
@@ -2033,6 +2034,15 @@ export function protectNativeBinary(
     workingInput.length >= 2 &&
     workingInput[0] === 0x4d &&
     workingInput[1] === 0x5a;
+  // The detector routes managed assemblies to the .NET shield, but
+  // protectNativeBinary is exported, and injecting a `.enclave` decoy section
+  // into a CLR image corrupts an assembly the caller is told was hardened.
+  if (isPeMagic && hasManagedClrMetadata(workingInput)) {
+    throw new InvalidNativeBinaryError(
+      "Refusing to harden a managed CLR assembly with the native PE shield: " +
+        'the image carries a CLR runtime header, so use the .NET managed shield (format "dotnet-managed") instead.',
+    );
+  }
   const peHeaderInfo = isPeMagic ? inspectPeHeaderForDecoys(workingInput) : undefined;
 
   let elfAddressContext: ChaffAddressContext | undefined;

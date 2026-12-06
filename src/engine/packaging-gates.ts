@@ -87,7 +87,7 @@ import {
   type ReleaseHygieneFileReport,
 } from "./release-hygiene-lint.js";
 import { BLA_IDENTITY } from "../identity.js";
-import type { SarifLog } from "../core/sarif.js";
+import { sarifArtifactUri, type SarifLog } from "../core/sarif.js";
 
 export const PACKAGING_GATES_SCHEMA = "bla-packaging-gates/v1" as const;
 
@@ -1127,7 +1127,7 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
       locations: [
         {
           physicalLocation: {
-            artifactLocation: { uri: sanitizeTerminalText(f.relativePath.replace(/\\/g, "/")) },
+            artifactLocation: { uri: sarifArtifactUri(f.relativePath) },
           },
         },
       ],

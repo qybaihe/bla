@@ -212,7 +212,8 @@ const CLIENT_ID_ALIASES: Readonly<Record<string, SupportedAgentClientId>> = Obje
 });
 
 export function normalizeClientId(id: string): SupportedAgentClientId | null {
-  return CLIENT_ID_ALIASES[id.trim().toLowerCase()] ?? null;
+  const key = id.trim().toLowerCase();
+  return Object.hasOwn(CLIENT_ID_ALIASES, key) ? CLIENT_ID_ALIASES[key]! : null;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -262,24 +263,41 @@ function stripTomlInlineComment(line: string): {
 
 function parseTomlStringLiteral(raw: string): { readonly ok: true; readonly value: string } | { readonly ok: false } {
   const trimmed = raw.trim();
-  if (trimmed.length < 2) return { ok: false };
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed === "string") {
-        return { ok: true, value: parsed };
-      }
-    } catch {
-      return { ok: false };
-    }
+  const quote = trimmed[0];
+  if (trimmed.length < 2 || (quote !== '"' && quote !== "'") || trimmed.at(-1) !== quote) {
     return { ok: false };
   }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    const inner = trimmed.slice(1, -1);
-    if (inner.includes("'")) return { ok: false };
-    return { ok: true, value: inner };
+  const escapes: Readonly<Record<string, string>> = {
+    b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\",
+  };
+  let value = "";
+  for (let i = 1; i < trimmed.length - 1; i++) {
+    const ch = trimmed[i]!;
+    if (quote === '"' && ch === "\\") {
+      const escape = trimmed[++i];
+      if (escape === undefined || i >= trimmed.length - 1) return { ok: false };
+      if (escape === "u" || escape === "U") {
+        const digits = escape === "u" ? 4 : 8;
+        const hex = trimmed.slice(i + 1, i + 1 + digits);
+        if (hex.length !== digits || !/^[\dA-Fa-f]+$/.test(hex)) return { ok: false };
+        const code = Number.parseInt(hex, 16);
+        if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return { ok: false };
+        value += String.fromCodePoint(code);
+        i += digits;
+      } else {
+        const decoded = escapes[escape];
+        if (decoded === undefined) return { ok: false };
+        value += decoded;
+      }
+      continue;
+    }
+    const code = trimmed.codePointAt(i)!;
+    if (ch === quote || (code < 0x20 && code !== 0x09) || code === 0x7f ||
+        (code >= 0xd800 && code <= 0xdfff)) return { ok: false };
+    value += String.fromCodePoint(code);
+    if (code > 0xffff) i++;
   }
-  return { ok: false };
+  return { ok: true, value };
 }
 
 function parseTomlStringArray(raw: string): { readonly ok: true; readonly values: string[] } | { readonly ok: false } {
@@ -374,6 +392,15 @@ interface ParsedTomlSectionRange {
   readonly assignments: ReadonlyMap<string, string>;
 }
 
+/** TOML numbers may contain digit separators, non-decimal bases and special floats. */
+function isTomlNumber(value: string): boolean {
+  return /^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(value) ||
+    /^0x[\dA-Fa-f](?:_?[\dA-Fa-f])*$/.test(value) ||
+    /^0o[0-7](?:_?[0-7])*$/.test(value) ||
+    /^0b[01](?:_?[01])*$/.test(value) ||
+    /^[+-]?(?:inf|nan)$/.test(value);
+}
+
 function inspectCodexTomlDocument(
   rawToml: string,
 ):
@@ -395,6 +422,16 @@ function inspectCodexTomlDocument(
     assignments: Map<string, string>;
   }[] = [];
   const topLevelAssignments = new Map<string, string>();
+  const assignmentKeys = new WeakMap<Map<string, string>, Set<string>>();
+  const recordAssignment = (target: Map<string, string>, key: string, value: string): boolean => {
+    let keys = assignmentKeys.get(target);
+    if (!keys) { keys = new Set(); assignmentKeys.set(target, keys); }
+    const normalized = normalizeTomlKey(key);
+    if (keys.has(normalized)) return false;
+    keys.add(normalized);
+    target.set(key, value);
+    return true;
+  };
   let currentSection: {
     name: string;
     headerLineIndex: number;
@@ -476,7 +513,9 @@ function inspectCodexTomlDocument(
       }
       pendingMultilineBuffer += "\n" + rawLine.slice(0, closePos + 3);
       const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-      targetMap.set(pendingMultilineKey, pendingMultilineBuffer);
+      if (!recordAssignment(targetMap, pendingMultilineKey, pendingMultilineBuffer)) {
+        return { ok: false, error: `Duplicate TOML assignment for key '${pendingMultilineKey}' at line ${idx + 1}` };
+      }
       pendingMultilineQuote = null;
       pendingMultilineKey = null;
       pendingMultilineBuffer = "";
@@ -510,7 +549,9 @@ function inspectCodexTomlDocument(
               };
             }
             const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-            targetMap.set(candidateKey, rhsTrimmed.slice(0, 3 + closePos + 3));
+            if (!recordAssignment(targetMap, candidateKey, rhsTrimmed.slice(0, 3 + closePos + 3))) {
+              return { ok: false, error: `Duplicate TOML assignment for key '${candidateKey}' at line ${idx + 1}` };
+            }
             continue;
           }
           pendingMultilineQuote = tripleQuote;
@@ -540,7 +581,9 @@ function inspectCodexTomlDocument(
       }
       if (bracketBalance === 0) {
         const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-        targetMap.set(pendingKey, pendingArrayBuffer.trim());
+        if (!recordAssignment(targetMap, pendingKey, pendingArrayBuffer.trim())) {
+          return { ok: false, error: `Duplicate TOML assignment for key '${pendingKey}' at line ${idx + 1}` };
+        }
         pendingKey = null;
         pendingArrayBuffer = "";
       }
@@ -606,14 +649,16 @@ function inspectCodexTomlDocument(
     } else if (
       val !== "true" &&
       val !== "false" &&
-      !/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(val) &&
+      !isTomlNumber(val) &&
       !/^\d{4}-\d{2}-\d{2}/.test(val)
     ) {
       return { ok: false, error: `Invalid TOML literal '${val}' for key '${key}' at line ${idx + 1}` };
     }
 
     const targetMap = currentSection ? currentSection.assignments : topLevelAssignments;
-    targetMap.set(key, val);
+    if (!recordAssignment(targetMap, key, val)) {
+      return { ok: false, error: `Duplicate TOML assignment for key '${key}' at line ${idx + 1}` };
+    }
   }
 
   if (pendingMultilineQuote !== null) {
@@ -650,6 +695,10 @@ function tomlAssignment(assignments: ReadonlyMap<string, string>, key: string): 
   return undefined;
 }
 
+function tomlServerKey(serverName: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(serverName) ? serverName : JSON.stringify(serverName);
+}
+
 function codexUnsupportedMcpRepresentation(
   document: Extract<ReturnType<typeof inspectCodexTomlDocument>, { ok: true }>,
   serverName: string,
@@ -657,12 +706,12 @@ function codexUnsupportedMcpRepresentation(
   if (tomlAssignment(document.topLevelAssignments, "mcp_servers") !== undefined) {
     return "Codex mcp_servers uses an inline table. Convert it to [mcp_servers.<name>] sections before editing with BLA.";
   }
-  const target = `mcp_servers.${serverName}`;
+  const target = `mcp_servers.${tomlServerKey(serverName)}`;
   const parent = document.sections.find((section) => section.name === "mcp_servers");
   const definesTarget = (key: string, name: string) => key === name || key.startsWith(`${name}.`);
   if (
     [...document.topLevelAssignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), target)) ||
-    (parent && [...parent.assignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), serverName)))
+    (parent && [...parent.assignments.keys()].some((key) => definesTarget(normalizeTomlKey(key), tomlServerKey(serverName))))
   ) {
     return `Codex ${target} uses an inline or dotted assignment. Convert it to a [${target}] section before editing with BLA.`;
   }
@@ -688,7 +737,7 @@ export function readCodexTomlMcp(
     return { status: "malformed", entry: null, error: unsupported, otherServersCount: 0 };
   }
 
-  const targetTable = `mcp_servers.${serverName}`;
+  const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
   let otherServersCount = 0;
   let targetSection: ParsedTomlSectionRange | undefined;
 
@@ -753,7 +802,7 @@ export function readCodexTomlMcp(
       tomlAssignment(targetSection.assignments, "disabled") === "true") {
     return {
       status: "invalid_entry",
-      entry: null,
+      entry: { command: parsedCommand.value, args: parsedArgs },
       disabled: true,
       error: `Codex [${targetTable}] is explicitly disabled`,
       otherServersCount,
@@ -785,7 +834,7 @@ export function writeCodexTomlMcp(
     const unsupported = codexUnsupportedMcpRepresentation(inspected, serverName);
     if (unsupported) throw new Error(unsupported);
 
-    const targetTable = `mcp_servers.${serverName}`;
+    const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
     const existingSection = inspected.sections.find((s) => s.name === targetTable);
     const preservedAssignments: string[] = [];
     if (existingSection) {
@@ -827,7 +876,7 @@ export function writeCodexTomlMcp(
   }
 
   return [
-    `[mcp_servers.${serverName}]`,
+    `[mcp_servers.${tomlServerKey(serverName)}]`,
     `command = ${JSON.stringify(reg.command)}`,
     `args = [${reg.args.map((a) => JSON.stringify(a)).join(", ")}]`,
     "",
@@ -844,7 +893,7 @@ export function removeCodexTomlMcp(
   }
   const unsupported = codexUnsupportedMcpRepresentation(inspected, serverName);
   if (unsupported) throw new Error(unsupported);
-  const targetTable = `mcp_servers.${serverName}`;
+  const targetTable = `mcp_servers.${tomlServerKey(serverName)}`;
   const sections = inspected.sections.filter(
     (section) => section.name === targetTable || section.name.startsWith(`${targetTable}.`),
   );
@@ -870,6 +919,8 @@ export function removeCodexTomlMcp(
  * rejection of unclosed braces, unclosed quotes, and invalid tokens.
  */
 function parseJsonOrJsonc(rawContent: string): unknown {
+  // UTF-8 BOMs and CR-only files are common in settings edited across platforms.
+  rawContent = rawContent.replace(/^\uFEFF/, "");
   try {
     return JSON.parse(rawContent);
   } catch {
@@ -899,7 +950,7 @@ function parseJsonOrJsonc(rawContent: string): unknown {
     }
     if (ch === "/" && rawContent[i + 1] === "/") {
       i += 2;
-      while (i < rawContent.length && rawContent[i] !== "\n") i++;
+      while (i < rawContent.length && rawContent[i] !== "\n" && rawContent[i] !== "\r") i++;
       if (i < rawContent.length) noComments += "\n";
       continue;
     }
@@ -994,7 +1045,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       }
       const servers = parsed.mcpServers;
       const otherServersCount = Object.keys(servers).filter((k) => k !== serverName).length;
-      if (!(serverName in servers)) {
+      if (!Object.hasOwn(servers, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1036,7 +1087,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       if (rawEntry.disabled === true || rawEntry.enabled === false) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { command: rawEntry.command, args },
           rawEntry,
           disabled: true,
           error: `MCP server entry '${serverName}' is disabled`,
@@ -1072,7 +1123,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingServers = isPlainObject(root.mcpServers) ? { ...root.mcpServers } : {};
+      const existingServers: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.mcpServers) ? root.mcpServers : {});
       const prevEntry = isPlainObject(existingServers[serverName])
         ? { ...existingServers[serverName] }
         : {};
@@ -1099,7 +1150,7 @@ function createJsonMcpServersAdapter(): ClientConfigAdapter {
       if (parsed.mcpServers !== undefined && !isPlainObject(parsed.mcpServers)) {
         throw new Error("Invalid configuration schema: 'mcpServers' must be a JSON object");
       }
-      if (!isPlainObject(parsed.mcpServers) || !(serverName in parsed.mcpServers)) {
+      if (!isPlainObject(parsed.mcpServers) || !Object.hasOwn(parsed.mcpServers, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextServers = { ...parsed.mcpServers };
@@ -1161,7 +1212,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       }
       const servers = parsed.servers;
       const otherServersCount = Object.keys(servers).filter((k) => k !== serverName).length;
-      if (!(serverName in servers)) {
+      if (!Object.hasOwn(servers, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1212,7 +1263,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       if (rawEntry.enabled === false || rawEntry.disabled === true) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { type: "stdio", command: rawEntry.command, args },
           rawEntry,
           disabled: true,
           error: `VS Code MCP entry '${serverName}' is disabled`,
@@ -1249,7 +1300,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingServers = isPlainObject(root.servers) ? { ...root.servers } : {};
+      const existingServers: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.servers) ? root.servers : {});
       const prevEntry = isPlainObject(existingServers[serverName])
         ? { ...existingServers[serverName] }
         : {};
@@ -1277,7 +1328,7 @@ function createJsonVscodeAdapter(): ClientConfigAdapter {
       if (parsed.servers !== undefined && !isPlainObject(parsed.servers)) {
         throw new Error("Invalid VS Code mcp.json schema: 'servers' must be a JSON object");
       }
-      if (!isPlainObject(parsed.servers) || !(serverName in parsed.servers)) {
+      if (!isPlainObject(parsed.servers) || !Object.hasOwn(parsed.servers, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextServers = { ...parsed.servers };
@@ -1339,7 +1390,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       }
       const mcp = parsed.mcp;
       const otherServersCount = Object.keys(mcp).filter((k) => k !== serverName).length;
-      if (!(serverName in mcp)) {
+      if (!Object.hasOwn(mcp, serverName)) {
         return {
           status: "not_configured",
           entry: null,
@@ -1368,14 +1419,14 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (
         !Array.isArray(rawEntry.command) ||
         rawEntry.command.length === 0 ||
-        !rawEntry.command.every((c) => typeof c === "string" && c.length > 0) ||
+        !rawEntry.command.every((c) => typeof c === "string") ||
         rawEntry.command[0].trim().length === 0
       ) {
         return {
           status: "invalid_entry",
           entry: null,
           rawEntry,
-          error: `Invalid OpenCode MCP entry '${serverName}': 'command' must be a non-empty string array`,
+          error: `Invalid OpenCode MCP entry '${serverName}': 'command' must be a string array with a non-empty executable`,
           otherServersCount,
         };
       }
@@ -1391,7 +1442,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (rawEntry.enabled === false || rawEntry.disabled === true) {
         return {
           status: "invalid_entry",
-          entry: null,
+          entry: { type: "local", command: rawEntry.command[0], args: rawEntry.command.slice(1), enabled: false },
           rawEntry,
           disabled: true,
           error: `OpenCode MCP entry '${serverName}' is disabled`,
@@ -1430,7 +1481,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
         }
         root = { ...parsed };
       }
-      const existingMcp = isPlainObject(root.mcp) ? { ...root.mcp } : {};
+      const existingMcp: Record<string, unknown> = Object.assign(Object.create(null), isPlainObject(root.mcp) ? root.mcp : {});
       const prevEntry = isPlainObject(existingMcp[serverName])
         ? { ...existingMcp[serverName] }
         : {};
@@ -1458,7 +1509,7 @@ function createJsonOpencodeAdapter(): ClientConfigAdapter {
       if (parsed.mcp !== undefined && !isPlainObject(parsed.mcp)) {
         throw new Error("Invalid OpenCode configuration schema: 'mcp' must be a JSON object");
       }
-      if (!isPlainObject(parsed.mcp) || !(serverName in parsed.mcp)) {
+      if (!isPlainObject(parsed.mcp) || !Object.hasOwn(parsed.mcp, serverName)) {
         return { content: rawContent, removed: false };
       }
       const nextMcp = { ...parsed.mcp };
@@ -1514,7 +1565,7 @@ export function getClientConfigAdapter(
     return ADAPTERS[clientOrFormat.format];
   }
   if (typeof clientOrFormat === "string") {
-    if (clientOrFormat in ADAPTERS) {
+    if (Object.hasOwn(ADAPTERS, clientOrFormat)) {
       return ADAPTERS[clientOrFormat as ClientConfigFormat];
     }
     const normalized = normalizeClientId(clientOrFormat);
