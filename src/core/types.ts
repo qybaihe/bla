@@ -344,6 +344,13 @@ export interface ProtectionResult {
   readonly protectedSha256: string;
   /** Set when the format shield recognised the container but planted nothing (e.g. a plist whose root is not a dictionary). */
   readonly protectionSkipped?: string;
+  /**
+   * Things the caller has to know about the emitted artifact even though the
+   * shield applied: a container that exceeds a deployment limit, for instance a
+   * runtime past the EIP-170 code-size cap, which is hardened but cannot be
+   * deployed. Present only when there is something to say.
+   */
+  readonly protectionWarnings?: readonly string[];
   readonly metrics: ProtectionMetrics;
   readonly counteredReaVectors: readonly ReaAttackVectorId[];
   readonly beforeAudit: AuditReport;
