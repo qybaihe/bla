@@ -202,11 +202,16 @@ export function discoverAndLintReleaseHygiene(
   }
   if (!st.isDirectory()) return [];
 
+  // A cutoff or an unreadable directory is a coverage gap, not a clean tree.
+  const walkGaps: string[] = [];
   const candidateFiles = walkBounded(abs, {
     maxDepth: 8,
     maxFiles: 4096,
     skipDirs: SKIP_DIRS,
     sortEntries: true,
+    onError: (gapPath) => {
+      walkGaps.push(gapPath);
+    },
     accept: (fullPath, name) => {
       const lower = name.toLowerCase();
       const ext = extname(lower);
@@ -226,6 +231,21 @@ export function discoverAndLintReleaseHygiene(
     if (r.findings.length > 0) {
       out.push(r);
     }
+  }
+  if (walkGaps.length > 0) {
+    // The inventory stopped early: a leaked .env, key or debug-symbol file below
+    // the cutoff was never linted, so "no leaks" must not be reported for it.
+    out.push({
+      path: abs,
+      findings: [
+        {
+          kind: "release-hygiene-scan-truncated",
+          summary: `Release-hygiene scan of "${abs}" stopped at its depth limit or could not read ${walkGaps.length} directories, so a leaked .env, private key or debug-symbol file below that point would go unreported`,
+        },
+      ],
+      shouldRefuseBankrupt: false,
+      oneLineAdvice: `The release-hygiene walk over "${abs}" did not finish (${walkGaps.length} directories cut off); inspect the tree by hand before releasing.`,
+    });
   }
   return out;
 }
