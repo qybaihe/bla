@@ -3133,8 +3133,11 @@ export function stripPycSidecarMarshalNote(entryBytes: Uint8Array): Buffer {
       return Buffer.concat([buf.subarray(0, recordStart), buf.subarray(recordEnd)]);
     }
   }
-  // Fallback: truncate from marker (may leave a dangling TYPE_ASCII header).
-  return buf.subarray(0, Math.max(0, at - 5));
+  // No framed record to drop: the marker is not ours (a customer constant, a
+  // chained weave, another tool's trailer). Leave the artifact untouched — the
+  // read side treats the same case as "not mine", and truncating from a guessed
+  // offset would delete the tail of the marshaled code object.
+  return buf;
 }
 
 /**
