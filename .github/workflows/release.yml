@@ -100,6 +100,19 @@ jobs:
           npm test -- --coverage
           npm run benchmark
 
+      # The gates above regenerate the version surfaces in the runner's tree
+      # before asserting anything about them. Compare with HEAD so a tag is not
+      # published from a commit whose checked-in docs, seals and plugin
+      # manifests are one release behind.
+      - name: Assert the build left the tree unchanged
+        shell: bash
+        run: |
+          if ! git diff --exit-code --stat; then
+            echo "::error::the build rewrote tracked files; commit the regenerated surfaces"
+            git diff --name-only
+            exit 1
+          fi
+
       - name: Assert the npm tarball ships no source maps or test files
         shell: bash
         run: |
