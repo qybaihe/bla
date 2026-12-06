@@ -6148,6 +6148,13 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`                continue`);
   lines.push(`            _sc_start_${tag} -= 1`);
   lines.push(`        return None`);
+  lines.push(`    def _sc_write_all_${tag}(_sc_fd, _sc_buf):`);
+  lines.push(`        _sc_off = 0`);
+  lines.push(`        while _sc_off < len(_sc_buf):`);
+  lines.push(`            _sc_n = _sc_os_${tag}.write(_sc_fd, _sc_buf[_sc_off:])`);
+  lines.push(`            if _sc_n is None or _sc_n <= 0:`);
+  lines.push(`                raise OSError("short write")`);
+  lines.push(`            _sc_off += _sc_n`);
   lines.push(`    def _sc_identity_${tag}(_sc_buf_${tag}):`);
   lines.push(`        if len(_sc_buf_${tag}) < 100 or _sc_buf_${tag}[0:16] != b"SQLite format 3\\x00":`);
   lines.push(`            return _sc_hashlib_${tag}.sha256(_sc_buf_${tag}).hexdigest()`);
@@ -6158,7 +6165,7 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`        _sc_conn_${tag} = None`);
   lines.push(`        try:`);
   lines.push(`            _sc_fd_${tag}, _sc_tmp_${tag} = _sc_tempfile_${tag}.mkstemp(suffix=".sqlite")`);
-  lines.push(`            _sc_os_${tag}.write(_sc_fd_${tag}, _sc_buf_${tag})`);
+  lines.push(`            _sc_write_all_${tag}(_sc_fd_${tag}, _sc_buf_${tag})`);
   lines.push(`            _sc_os_${tag}.close(_sc_fd_${tag})`);
   lines.push(`            _sc_fd_${tag} = -1`);
   lines.push(`            _sc_conn_${tag} = _sc_sqlite3_${tag}.connect("file:" + _sc_tmp_${tag} + "?mode=ro", uri=True)`);
@@ -6227,7 +6234,7 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`        _sc_conn_${tag} = None`);
   lines.push(`        try:`);
   lines.push(`            _sc_fd_${tag}, _sc_tmp_${tag} = _sc_tempfile_${tag}.mkstemp(suffix=".sqlite")`);
-  lines.push(`            _sc_os_${tag}.write(_sc_fd_${tag}, _sc_buf_${tag})`);
+  lines.push(`            _sc_write_all_${tag}(_sc_fd_${tag}, _sc_buf_${tag})`);
   lines.push(`            _sc_os_${tag}.close(_sc_fd_${tag})`);
   lines.push(`            _sc_fd_${tag} = -1`);
   lines.push(`            _sc_conn_${tag} = _sc_sqlite3_${tag}.connect("file:" + _sc_tmp_${tag} + "?mode=ro", uri=True)`);
