@@ -1856,10 +1856,17 @@ function protectTargetInner(
     const rawPcap = readFileSync(absInput);
     const res = protectPcapCaptureBuffer(rawPcap, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    decoyFunctionsInjected = res.packetsInjected;
+    decoyFunctionsInjected = res.applied ? res.packetsInjected : 0;
     chaffPayloadsEmbedded = res.canaryTokensEmbedded;
-    binarySectionsPatched = 1;
-    counteredVectors.add("pcap-capture-inspection");
+    // A passed-through capture is not a patched section and not a countered
+    // vector: the shield keeps the file byte-exact when the link type is not
+    // Ethernet (or the snaplen is 0), so the report says so instead.
+    binarySectionsPatched = res.applied ? 1 : 0;
+    if (res.applied) {
+      counteredVectors.add("pcap-capture-inspection");
+    } else {
+      protectionSkipped = res.skipReason ?? "capture left byte-exact";
+    }
   } else if (format === "gpu-ptx") {
     const rawPtx = readFileSync(absInput, "utf8");
     const res = protectGpuPtxText(rawPtx, { intensity, seed });

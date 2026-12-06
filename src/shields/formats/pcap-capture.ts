@@ -406,6 +406,15 @@ export function protectPcapCaptureBuffer(
   readonly exceedsTsharkJsonBudget: boolean;
   /** DNS responses planted for the answer flood when link type and snaplen permit. */
   readonly answerFloodPackets: number;
+  /**
+   * False when the capture was returned byte-exact. The record framing the
+   * shield rewrites is Ethernet-specific, so other link types and a zero
+   * snaplen are passed through untouched — the caller must not report a patched
+   * section or a countered REA vector for that.
+   */
+  readonly applied: boolean;
+  /** Why the capture was left byte-exact; present only when `applied` is false. */
+  readonly skipReason?: string;
 } {
   const header = readPcapHeader(input);
   if (!header) {
@@ -421,6 +430,11 @@ export function protectPcapCaptureBuffer(
       estimatedTsharkJsonBytes: 0,
       exceedsTsharkJsonBudget: false,
       answerFloodPackets: 0,
+      applied: false,
+      skipReason:
+        header.snaplen === 0
+          ? "capture snaplen is 0, so no frame can be rewritten; the file was left byte-exact"
+          : `capture link type ${header.linkType} is not Ethernet, so the file was left byte-exact`,
     };
   }
 
@@ -490,5 +504,6 @@ export function protectPcapCaptureBuffer(
       floodPackets > 0 &&
       floodMinJsonBytes > REA_INTERNAL_LIMITS.PCAP_TSHARK_JSON_MAX_BYTES,
     answerFloodPackets: floodPackets,
+    applied: true,
   };
 }
