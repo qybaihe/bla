@@ -12,6 +12,9 @@ on:
     paths:
       - "website/**"
       - "scripts/verify-website.mjs"
+      - "scripts/sync-site.mjs"
+      - "scripts/site-sync-plan.mjs"
+      - ".github/workflows/website-pages.yml"
   workflow_dispatch:
 
 # Read-only: this workflow only checks out the tree and runs shell assertions
@@ -25,6 +28,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # `verify-website.mjs` uses `import.meta.dirname` and `realpathSync`, so the
+      # gate has a Node floor. Every other workflow pins it; this one ran on
+      # whatever the runner image shipped.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".nvmrc"
 
       - name: Verify website pages, CSP headers, assets, and internal links
         run: node scripts/verify-website.mjs
