@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.1] — 2026-12-07
+
+Community bugfix, parser-safety, and report-honesty release integrating 71 verified community PRs (thanks @DeryFerd and @Afloat16), completing the Vitest 5 migration, eliminating per-row SQLite `fsync` stalls, and hardening the tag-to-publish pipeline end to end (321 test files / 2,050 tests passing).
+
+### Added
+- **EVM deployment-ceiling warning (#454):** Adds `ProtectionResult.protectionWarnings` (and a yellow CLI warning) when an EVM runtime hardened at `maximum` or `bankrupt` exceeds the 24,576-byte EIP-170 code-size cap.
+- **CrackMe v9 solve template & v7/v9 release gates (#433, #442, #446):** Adds `.github/ISSUE_TEMPLATE/crackme-v9-solve.yml` and binds `CRACKME_V7_KEY` / `CRACKME_V7_CERT` and `CRACKME_V9_KEY` / `CRACKME_V9_FLAG` on the non-`pull_request` CrackMe release reproduction step, with tests deriving required secrets and templates from the tree.
+- **Indexed source-map exposure scan (#393):** `bla inspect-release` inspects embedded content inside bundler indexed source maps instead of treating every indexed map as `partial`.
+
+### Performance
+- **Single-transaction SQLite decoration (#435):** `protectSqliteBuffer` wraps trap-table switching, honey schema creation, decoy rows, canaries, and diagnostics in one `BEGIN IMMEDIATE` / `COMMIT`, reducing ~60 journal `fsync`s per database to 1 and fixing Windows CI timeouts under concurrent workers.
+- **Linear safetensors key scanning (#412):** Finds the next header colon with `indexOf` instead of re-slicing the header on every byte.
+
+### Security
+- **ReDoS, stack-overflow & parser bounds (#397, #403–#406, #436, #438, #439):** Collapses `*` runs in project-supplied `exclude` globs via `globToRegExp` (155s backtracking → <1s); caps the plaintext fallback scanner's template nesting at 64 levels with an explicit `plaintext-scan-truncated` finding; decodes long DEX MUTF-8 strings in 8,192-unit chunks; rejects oversized WASM LEB128 section sizes, managed CLR assemblies in the native PE shield, and oversized ASAR header JSON; bounds ancestor `package.json` reads.
+- **Guarded key, artifact & sidecar reads (#384, #406, #432):** Reads pinned `--public-key` files, manifest signing keys, `verify-sidecar` entries, and hashed artifacts through single guarded descriptors (`lstat` + `O_NOFOLLOW`/`O_NONBLOCK`, size caps, `dev`/`ino` and `mtime`/`ctime` re-checks).
+- **Write & uninstall safety (#380, #409, #431):** `bla harden --apply` refuses to promote over a `package.json`-declared hand-written `bin/` launcher; setup/uninstall rejects unknown client IDs, confines skill deletions to the skill directory, preserves unrelated MCP server registrations, and re-checks ownership of disabled or replaced entries.
+- **Agent-instruction & terminal hygiene (#388, #407, #408, #411):** Treats repository weave text as data rather than agent instructions, derives canary trigger flags from the URLs actually generated, and strips bidi, zero-width, BOM, and control characters from CLI lint/verify-weave output.
+
+### Fixed
+- **Skip & pass-through honesty (#405, #437, #453):** `bla protect` exits 2 (MCP `isError: true`) when protection is skipped; non-Ethernet / zero-snaplen pcap captures report `protectionSkipped`; self-seal soft mode returns the `0x40000100` sentinel when unmeasurable so browser-like hosts no longer corrupt masked string constants.
+- **Scan-window & truncation honesty (#369, #410, #413, #430, #440, #449, #455):** Reports cutoffs for release-hygiene `.env` reads and directory walks, verify-weave scans, plaintext and lane-independence discovery, unlistable audit directories (`parseStatus: "partial"`), and capped `skippedHardenedOutputs` listings (`skippedHardenedOutputsTruncated`).
+- **Bindings, manifests & browser routing (#374–#399):** Propagates browser-global evidence to transitive JS chunks; resolves encoded script URLs; encodes SARIF paths as RFC 3986 URIs; canonicalizes sparse JSON array holes as `null` and excludes replaced signatures on re-signing; validates `bind-scope.json` calendar dates and explicit timezone offsets; refuses incomplete polymorph comparisons; bounds `.bunfs-snapshot` requested sidecars at `MAX_SIDECAR_ENTRY_BYTES`.
+- **Sidecar & format safety (#447, #448):** `.pyc` sidecar stripping leaves unframed marker matches untouched instead of truncating the marshal tail; generated Python SQLite loader hooks loop `os.write` to completion.
+- **Setup, discovery & debug posture (#372–#401):** Refreshes package-root caching across long-lived calls, fixes prototype-key collisions, parses TOML/JSONC settings faithfully (escapes, numbers, duplicates, BOM/CR), preserves empty OpenCode args and special JSON keys, recognizes pinned versions only in real BLA package specs, and strips `.env`/XML comments from bounded debug-posture reads.
+
+### Changed
+- **Vitest 5 migration & test isolation (#429, #434):** Upgrades `vitest` and `@vitest/coverage-v8` together to `5.1.2`, declares `rollup` as a direct devDependency, gives each test worker its own `BLA_STATE_DIR`, and runs self-seal equivalence tests in clean child Node processes.
+- **Release & CI gates (#371, #441, #444, #445, #450, #451):** `npm run version` stages every surface rewritten by `sync-version.mjs`; CI and release workflows assert `git diff --exit-code` after `npm run build`; unprovisioned `bla-shield` first-publish `E404`/`E403` downgrades to a warning so GitHub Release reconciliation continues; Dependabot covers `/packages/bla-readonly` and keeps Vitest peer-locked in one group; website check pins Node via `.nvmrc`; the shipped Actions example uses least-privilege permissions and `npx --ignore-scripts`.
+- **Docs & security policy (#414, #443, #452):** Restores the centered README hero and comparison table with honest version pins; documents `bla_init` `confirm_overwrite` and `bla_lint` `plaintext_secret_scan_all`; rewrites `SECURITY.md` around private GitHub Security Advisories, supported versions, and MCP/write-safety/report-honesty scope.
+
 ## [3.8.0] — 2026-12-04
 
 Write-receipt and verification honesty release: complete MCP overwrite receipts, directory and managed-PE verification fixes, reproducible project seeds, opt-in full-source plaintext-secret scanning, 36% faster `hardenProject`, bounded I/O, and a task-first README. The release workflow now also publishes the `bla-shield` npm alias alongside `bla-agents`.
