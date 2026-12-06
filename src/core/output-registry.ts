@@ -63,7 +63,13 @@ export function resolveBlaStateRoot(stateRoot?: string): string {
 }
 
 /** Hash cache: a lint run asks about the same file once per gate. */
-const hashCache = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; sha256: string }>();
+interface FileFingerprint {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly ino: number;
+}
+const hashCache = new Map<string, FileFingerprint & { sha256: string }>();
 const HASH_CACHE_LIMIT = 4096;
 
 /** Hash in bounded chunks: a project may contain a file far larger than RAM. */
@@ -85,20 +91,30 @@ function sha256OfFile(path: string): string {
   return hash.digest("hex");
 }
 
-function sha256Cached(path: string, size: number, mtimeMs: number, ctimeMs: number): string {
+function storeHash(path: string, stat: FileFingerprint, sha256: string): string {
+  if (hashCache.size >= HASH_CACHE_LIMIT) hashCache.clear();
+  hashCache.set(path, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    ino: stat.ino,
+    sha256,
+  });
+  return sha256;
+}
+
+function sha256Cached(path: string, stat: FileFingerprint): string {
   const hit = hashCache.get(path);
   if (
     hit !== undefined &&
-    hit.size === size &&
-    hit.mtimeMs === mtimeMs &&
-    hit.ctimeMs === ctimeMs
+    hit.size === stat.size &&
+    hit.mtimeMs === stat.mtimeMs &&
+    hit.ctimeMs === stat.ctimeMs &&
+    hit.ino === stat.ino
   ) {
     return hit.sha256;
   }
-  const sha256 = sha256OfFile(path);
-  if (hashCache.size >= HASH_CACHE_LIMIT) hashCache.clear();
-  hashCache.set(path, { size, mtimeMs, ctimeMs, sha256 });
-  return sha256;
+  return storeHash(path, stat, sha256OfFile(path));
 }
 
 function pruneOutputs(outputsRoot: string): void {
@@ -128,7 +144,11 @@ export function registerBlaOutput(path: string, stateRoot?: string): void {
     const abs = resolve(path);
     const stat = statSync(abs);
     if (!stat.isFile()) return;
-    const sha256 = sha256Cached(abs, stat.size, stat.mtimeMs, stat.ctimeMs);
+    // BLA just wrote this path — possibly in place over bytes hashed earlier
+    // in the same run, at the same length and within one filesystem timestamp
+    // tick (NTFS `ChangeTime`). Always hash the written bytes fresh instead of
+    // trusting the stat-keyed read cache.
+    const sha256 = storeHash(abs, stat, sha256OfFile(abs));
     const outputsRoot = join(resolveBlaStateRoot(stateRoot), OUTPUTS_DIR_NAME);
     const sizeDir = join(outputsRoot, String(stat.size));
     const marker = join(sizeDir, sha256);
@@ -152,7 +172,7 @@ export function isKnownBlaOutput(path: string, stateRoot?: string): boolean {
     if (!stat.isFile()) return false;
     const sizeDir = join(resolveBlaStateRoot(stateRoot), OUTPUTS_DIR_NAME, String(stat.size));
     if (!existsSync(sizeDir)) return false;
-    return existsSync(join(sizeDir, sha256Cached(abs, stat.size, stat.mtimeMs, stat.ctimeMs)));
+    return existsSync(join(sizeDir, sha256Cached(abs, stat)));
   } catch {
     return false;
   }

@@ -86,10 +86,39 @@ describe("registry of files BLA wrote", () => {
     registerBlaOutput(file, stateRoot);
     expect(isKnownBlaOutput(file, stateRoot)).toBe(true);
 
+    // NTFS updates `ctime` (`ChangeTime`) at the system timer tick (~15.6 ms).
+    // Step past one tick so the rewrite cannot land in the same `ctimeMs`
+    // sample when `utimesSync` restores `mtime` on Windows.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     writeFileSync(file, "BBBB", "utf8");
     utimesSync(file, timestamp, timestamp);
 
     expect(isKnownBlaOutput(file, stateRoot)).toBe(false);
+  });
+
+  it("registers the bytes actually written, not a cached pre-write digest", () => {
+    const stateRoot = tempDir("bla-registry-write-");
+    const dir = tempDir("bla-registry-files-");
+    // Create the 4-byte size bucket so the read below reaches the hash cache.
+    const seedFile = join(dir, "seed.js");
+    writeFileSync(seedFile, "CCCC", "utf8");
+    registerBlaOutput(seedFile, stateRoot);
+
+    const file = join(dir, "out.js");
+    const timestamp = Math.floor(Date.now() / 1000) - 100;
+    writeFileSync(file, "AAAA", "utf8");
+    utimesSync(file, timestamp, timestamp);
+    expect(isKnownBlaOutput(file, stateRoot)).toBe(false);
+
+    writeFileSync(file, "BBBB", "utf8");
+    utimesSync(file, timestamp, timestamp);
+    registerBlaOutput(file, stateRoot);
+
+    // A copy has no cache entry of its own: only a marker for BBBB's real
+    // digest (not AAAA's cached one) can make it known.
+    const copy = join(dir, "copy.js");
+    copyFileSync(file, copy);
+    expect(isKnownBlaOutput(copy, stateRoot)).toBe(true);
   });
 
   it("never throws and never registers directories or missing paths", () => {
