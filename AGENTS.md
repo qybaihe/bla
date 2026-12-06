@@ -43,7 +43,7 @@ node dist/cli.js defend ./dist --manifest
 
 `npm run build` ends with `scripts/link-self-bin.mjs`, which links this package's own bins into `node_modules/.bin`. Inside the repo, `npx bla-agents@<version> mcp` (the checked-in `.mcp.json`) resolves to the local package, and without those links it fails with `bla: command not found`.
 
-Tests run with `BLA_STATE_DIR` pointed at a throwaway directory (`vitest.config.ts`), so they never read or write the developer's real BLA state. Set it yourself when running `dist/cli.js` by hand against scratch projects.
+Tests run with `BLA_STATE_DIR` pointed at a throwaway per-worker directory (`vitest.config.ts`, `tests/setup-state-dir.ts`), so they never read or write the developer's real BLA state or collide with concurrently running suites in the content-addressed output registry. Set it yourself when running `dist/cli.js` by hand against scratch projects.
 
 ## Contracts worth keeping
 

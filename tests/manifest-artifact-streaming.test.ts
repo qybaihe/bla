@@ -104,4 +104,40 @@ describe("manifest artifact verification reads", () => {
     expect(result.artifactVerified).toBe(false);
     expect(result.reason).toMatch(/symlink|regular file/i);
   });
+
+  it("reads the pinned public key through a guarded descriptor, not a whole-file read", () => {
+    const dir = scratch();
+    const artifact = Buffer.from("module.exports = 1;\n");
+    const artifactPath = join(dir, "app.js");
+    writeFileSync(artifactPath, artifact);
+    const { manifestPath, keyPath } = signedManifest(dir, artifact);
+
+    fsSpy.forbiddenWholeFileRead = keyPath;
+    try {
+      const result = verifyManifestFile(manifestPath, keyPath, artifactPath);
+      expect(result).toMatchObject({ ok: true, pinned: true, artifactVerified: true });
+    } finally {
+      fsSpy.forbiddenWholeFileRead = "";
+    }
+  });
+
+  it("refuses a symlinked pinned public key", () => {
+    const dir = scratch();
+    const artifact = Buffer.from("module.exports = 1;\n");
+    const artifactPath = join(dir, "app.js");
+    writeFileSync(artifactPath, artifact);
+    const { manifestPath, keyPath } = signedManifest(dir, artifact);
+    const aliasPath = join(dir, "alias.pem");
+    try {
+      symlinkSync(keyPath, aliasPath);
+    } catch {
+      // Windows without developer mode cannot create symlinks; nothing to test.
+      return;
+    }
+
+    const result = verifyManifestFile(manifestPath, aliasPath, artifactPath);
+    expect(result.ok).toBe(false);
+    expect(result.pinned).toBe(false);
+    expect(result.reason).toMatch(/symlink|regular file/i);
+  });
 });

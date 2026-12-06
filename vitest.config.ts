@@ -14,6 +14,7 @@ process.on("exit", () => {
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/setup-state-dir.ts"],
     testTimeout: 30000,
     environment: "node",
     env: { BLA_STATE_DIR: stateDir },

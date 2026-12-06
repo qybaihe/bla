@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +21,7 @@ import {
   verifyBunSidecarCompanionNote,
 } from "../src/shields/runtime/sidecar-entangle.js";
 import { protectTarget } from "../src/engine/protector.js";
+import { MAX_SIDECAR_ENTRY_BYTES } from "../src/engine/verify-sidecar.js";
 import { SeededPrng } from "../src/core/prng.js";
 import {
   BUN_TRAILER,
@@ -204,6 +207,45 @@ describe("sidecar Bun companion-note strip⇒fail", () => {
       });
       expect(existsSync(`${output}.bunfs-snapshot`)).toBe(true);
       expect(existsSync(`${output}${BUN_SIDECAR_COMPANION_SUFFIX}`)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips oversized and missing requested sidecars on a Bun carrier and names them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-sidecar-bun-skips-"));
+    try {
+      const input = join(dir, "app");
+      const outDir = join(dir, "out");
+      const output = join(outDir, "app");
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(input, fixtureBunCarrier());
+      const oversized = join(outDir, "oversized.dat");
+      writeFileSync(join(outDir, "present.dat"), "present-bun-sidecar\n");
+      writeFileSync(oversized, "");
+      truncateSync(oversized, MAX_SIDECAR_ENTRY_BYTES + 1);
+
+      const res = protectTarget({
+        inputPath: input,
+        outputPath: output,
+        intensity: "balanced",
+        seed: "bun-entangle-skips-1",
+        sidecarEntangle: true,
+        sidecarEntanglePaths: ["present.dat", "oversized.dat", "missing.dat", "app.bunfs-snapshot"],
+      });
+
+      expect(res.sidecarEntangle).toBe(true);
+      expect(res.sidecarEntangleSkipped).toEqual(["missing.dat", "oversized.dat"]);
+      const note = JSON.parse(readFileSync(`${output}${BUN_SIDECAR_COMPANION_SUFFIX}`, "utf8")) as {
+        sidecarPaths: string[];
+      };
+      expect(note.sidecarPaths).toEqual(["app.bunfs-snapshot", "present.dat"]);
+      expect(
+        verifyBunSidecarCompanionNote({
+          noteBytes: readFileSync(`${output}${BUN_SIDECAR_COMPANION_SUFFIX}`),
+          baseDir: outDir,
+        }).ok,
+      ).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

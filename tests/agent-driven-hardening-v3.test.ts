@@ -1,7 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import { handleMcpRequest } from "../src/mcp/server.js";
 import { runCli } from "../src/cli.js";
@@ -249,7 +249,6 @@ module.exports = { verifyLicenseKey };
     );
 
     // Adjust expected FNV-1a digest dynamically so our test key "BLA3_PRO" is exact
-    const req = createRequire(import.meta.url);
     let expectedAcc = 0x811c9dc5;
     for (let i = 0; i < "BLA3_PRO".length; i++) {
       expectedAcc ^= "BLA3_PRO".charCodeAt(i);
@@ -349,11 +348,19 @@ module.exports = { verifyLicenseKey };
     )!;
     expect(hardenedJs.success).toBe(true);
 
-    const mod = req(hardenedJs.outputPath) as {
-      verifyLicenseKey: (k: string) => string;
-    };
-    expect(mod.verifyLicenseKey("BLA3_PRO")).toBe("ENTITLED:PRO");
-    expect(mod.verifyLicenseKey("WRONGKEY")).toBe("DENIED");
+    // Run in a clean child Node process: Vitest workers carry a `--require`
+    // preload in execArgv, which the self-seal environment fingerprint refuses.
+    const clean = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `const m = require(${JSON.stringify(hardenedJs.outputPath)});` +
+          `if (m.verifyLicenseKey("BLA3_PRO") !== "ENTITLED:PRO") process.exit(1);` +
+          `if (m.verifyLicenseKey("WRONGKEY") !== "DENIED") process.exit(1);`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(clean.status, clean.stderr).toBe(0);
 
     // Verify without self_seal_enabled surfaces agentActions to pass self_seal_enabled
     const verifyGapRes = await handleMcpRequest({

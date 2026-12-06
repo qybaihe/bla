@@ -35,6 +35,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { physicalPath } from "../core/output-path.js";
 import { resolveBlaStateRoot } from "../core/output-registry.js";
+import { readPackageRuntimeEntries } from "../core/dev-tooling.js";
 import {
   isMissingPath,
   lstatUnlinkedPath,
@@ -525,6 +526,19 @@ export function isInsideBuildOutput(
     buildRoots.some((root) => relativePath.startsWith(`${root}/`));
 }
 
+/**
+ * `bin/` is a build-output directory for the generated `<Configuration>/<framework>/…`
+ * layout, and also the conventional home of a hand-written launcher. A path the
+ * package manifest declares as an entry is source, not build output.
+ */
+function isDeclaredLauncherPath(
+  relativePath: string,
+  projectRoot: string,
+  declaredEntries: ReadonlySet<string>,
+): boolean {
+  return relativePath.startsWith("bin/") && declaredEntries.has(resolve(projectRoot, relativePath));
+}
+
 /** Map only paths explicitly written by this harden run back into the project. */
 export function collectApplyCandidates(params: {
   readonly projectDirectory: string;
@@ -569,9 +583,14 @@ export function applyHardenedOutputs(params: {
   if (params.candidates.length === 0) {
     return { status: "refused", reason: "No hardened files to promote." };
   }
+  const declaredEntries = readPackageRuntimeEntries(projectRoot);
   const sourceFiles = params.candidates
     .map((c) => relOf(c.destinationPath))
-    .filter((rel) => !isInsideBuildOutput(rel, projectRoot, params.buildDirNames, params.buildRoots));
+    .filter(
+      (rel) =>
+        !isInsideBuildOutput(rel, projectRoot, params.buildDirNames, params.buildRoots) ||
+        isDeclaredLauncherPath(rel, projectRoot, declaredEntries),
+    );
   if (sourceFiles.length > 0) {
     return {
       status: "refused",

@@ -1,7 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildWeavePlan,
@@ -288,8 +288,11 @@ def process_batch(items):
     expect(postWeave.weaveScore).toBe(100);
     expect(postWeave.agentActions).toHaveLength(0);
 
-    // Execute hardened modules in a child Node process to test clean execution + tamper hard-fail
-    const req = createRequire(import.meta.url);
+    // Execute hardened modules in a clean child Node process to test clean execution + tamper hard-fail.
+    // Vitest workers carry a `--require` preload in execArgv, which the self-seal
+    // environment fingerprint intentionally refuses as an injected hook.
+    const runHardened = (script: string) =>
+      spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
     const hardenedLic = hardenRep.artifacts.find((a) =>
       a.relativePath.endsWith("license.cjs"),
     )!.outputPath;
@@ -300,16 +303,18 @@ def process_batch(items):
       a.relativePath.endsWith("worker.py"),
     )!.outputPath;
 
-    const loaded = req(hardenedLic) as { evaluateOrder: (n: number) => number };
-    expect(loaded.evaluateOrder(5)).toBe(15);
+    const clean = runHardened(
+      `const m = require(${JSON.stringify(hardenedLic)}); if (m.evaluateOrder(5) !== 15) process.exit(1);`,
+    );
+    expect(clean.status, clean.stderr).toBe(0);
 
     // Red Team Attack 1: Tamper with sibling helper.cjs -> entry must hard-fail!
     const origHelperBytes = readFileSync(hardenedHelper);
     try {
       writeFileSync(hardenedHelper, Buffer.concat([origHelperBytes, Buffer.from("\n// tamper\n")]));
-      delete req.cache[req.resolve(hardenedLic)];
-      delete req.cache[req.resolve(hardenedHelper)];
-      expect(() => req(hardenedLic)).toThrow(/integrity (?:check failed|binding mismatch)/);
+      const tampered = runHardened(`require(${JSON.stringify(hardenedLic)});`);
+      expect(tampered.status).not.toBe(0);
+      expect(tampered.stderr).toMatch(/integrity (?:check failed|binding mismatch)/);
     } finally {
       writeFileSync(hardenedHelper, origHelperBytes);
     }
@@ -318,9 +323,9 @@ def process_batch(items):
     const origWorkerBytes = readFileSync(hardenedWorker);
     try {
       unlinkSync(hardenedWorker);
-      delete req.cache[req.resolve(hardenedLic)];
-      delete req.cache[req.resolve(hardenedHelper)];
-      expect(() => req(hardenedLic)).toThrow(/integrity (?:check failed|binding mismatch)/);
+      const missingSibling = runHardened(`require(${JSON.stringify(hardenedLic)});`);
+      expect(missingSibling.status).not.toBe(0);
+      expect(missingSibling.stderr).toMatch(/integrity (?:check failed|binding mismatch)/);
     } finally {
       writeFileSync(hardenedWorker, origWorkerBytes);
     }

@@ -13,15 +13,16 @@ updates:
           - "@babel/*"
           - "@types/babel__*"
       vitest:
-        # vitest and @vitest/coverage-v8 share an exact peer-version lock.
-        # Keep patch/minor updates grouped; major upgrades need a dedicated
-        # migration (Vitest 5 drops transitive rollup and changes .ts require).
+        # vitest and @vitest/coverage-v8 share an exact peer-version lock, so
+        # they must always move together (including majors). Rollup is a direct
+        # devDependency because bundler tests import it without Vitest re-exporting it.
         patterns:
           - "vitest"
           - "@vitest/*"
         update-types:
           - "version-update:semver-patch"
           - "version-update:semver-minor"
+          - "version-update:semver-major"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
