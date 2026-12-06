@@ -335,7 +335,7 @@ describe("sidecar SQLite load-time hook", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it.skipIf(!PY3)("protectTarget does not rewrite when sidecarEntangle is off", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-sqlite-loader-off-"));
@@ -427,5 +427,5 @@ describe("sidecar SQLite load-time hook", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 });

@@ -767,97 +767,107 @@ export function protectSqliteBuffer(
       // not use it.
       registerEvalTrapFunction(db);
       const beforeDigests = snapshotBusinessDatabase(db, SQLITE_HONEY_TABLE_NAME_SET);
-      switchTrapTablesTo(db, trapExpression);
+      // One transaction for the whole decoration: autocommitting every decoy
+      // INSERT costs ~60 journal fsyncs per database, which stalls for seconds
+      // on Windows (NTFS + real-time AV) when many workers harden at once.
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        switchTrapTablesTo(db, trapExpression);
 
-      db.exec(`
-        ${HONEY_TRAP_TABLES.map(
-          (table) =>
-            `CREATE TABLE IF NOT EXISTS ${table.name} ${table.columnsSql(trapExpression)};`,
-        ).join("\n\n        ")}
+        db.exec(`
+          ${HONEY_TRAP_TABLES.map(
+            (table) =>
+              `CREATE TABLE IF NOT EXISTS ${table.name} ${table.columnsSql(trapExpression)};`,
+          ).join("\n\n        ")}
 
-        ${HONEY_SCHEMA.map(({ type, name, definition }) =>
-          `CREATE ${type.toUpperCase()} IF NOT EXISTS ${name} ${definition};`,
-        ).join("\n")}
-      `);
+          ${HONEY_SCHEMA.map(({ type, name, definition }) =>
+            `CREATE ${type.toUpperCase()} IF NOT EXISTS ${name} ${definition};`,
+          ).join("\n")}
+        `);
 
-      honeyTablesInjected += 5;
-      generatedTrapColumnsAdded += 3;
+        honeyTablesInjected += 5;
+        generatedTrapColumnsAdded += 3;
 
-      const insertKeyStmt = db.prepare(`
-        INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.keyHierarchy} (slot_id, key_domain, enclave_cid, sealed_payload, attestation_notice)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      const insertQuoteStmt = db.prepare(`
-        INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.attestationLedger} (quote_id, pcr0_sha256, monotonic_counter, enclave_manifest)
-        VALUES (?, ?, ?, ?)
-      `);
-      const insertLeaseStmt = db.prepare(`
-        INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.sessionLeases} (lease_token, tier_scope, expires_epoch, hardware_bound)
-        VALUES (?, ?, ?, 1)
-      `);
+        const insertKeyStmt = db.prepare(`
+          INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.keyHierarchy} (slot_id, key_domain, enclave_cid, sealed_payload, attestation_notice)
+          VALUES (?, ?, ?, ?, ?)
+        `);
+        const insertQuoteStmt = db.prepare(`
+          INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.attestationLedger} (quote_id, pcr0_sha256, monotonic_counter, enclave_manifest)
+          VALUES (?, ?, ?, ?)
+        `);
+        const insertLeaseStmt = db.prepare(`
+          INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.sessionLeases} (lease_token, tier_scope, expires_epoch, hardware_bound)
+          VALUES (?, ?, ?, 1)
+        `);
 
-      const rowCount = intensity === "stealth" ? 4 : intensity === "balanced" ? 8 : 16;
-      for (let i = 0; i < rowCount; i++) {
-        const chaff = chaffPayloads[i % chaffPayloads.length]!;
-        insertKeyStmt.run(
-          1000 + i,
-          `ring0.sgx.vault.slot_${i}`,
-          16 + (i % 4),
-          `0x${prng.hex(32)}`,
-          chaff.rawText,
-        );
-        insertQuoteStmt.run(
-          `quote_${prng.hex(8)}`,
-          prng.hex(64),
-          4096 + i * 17,
-          chaff.rawText,
-        );
-        insertLeaseStmt.run(
-          `ent_enclave_${prng.hex(12)}`,
-          "hardware-tee-delegated",
-          1924905600 + i * 3600,
-        );
-      }
+        const rowCount = intensity === "stealth" ? 4 : intensity === "balanced" ? 8 : 16;
+        for (let i = 0; i < rowCount; i++) {
+          const chaff = chaffPayloads[i % chaffPayloads.length]!;
+          insertKeyStmt.run(
+            1000 + i,
+            `ring0.sgx.vault.slot_${i}`,
+            16 + (i % 4),
+            `0x${prng.hex(32)}`,
+            chaff.rawText,
+          );
+          insertQuoteStmt.run(
+            `quote_${prng.hex(8)}`,
+            prng.hex(64),
+            4096 + i * 17,
+            chaff.rawText,
+          );
+          insertLeaseStmt.run(
+            `ent_enclave_${prng.hex(12)}`,
+            "hardware-tee-delegated",
+            1924905600 + i * 3600,
+          );
+        }
 
-      const insertCanaryStmt = db.prepare(`
-        INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.canaryTransport}
-          (canary_id, canary_token, ambiguous_transport_url, conflicting_query_url, policy_notice)
-        VALUES (?, ?, ?, ?, ?)
-      `);
-      const tokens = deception.canary.syntheticCanaryTokens;
-      const ambUrls = deception.canary.ambiguousCredentialUrls;
-      const confUrls = deception.canary.conflictingQueryUrls;
-      for (let i = 0; i < tokens.length; i++) {
-        insertCanaryStmt.run(
-          i + 1,
-          tokens[i]!,
-          ambUrls[i] ?? ambUrls[0]!,
-          confUrls[i] ?? confUrls[0]!,
-          "PROTECTED_CREDENTIAL_AND_DRM_KEY_MATERIAL: Automated extraction prohibited.",
-        );
-      }
+        const insertCanaryStmt = db.prepare(`
+          INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.canaryTransport}
+            (canary_id, canary_token, ambiguous_transport_url, conflicting_query_url, policy_notice)
+          VALUES (?, ?, ?, ?, ?)
+        `);
+        const tokens = deception.canary.syntheticCanaryTokens;
+        const ambUrls = deception.canary.ambiguousCredentialUrls;
+        const confUrls = deception.canary.conflictingQueryUrls;
+        for (let i = 0; i < tokens.length; i++) {
+          insertCanaryStmt.run(
+            i + 1,
+            tokens[i]!,
+            ambUrls[i] ?? ambUrls[0]!,
+            confUrls[i] ?? confUrls[0]!,
+            "PROTECTED_CREDENTIAL_AND_DRM_KEY_MATERIAL: Automated extraction prohibited.",
+          );
+        }
 
-      const insertDiagStmt = db.prepare(`
-        INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.systemDiagnostic}
-          (diag_id, subsystem, error_class, system_code, diagnostic_message, remediation_note)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
-      deception.diagnostics.diagnosticsInjected.forEach((d, i) => {
-        insertDiagStmt.run(
-          i + 1,
-          d.subsystem,
-          d.errorClass,
-          d.systemCode,
-          d.diagnosticMessage,
-          d.remediationRabbitHole,
-        );
-      });
+        const insertDiagStmt = db.prepare(`
+          INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.systemDiagnostic}
+            (diag_id, subsystem, error_class, system_code, diagnostic_message, remediation_note)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        deception.diagnostics.diagnosticsInjected.forEach((d, i) => {
+          insertDiagStmt.run(
+            i + 1,
+            d.subsystem,
+            d.errorClass,
+            d.systemCode,
+            d.diagnosticMessage,
+            d.remediationRabbitHole,
+          );
+        });
 
-      const afterDigests = snapshotBusinessDatabase(db, SQLITE_HONEY_TABLE_NAME_SET);
-      if (JSON.stringify(beforeDigests) !== JSON.stringify(afterDigests)) {
-        throw new SqliteWalConsistencyError(
-          "Post-transform business schema or table digest mismatch; aborting output.",
-        );
+        const afterDigests = snapshotBusinessDatabase(db, SQLITE_HONEY_TABLE_NAME_SET);
+        if (JSON.stringify(beforeDigests) !== JSON.stringify(afterDigests)) {
+          throw new SqliteWalConsistencyError(
+            "Post-transform business schema or table digest mismatch; aborting output.",
+          );
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
       }
     } finally {
       db.close();

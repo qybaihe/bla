@@ -331,7 +331,7 @@ describe("sidecar SQLite schema-comment note", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it("default OFF: protectTarget without the flag leaves user-visible schema/data unchanged", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-sqlite-off-"));
@@ -377,7 +377,7 @@ describe("sidecar SQLite schema-comment note", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it("hardenProject SQLite-only post-pass plants the note against sibling artifacts", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-sqlite-harden-"));
@@ -409,5 +409,5 @@ describe("sidecar SQLite schema-comment note", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 });
