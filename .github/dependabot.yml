@@ -12,6 +12,16 @@ updates:
         patterns:
           - "@babel/*"
           - "@types/babel__*"
+      vitest:
+        # vitest and @vitest/coverage-v8 share an exact peer-version lock.
+        # Keep patch/minor updates grouped; major upgrades need a dedicated
+        # migration (Vitest 5 drops transitive rollup and changes .ts require).
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
