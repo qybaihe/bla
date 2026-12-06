@@ -1642,21 +1642,20 @@ function protectTargetInner(
       if (options.sidecarEntangle === true) {
         const entryLabel = basename(absOutput);
         const snapshotLabel = `${entryLabel}.bunfs-snapshot`;
+        const base = dirname(absOutput);
+        const requestedPaths = (options.sidecarEntanglePaths ?? []).filter(
+          (rel) =>
+            typeof rel === "string" &&
+            rel.length > 0 &&
+            rel !== snapshotLabel &&
+            basename(rel) !== snapshotLabel,
+        );
+        const { bindings, skipped } = collectSidecarBindings(requestedPaths, base);
+        noteSidecarSkips(skipped);
         const sidecars: { pathLabel: string; bytes: Uint8Array }[] = [
           { pathLabel: snapshotLabel, bytes: decoy.buffer },
+          ...bindings,
         ];
-        const base = dirname(absOutput);
-        for (const rel of options.sidecarEntanglePaths ?? []) {
-          if (typeof rel !== "string" || rel.length === 0) continue;
-          if (rel === snapshotLabel || basename(rel) === snapshotLabel) continue;
-          const abs = isAbsolute(rel) ? rel : join(base, rel);
-          try {
-            if (!lstatUnlinkedPath(abs)?.isFile()) continue;
-            sidecars.push({ pathLabel: rel, bytes: readFileSync(abs) });
-          } catch {
-            /* skip unreadable */
-          }
-        }
         const bound = entangleBunEntryWithSidecars({
           entryPath: entryLabel,
           entryBytes: res.buffer,
