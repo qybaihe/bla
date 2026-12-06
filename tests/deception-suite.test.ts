@@ -66,14 +66,21 @@ describe("Counter-REA Model-Misjudgment Induction Suite", () => {
     expect(canary.triggersReaTransportRedaction).toBe(true);
     expect(canary.triggersReaQueryConflictUnknown).toBe(true);
 
-    // Verify exact REA recordedTransportUrl.ts:25-46 condition:
+    // Verify exact REA recordedTransportUrl.ts:25-46 condition, for every
+    // generated URL — the reported flags are derived from these shapes.
     // WHATWG URL.parse sees username/password, while REA's two-slash prefix regex returns null!
-    const sampleUrl = canary.ambiguousCredentialUrls[0]!;
-    const parsedUrl = new URL(sampleUrl);
-    expect(parsedUrl.username.length).toBeGreaterThan(0);
-    expect(parsedUrl.password.length).toBeGreaterThan(0);
     const reaTwoSlashPrefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u;
-    expect(reaTwoSlashPrefix.exec(sampleUrl)).toBeNull();
+    for (const sampleUrl of canary.ambiguousCredentialUrls) {
+      const parsedUrl = new URL(sampleUrl);
+      expect(parsedUrl.username.length).toBeGreaterThan(0);
+      expect(parsedUrl.password.length).toBeGreaterThan(0);
+      expect(reaTwoSlashPrefix.exec(sampleUrl)).toBeNull();
+    }
+    for (const queryUrl of canary.conflictingQueryUrls) {
+      const leaseValues = new URL(queryUrl).searchParams.getAll("lease");
+      expect(leaseValues).toHaveLength(2);
+      expect(leaseValues[0]).not.toBe(leaseValues[1]);
+    }
 
     // Canary tokens must stay obviously synthetic: live-provider prefixes such
     // as `ghp_` or `sk-` match real secret-scanning rules and can block a user

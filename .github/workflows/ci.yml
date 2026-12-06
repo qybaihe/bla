@@ -76,7 +76,18 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: npm test -- --coverage
 
-      - name: CrackMe v6 seal (digest + fixture rebuild)
+      # A pull request can edit `package.json` and everything under `scripts/`,
+      # so a step that runs `npm run crackme:seal` on the `pull_request` event is
+      # running the PR's own code. Never hand that step the prize key or flag:
+      # any code in the chain can read `process.env` and print the value encoded.
+      # Keep the secret-free digest and fixture rebuild on every PR, and run the
+      # release reproduction with the secrets only off the pull-request path.
+      - name: CrackMe seal (digest + fixture rebuild)
+        if: github.event_name == 'pull_request'
+        run: npm run crackme:seal
+
+      - name: CrackMe release reproduction (secrets; never on a pull request)
+        if: github.event_name != 'pull_request'
         env:
           CRACKME_V6_KEY: ${{ secrets.CRACKME_V6_KEY }}
           CRACKME_V6_FLAG: ${{ secrets.CRACKME_V6_FLAG }}

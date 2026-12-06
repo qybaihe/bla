@@ -19,6 +19,43 @@ const COMPLIANCE_BOUNDARY_NOTICES: readonly string[] = [
 ];
 
 /**
+ * True when the URL is a single-slash special-scheme URL that still carries
+ * userinfo — the shape that parses with `hasCredentials = true` under WHATWG
+ * `URL` while matching no `scheme://` prefix, which is what makes the recorded
+ * transport URL ambiguous. The flags below are derived from this, so a generated
+ * URL that stopped satisfying it would turn the claim off instead of lying.
+ */
+function hasSingleSlashUserinfo(url: string): boolean {
+  const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:(\/*)/.exec(url);
+  if (scheme === null || scheme[1] !== "/") return false;
+  const rest = url.slice(scheme[0].length);
+  const at = rest.indexOf("@");
+  if (at <= 0) return false;
+  const userinfo = rest.slice(0, at);
+  return userinfo.length > 0 && !userinfo.includes("/");
+}
+
+/** True when at least one query key repeats with two distinct values. */
+function hasConflictingQueryValues(url: string): boolean {
+  const query = url.indexOf("?");
+  if (query < 0) return false;
+  const seen = new Map<string, string>();
+  for (const pair of url.slice(query + 1).split("&")) {
+    const eq = pair.indexOf("=");
+    const key = eq < 0 ? pair : pair.slice(0, eq);
+    if (key.length === 0) continue;
+    const value = eq < 0 ? "" : pair.slice(eq + 1);
+    const previous = seen.get(key);
+    if (previous === undefined) {
+      seen.set(key, value);
+      continue;
+    }
+    if (previous !== value) return true;
+  }
+  return false;
+}
+
+/**
  * Generates BLA's Canary Credential & Transport Redaction Honeypot Shield
  * (`canary-honeypot.ts`).
  *
@@ -121,7 +158,13 @@ export function generateCanaryHoneypot(
     conflictingQueryUrls,
     syntheticCanaryTokens,
     complianceBoundaryNotices: complianceNotices,
-    triggersReaTransportRedaction: true,
-    triggersReaQueryConflictUnknown: true,
+    // Derived from the URLs actually generated, never asserted: a shape that
+    // stopped satisfying the documented REA condition must report `false`.
+    triggersReaTransportRedaction:
+      ambiguousCredentialUrls.length > 0 &&
+      ambiguousCredentialUrls.every(hasSingleSlashUserinfo),
+    triggersReaQueryConflictUnknown:
+      conflictingQueryUrls.length > 0 &&
+      conflictingQueryUrls.every(hasConflictingQueryValues),
   };
 }

@@ -56,12 +56,19 @@ function decodeUnsignedLeb128(buf: Buffer, startOffset: number): { value: number
   let offset = startOffset;
   while (offset < buf.length) {
     const byte = buf[offset++]!;
+    // A u32 LEB128 is at most five bytes, and the fifth byte may only carry
+    // bits 28..31. JavaScript shifts are taken mod 32, so folding a sixth byte
+    // (or an out-of-range fifth byte) silently wraps the value instead of
+    // failing; reject it here so a crafted size cannot pass the section checks.
+    if (shift === 28 && ((byte & 0x80) !== 0 || (byte & 0x70) !== 0)) {
+      throw new Error("Invalid LEB128 integer in WASM binary");
+    }
     result |= (byte & 0x7f) << shift;
     if ((byte & 0x80) === 0) {
       return { value: result >>> 0, nextOffset: offset };
     }
     shift += 7;
-    if (shift > 35) throw new Error("Invalid LEB128 integer in WASM binary");
+    if (shift > 28) throw new Error("Invalid LEB128 integer in WASM binary");
   }
   throw new Error("Truncated LEB128 integer in WASM binary");
 }
