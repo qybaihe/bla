@@ -3,17 +3,17 @@
  *
  * Flags structural / high-entropy secrets that still sit as cleartext string
  * literals in panel.html / license.cjs (and sibling JS). Does **not** claim
- * encrypted strings are unrecoverable — only that cleartext footguns are gone.
+ * encrypted strings are unrecoverable â€” only that cleartext footguns are gone.
  *
- * Sensitive (hit → finding):
- *   1. Shannon entropy ≥ 4.0 bit/char AND length ≥ 16 (key/token-shaped)
- *   2. FLAG{…}, http(s):// endpoints, -----BEGIN…, base64/hex ≥ 24
+ * Sensitive (hit â†’ finding):
+ *   1. Shannon entropy â‰¥ 4.0 bit/char AND length â‰¥ 16 (key/token-shaped)
+ *   2. FLAG{â€¦}, http(s):// endpoints, -----BEGINâ€¦, base64/hex â‰¥ 24
  *   3. Derive/unlock contract key-name literals outside a small allowlist
  *
  * Avoid false positives:
- *   - length < 8 → skip
- *   - pure UI copy (no high entropy, no structural markers) → skip
- *   - strings already behind the XOR decrypt stub (_blaS(i) / table) → skip
+ *   - length < 8 â†’ skip
+ *   - pure UI copy (no high entropy, no structural markers) â†’ skip
+ *   - strings already behind the XOR decrypt stub (_blaS(i) / table) â†’ skip
  *   - allowPlaintextString escapes bankrupt refuse
  *
  * DEFENSIVE ONLY.
@@ -81,6 +81,13 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_FILES = 48;
 const MAX_SCAN_CHARS = 800_000;
+/**
+ * How deep `${ ... }` may nest before the tolerant scanner stops descending.
+ * The Babel path is iterative because bundled code nests far deeper than the JS
+ * stack allows; the fallback scanner recurses once per level, so it needs a
+ * budget of its own. Exceeding it is reported, never silently ignored.
+ */
+const MAX_TEMPLATE_NESTING = 64;
 
 const TARGET_BASENAME =
   /^(?:panel\.html?|license\.cjs|license\.js|vault\.cjs|vault\.js|gate\.cjs|gate\.js|auth\.cjs|auth\.js|entitlement\.cjs|entitlement\.js|activate\.cjs|activate\.js)$/i;
@@ -138,8 +145,8 @@ function isBase64ish(s: string): boolean {
 
 /**
  * An alphabet, not a secret: most neighbouring characters are consecutive code
- * points (`ABC…xyz0123…`, a Base58 table, the hex digits). A random token
- * almost never has two neighbours in sequence, let alone most of them — while
+ * points (`ABCâ€¦xyz0123â€¦`, a Base58 table, the hex digits). A random token
+ * almost never has two neighbours in sequence, let alone most of them â€” while
  * every Base64 / Base32 / Base58 / nanoid implementation ships such a table.
  */
 export function isSequentialAlphabet(s: string): boolean {
@@ -166,7 +173,7 @@ const COMMON_BIGRAM_CHANCE = COMMON_BIGRAMS.size / 676;
 /**
  * Standard deviations above chance at which a string counts as written rather
  * than generated. Calibrated, together with the charset and path tests below,
- * on ordinary library code and on generated tokens of 16–64 characters: at 3.5
+ * on ordinary library code and on generated tokens of 16â€“64 characters: at 3.5
  * the three clear 99.7% of what the entropy rule used to flag there (prose,
  * identifiers, file names) and still flag 99.9% of the tokens.
  */
@@ -177,7 +184,7 @@ function isAsciiLetter(code: number): boolean {
 }
 
 /**
- * Written text — a sentence, a camelCase identifier, a header name — rather
+ * Written text â€” a sentence, a camelCase identifier, a header name â€” rather
  * than a generated value. High Shannon entropy cannot tell the two apart
  * (English runs at about 4.2 bits per character); letter-pair statistics can.
  */
@@ -190,7 +197,7 @@ export function looksLikeNaturalText(s: string): boolean {
     const b = s.charCodeAt(i);
     if (!isAsciiLetter(a) || !isAsciiLetter(b)) continue;
     pairs += 1;
-    // Inside a word the case never rises ("ab", "Ab", "AB" — not "aB"), so a
+    // Inside a word the case never rises ("ab", "Ab", "AB" â€” not "aB"), so a
     // rise is a word boundary, and in a mixed-case token it is half the pairs.
     if (a >= 97 && b <= 90) continue;
     if (COMMON_BIGRAMS.has(lower[i - 1]! + lower[i]!)) hits += 1;
@@ -209,7 +216,7 @@ const PATH_LIKE_RE =
 
 /**
  * A generated value: token-shaped, not a path, and not made of words. This is
- * what the entropy rule is for — on its own that rule fires on every error
+ * what the entropy rule is for â€” on its own that rule fires on every error
  * message of sixteen characters or more.
  */
 export function looksLikeRandomToken(s: string): boolean {
@@ -356,10 +363,14 @@ const REGEX_PRECEDING_KEYWORD =
 
 /**
  * Tolerant fallback scanner for text Babel cannot parse. Unlike a flat regex it
- * tracks comments, regex literals, and `${…}` nesting, so the code *between*
+ * tracks comments, regex literals, and `${â€¦}` nesting, so the code *between*
  * two template literals is never mistaken for a string.
  */
-function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
+function scanStringLiterals(
+  source: string,
+  baseLine = 1,
+  state: { nestingTruncated: boolean } = { nestingTruncated: false },
+): ExtractedLiteral[] {
   const out: ExtractedLiteral[] = [];
   const n = source.length;
   let line = baseLine;
@@ -370,8 +381,19 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
     if (ch === "\n") line += 1;
   };
 
+  /**
+   * How deep `${ ... }` may nest before the scanner stops descending. The AST
+   * path is iterative because "bundled code nests far deeper than the JS stack
+   * allows"; this fallback recurses once per level, so it needs a budget of its
+   * own. Exceeding it is reported, never silently ignored.
+   */
+
   /** Scans code until `stopAtBrace` depth closes (or EOF); returns the new index. */
-  const scanCode = (from: number, stopAtBrace: boolean): number => {
+  const scanCode = (from: number, stopAtBrace: boolean, nesting = 0): number => {
+    if (nesting > MAX_TEMPLATE_NESTING) {
+      state.nestingTruncated = true;
+      return from;
+    }
     let i = from;
     let depth = 0;
     while (i < n) {
@@ -417,7 +439,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
         continue;
       }
       if (c === "`") {
-        i = scanTemplate(i + 1);
+        i = scanTemplate(i + 1, nesting + 1);
         lastSignificant = "`";
         tail = "";
         continue;
@@ -474,7 +496,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
   };
 
   /** Scans a template body starting just after the opening backtick. */
-  const scanTemplate = (from: number): number => {
+  const scanTemplate = (from: number, nesting = 0): number => {
     let i = from;
     let chunk = "";
     let chunkLine = line;
@@ -496,7 +518,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
       }
       if (c === "$" && source[i + 1] === "{") {
         flush();
-        i = scanCode(i + 2, true);
+        i = scanCode(i + 2, true, nesting + 1);
         chunkLine = line;
         continue;
       }
@@ -512,7 +534,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
   return out;
 }
 
-const HTML_SNIFF_RE = /^﻿?\s*<(?:!doctype\b|html\b|head\b|body\b|script\b|!--)/i;
+const HTML_SNIFF_RE = /^ï»¿?\s*<(?:!doctype\b|html\b|head\b|body\b|script\b|!--)/i;
 const HTML_SCRIPT_BLOCK_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 const HTML_ATTRIBUTE_VALUE_RE = /=\s*(?:"([^"]*)"|'([^']*)')/g;
 
@@ -561,13 +583,16 @@ function extractLiteralsFromHtml(source: string): ExtractedLiteral[] {
   return out;
 }
 
-function extractLiteralsDetailed(source: string): LiteralExtraction {
+function extractLiteralsDetailed(
+  source: string,
+  state?: { nestingTruncated: boolean },
+): LiteralExtraction {
   if (HTML_SNIFF_RE.test(source) || /<script\b/i.test(source)) {
     return { literals: extractLiteralsFromHtml(source), exact: false };
   }
   const viaAst = extractLiteralsFromJsAst(source);
   if (viaAst !== null) return { literals: viaAst, exact: true };
-  return { literals: scanStringLiterals(source), exact: false };
+  return { literals: scanStringLiterals(source, 1, state), exact: false };
 }
 
 /**
@@ -598,7 +623,7 @@ function escapeForSourceSearch(literal: string): string {
 
 /**
  * True when a literal already lives inside the XOR encrypt-strings table
- * (opaque payload / index calls) — do not re-flag.
+ * (opaque payload / index calls) â€” do not re-flag.
  */
 export function looksAlreadyEncrypted(source: string, literal: string): boolean {
   if (source.includes("_blaS(") && source.includes("_blaT")) {
@@ -607,9 +632,9 @@ export function looksAlreadyEncrypted(source: string, literal: string): boolean 
       return true;
     }
   }
-  // Combinatorial AST leaves chunks but not the full literal as one piece ≥8.
+  // Combinatorial AST leaves chunks but not the full literal as one piece â‰¥8.
   // The literal was unescaped on extraction, so also accept its escaped
-  // spelling — otherwise a secret written with one escape sequence would be
+  // spelling â€” otherwise a secret written with one escape sequence would be
   // treated as "absent from source" and silently skipped.
   if (
     literal.length >= 8 &&
@@ -623,7 +648,7 @@ export function looksAlreadyEncrypted(source: string, literal: string): boolean 
 
 /**
  * Runs inside a regular-expression pattern that are unmistakably a digest or
- * an encoded blob (`/^5e88…42d8$/`). Character classes spell out alphabets and
+ * an encoded blob (`/^5e88â€¦42d8$/`). Character classes spell out alphabets and
  * ranges, not values, so they are skipped; a pattern's metacharacters would
  * trip the entropy rule on any ordinary expression, so only hex / Base64 runs
  * count.
@@ -636,7 +661,7 @@ export function regexPatternSecretRuns(pattern: string): string[] {
 }
 
 /**
- * `true` for a value this lint reports at `error` severity — the ones a harden
+ * `true` for a value this lint reports at `error` severity â€” the ones a harden
  * report lists as `plaintextSurvivors` when they are still readable.
  */
 export function isShippedSecretLiteral(value: string): boolean {
@@ -658,7 +683,7 @@ export function classifySensitiveLiteral(
   if (/https?:\/\/[^\s"'<>]+/i.test(literal)) {
     return "plaintext-url-endpoint";
   }
-  // The statistical rules below fire on any long, varied string — which is
+  // The statistical rules below fire on any long, varied string â€” which is
   // exactly what an encoding alphabet is.
   const alphabet = isSequentialAlphabet(literal);
   // The Base64 alphabet includes "/", so a lowercase path such as
@@ -715,7 +740,17 @@ export function lintPlaintextSecretsSource(
     });
   }
 
-  const extraction = extractLiteralsDetailed(truncated);
+  const scanState = { nestingTruncated: false };
+  const extraction = extractLiteralsDetailed(truncated, scanState);
+  if (scanState.nestingTruncated) {
+    findings.push({
+      id: "plaintext-scan-truncated",
+      severity: severityFor("plaintext-scan-truncated"),
+      summary: `Plaintext-secret scan truncated: the tolerant scanner stopped at ${MAX_TEMPLATE_NESTING} nested template levels, so code below that depth was not inspected.`,
+      evidence: `template nesting exceeded ${MAX_TEMPLATE_NESTING} levels`,
+      literal: "",
+    });
+  }
   for (const { value: lit, line, inRegex } of extraction.literals) {
     // A parsed literal is verbatim cleartext in the file; the "no longer in the
     // source" suppression only makes sense for the tolerant scanner's guesses.
@@ -730,10 +765,10 @@ export function lintPlaintextSecretsSource(
       severity: severityFor(id),
       summary:
         inRegex === true
-          ? `Cleartext sensitive value inside a regular expression (${id}) — bla_harden rebuilds such a regex from a split string at maximum / bankrupt only; bla_encrypt_strings and the lower intensities leave it readable: build it with new RegExp(<string literal>) or move the value out of the shipped file`
+          ? `Cleartext sensitive value inside a regular expression (${id}) â€” bla_harden rebuilds such a regex from a split string at maximum / bankrupt only; bla_encrypt_strings and the lower intensities leave it readable: build it with new RegExp(<string literal>) or move the value out of the shipped file`
           : `Cleartext sensitive literal (${id})`,
       evidence: lit.slice(0, 120),
-      literal: lit.length > 200 ? `${lit.slice(0, 200)}…` : lit,
+      literal: lit.length > 200 ? `${lit.slice(0, 200)}â€¦` : lit,
       ...(line !== undefined ? { line } : {}),
       ...(inRegex === true ? { inRegex: true as const } : {}),
     });
@@ -746,9 +781,9 @@ export function lintPlaintextSecretsSource(
     errorFindings.length > 0 && options.allowPlaintextString !== true;
 
   const baseAdvice = shouldRefuseBankrupt
-    ? "ERROR: Cleartext sensitive literals remain — run bla_encrypt_strings (XOR/combinatorial; never JS AES) or pass allow_plaintext_string (lab only)."
+    ? "ERROR: Cleartext sensitive literals remain â€” run bla_encrypt_strings (XOR/combinatorial; never JS AES) or pass allow_plaintext_string (lab only)."
     : looksExposed
-      ? "WARNING: Non-refusing sensitive literals (e.g. URLs) still in cleartext — prefer bla_encrypt_strings."
+      ? "WARNING: Non-refusing sensitive literals (e.g. URLs) still in cleartext â€” prefer bla_encrypt_strings."
       : "No cleartext sensitive-literal findings (heuristic).";
   const oneLineAdvice = scanTruncated
     ? `${baseAdvice} NOTE: only the first ${MAX_SCAN_CHARS} of ${source.length} characters were scanned; the tail was not inspected.`
@@ -902,7 +937,7 @@ export function plaintextSecretRefuseMessage(
   const ids = [...new Set(report.findings.map((f) => f.id))].join(", ");
   return (
     `Plaintext sensitive literals in ${basename(filePath)} (${ids}). ` +
-    `Encrypt with bla_encrypt_strings (seed-derived XOR — never JS-side AES wrap-key) ` +
+    `Encrypt with bla_encrypt_strings (seed-derived XOR â€” never JS-side AES wrap-key) ` +
     `or pass allowPlaintextString / --allow-plaintext-string / allow_plaintext_string (lab only).`
   );
 }
