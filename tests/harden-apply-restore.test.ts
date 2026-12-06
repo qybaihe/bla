@@ -204,6 +204,37 @@ describe("harden apply / restore", () => {
     expect(report.nextSteps?.[0]).toMatch(/apply did not promote anything/);
   }, 60000);
 
+  it("keeps a declared bin launcher out of the build-output promotion", () => {
+    const dir = tempDir("bla-apply-bin-");
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    const launcher = "#!/usr/bin/env node\nconsole.log('launcher');\n";
+    writeFileSync(join(dir, "bin", "cli.js"), launcher, "utf8");
+    writeFileSync(join(dir, "dist", "main.cjs"), MAIN, "utf8");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "bin-fixture",
+        version: "1.0.0",
+        bin: { cli: "./bin/cli.js" },
+      }),
+      "utf8",
+    );
+
+    const report = hardenProject({
+      directory: dir,
+      apply: true,
+      applyStateRoot: tempDir("bla-apply-state-"),
+      intensity: "balanced",
+      seed: "apply-seed",
+    });
+
+    expect(report.apply?.status).toBe("refused");
+    expect(report.apply?.sourceFiles).toEqual(["bin/cli.js"]);
+    expect(readFileSync(join(dir, "bin", "cli.js"), "utf8")).toBe(launcher);
+    expect(readFileSync(join(dir, "dist", "main.cjs"), "utf8")).toBe(MAIN);
+  }, 60000);
+
   it("keeps the previous hardened build when a re-harden fails", () => {
     const dir = makeBuiltProject();
     const stateRoot = tempDir("bla-apply-state-");
