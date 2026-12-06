@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
@@ -608,8 +608,19 @@ function auditTargetUncached(targetPath: string): AuditReport {
         skippedDirectories++;
         return;
       }
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        // A directory the process cannot list is a coverage gap, not a crash:
+        // name it and keep auditing the rest of the tree, the way an unreadable
+        // file is handled below.
+        unreadableFiles.push(relative(absPath, dir).split(sep).join("/") || ".");
+        skippedDirectories++;
+        return;
+      }
       let entriesSeen = 0;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      for (const entry of entries) {
         entriesSeen++;
         if (entriesSeen > MAX_DIR_ENTRIES) {
           skippedDirectories++;
