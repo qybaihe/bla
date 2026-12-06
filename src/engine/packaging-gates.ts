@@ -4,7 +4,7 @@
  * Aggregates every bankrupt refuse lint that harden already runs at project
  * level, plus advisory lane / panel-derive discovery (protect still refuses
  * those per-file). Agents call this via `bla lint` / MCP `bla_lint` instead of
- * eight separate tools.
+ * the individual `bla_lint_*` tools.
  *
  * Honesty: gates close *packaging* footguns. They do **not** claim white-box
  * secrecy against full WASM RE / online guessing / SMT (R8–R12 residual).
