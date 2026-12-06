@@ -1,5 +1,14 @@
 import { createHash, createPublicKey } from "node:crypto";
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { verifyManifestSignature } from "./manifest-signing.js";
 
@@ -12,6 +21,61 @@ const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 
 /** Read granularity for artifact hashing; verification must not load the artifact whole. */
 const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/** A pinned public key is a small PEM; anything larger is not one we read. */
+const MAX_PINNED_KEY_BYTES = 64 * 1024;
+
+/**
+ * Read a pinned public key through one guarded descriptor. A final-component
+ * symlink is refused, the read is size-capped, and the descriptor is re-checked
+ * against the pre-open `lstat`, so a path that swaps files between the two calls
+ * cannot substitute another key.
+ */
+function readPinnedPublicKeyOrThrow(pemPath: string): string {
+  const resolved = resolve(pemPath);
+  const linkStats = lstatSync(resolved, { throwIfNoEntry: false });
+  if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
+    throw new Error(`${resolved} is not a regular file (symlinks are not followed)`);
+  }
+  if (linkStats.size > MAX_PINNED_KEY_BYTES) {
+    throw new Error(`pinned public key exceeds the ${MAX_PINNED_KEY_BYTES}-byte size limit: ${resolved}`);
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(
+      resolved,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.dev !== linkStats.dev ||
+      stat.ino !== linkStats.ino ||
+      stat.size > MAX_PINNED_KEY_BYTES
+    ) {
+      throw new Error("pinned public key changed before opening");
+    }
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    const after = fstatSync(fd);
+    if (
+      length !== stat.size ||
+      after.size !== stat.size ||
+      after.mtimeMs !== stat.mtimeMs ||
+      after.ctimeMs !== stat.ctimeMs
+    ) {
+      throw new Error("pinned public key changed while it was being read");
+    }
+    return buffer.subarray(0, length).toString("utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
  * SHA-256 of a protected artifact, read through one descriptor in fixed chunks.
@@ -26,10 +90,19 @@ function hashArtifactBytesSync(absPath: string): string {
   if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
     throw new Error(`${absPath} is not a regular file (symlinks are not followed)`);
   }
-  const fd = openSync(absPath, "r");
+  const fd = openSync(
+    absPath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
   try {
     const before = fstatSync(fd);
-    if (!before.isFile()) throw new Error(`${absPath} is not a regular file`);
+    if (
+      !before.isFile() ||
+      before.dev !== linkStats.dev ||
+      before.ino !== linkStats.ino
+    ) {
+      throw new Error(`${absPath} changed before it could be hashed`);
+    }
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(Math.min(HASH_CHUNK_BYTES, Math.max(1, before.size)));
     let offset = 0;
@@ -43,7 +116,8 @@ function hashArtifactBytesSync(absPath: string): string {
     if (
       after.size !== before.size ||
       offset !== before.size ||
-      after.mtimeMs !== before.mtimeMs
+      after.mtimeMs !== before.mtimeMs ||
+      after.ctimeMs !== before.ctimeMs
     ) {
       throw new Error("artifact changed while it was being hashed");
     }
@@ -152,7 +226,7 @@ export function verifyManifestFile(
       };
     }
     try {
-      const expected = normalizePublicKeyPem(readFileSync(resolve(publicKeyPath), "utf8"));
+      const expected = normalizePublicKeyPem(readPinnedPublicKeyOrThrow(publicKeyPath));
       const actual = normalizePublicKeyPem(embedded);
       if (expected !== actual) {
         return {
