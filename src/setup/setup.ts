@@ -155,30 +155,23 @@ function hashMcpEntry(entry: McpServerRegistration): string {
 }
 
 function isBlaOwnedMcpEntry(entry: McpServerRegistration): boolean {
-  const cmd = entry.command.trim();
-  const joinedArgs = entry.args.join(" ");
-  if (
-    cmd === "bla" ||
-    cmd === "bla-agents" ||
-    cmd === "bla-shield" ||
-    cmd.endsWith("/bla") ||
-    cmd.endsWith("\\bla") ||
-    cmd.endsWith("/bla-agents") ||
-    cmd.endsWith("\\bla-agents") ||
-    cmd.endsWith("/bla-shield") ||
-    cmd.endsWith("\\bla-shield")
-  ) {
+  const executable = entry.command.trim().split(/[\\/]/).pop() ?? "";
+  if (["bla", "bla-agents", "bla-shield"].includes(executable.replace(/\.cmd$/i, ""))) {
     return true;
   }
-  if (
-    joinedArgs.includes(BLA_IDENTITY.packageName) ||
-    joinedArgs.includes(BLA_IDENTITY.packageAlias) ||
-    joinedArgs.includes("dist/cli.js") ||
-    joinedArgs.includes("src/cli.ts")
-  ) {
-    return true;
-  }
-  return false;
+  // Only infer ownership from the package npx actually launches. A substring
+  // in another package name, an argument, or a generic dist/cli.js path does
+  // not identify BLA. Custom registrations remain owned through the manifest.
+  if (!/^npx(?:\.cmd)?$/i.test(executable)) return false;
+  let index = 0;
+  while (["-y", "--yes", "--no-install", "--"].includes(entry.args[index] ?? "")) index++;
+  const packageSpec = entry.args[index] ?? "";
+  const isBlaPackage = [BLA_IDENTITY.packageName, BLA_IDENTITY.packageAlias].some(
+    (name) => packageSpec === name ||
+      (packageSpec.startsWith(`${name}@`) && packageSpec.length > name.length + 1 &&
+        !/[\s/\\]/.test(packageSpec.slice(name.length + 1))),
+  );
+  return isBlaPackage && entry.args[index + 1] === "mcp";
 }
 
 interface ConfigSnapshot {
@@ -426,6 +419,7 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
   if (requestedList && requestedList.length > 0) {
     for (const rawId of requestedList) {
       const norm = normalizeClientId(String(rawId));
+      if (!norm) throw new Error(`Unknown agent client selector: ${String(rawId)}`);
       if (norm && !explicitClients.includes(norm)) {
         explicitClients.push(norm);
       }
@@ -558,8 +552,8 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
       }
 
       if (readRes.status === "invalid_entry" && !options.force) {
-        const prevManifestRecord = updatedManifestClients[client.id];
-        if (!prevManifestRecord) {
+        // A previous installation does not prove ownership of a replaced entry.
+        if (!readRes.entry) {
           anyError = true;
           completedActions.push({
             clientId: client.id,
@@ -583,7 +577,7 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
         }
       }
 
-      if (readRes.status === "valid" && readRes.entry && !options.force) {
+      if (readRes.entry && !options.force) {
         const prevManifestRecord = updatedManifestClients[client.id];
         const entryHash = hashMcpEntry(readRes.entry);
         const ownedByManifest = prevManifestRecord?.writtenEntryHash === entryHash;
@@ -850,6 +844,7 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
     const normalizedSet = new Set<SupportedAgentClientId>();
     for (const rawId of requestedList) {
       const norm = normalizeClientId(String(rawId));
+      if (!norm) throw new Error(`Unknown agent client selector: ${String(rawId)}`);
       if (norm) normalizedSet.add(norm);
     }
     targetClients = allClients.filter((c) => normalizedSet.has(c.id));
@@ -890,7 +885,7 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
       const readRes = adapter.readServer(rawConfig, BLA_IDENTITY.mcpServerName);
       if (readRes.status === "malformed") {
         conflictReason = readRes.error ?? `Malformed configuration at '${client.configPath}'; refusing to modify`;
-      } else if (readRes.status === "invalid_entry" && !manifestRecord && !options.force) {
+      } else if (readRes.status === "invalid_entry" && !readRes.entry && !options.force) {
         conflictReason = readRes.error ??
           `Invalid non-BLA entry '${BLA_IDENTITY.mcpServerName}' in '${client.configPath}'; refusing to remove`;
       } else if (readRes.entry && !options.force &&

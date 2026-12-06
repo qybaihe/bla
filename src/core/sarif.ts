@@ -41,6 +41,18 @@ export interface SarifLog {
   ];
 }
 
+/** Convert a filesystem path to a URI reference without interpreting #, ? or %. */
+export function sarifArtifactUri(path: string): string {
+  const normalized = path.replaceAll("\\", "/");
+  const encodePath = (value: string): string => value.split("/").map(encodeURIComponent).join("/");
+  if (/^[A-Za-z]:\//.test(normalized)) {
+    return `file:///${normalized.slice(0, 2)}${encodePath(normalized.slice(2))}`;
+  }
+  if (normalized.startsWith("//")) return `file:${encodePath(normalized)}`;
+  if (normalized.startsWith("/")) return `file://${encodePath(normalized)}`;
+  return encodePath(normalized);
+}
+
 /**
  * Formats an `AuditReport` (and optional `ReleaseExposureReport`) as a SARIF 2.1.0 JSON document
  * compatible with GitHub Code Scanning (`github/codeql-action/upload-sarif`).
@@ -86,9 +98,7 @@ export function buildSarifReport(
       ? item.location.slice(0, lineMatch.index)
       : item.location;
     const startLine = lineMatch ? Number.parseInt(lineMatch[1]!, 10) : undefined;
-    const normalizedUri = sanitizeTerminalText(
-      (uriPart || audit.targetPath).replace(/\\/g, "/"),
-    );
+    const normalizedUri = sarifArtifactUri(uriPart || audit.targetPath);
 
     results.push({
       ruleId,
@@ -129,7 +139,7 @@ export function buildSarifReport(
         locations: [
           {
             physicalLocation: {
-              artifactLocation: { uri: sanitizeTerminalText(f.file.replace(/\\/g, "/")) },
+              artifactLocation: { uri: sarifArtifactUri(f.file) },
             },
           },
         ],

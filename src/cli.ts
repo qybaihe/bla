@@ -330,7 +330,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   // A value flag's value must not be another flag: `bla protect app.js --output
   // --in-place` used to set the output path to the literal string `--in-place`.
-  // Only a separate `--`-prefixed token counts as a flag here; an explicit
+  // Separate long options and known short options cannot be values. An explicit
   // `--flag=--value` binds its value unambiguously, and negative numbers
   // (`--fail-under=-1`) keep their meaning for the range check.
   const readFlagValue = (flag: string): string | undefined => {
@@ -340,7 +340,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       argErrors.push(`${flag} requires a value`);
       return undefined;
     }
-    if (value.startsWith("--") && !equalsBoundValues.has(nextIndex)) {
+    if ((value.startsWith("--") || /^-[cfhovy]$/.test(value)) && !equalsBoundValues.has(nextIndex)) {
       argErrors.push(`${flag} requires a value; '${value}' is another flag`);
       return undefined;
     }

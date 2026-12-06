@@ -16,7 +16,7 @@ export function canonicalManifestJson(value: unknown): string {
     throw new TypeError("Manifest JSON numbers must be finite");
   }
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) return `[${value.map(canonicalManifestJson).join(",")}]`;
+  if (Array.isArray(value)) return `[${Array.from(value, canonicalManifestJson).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 /**
@@ -86,18 +86,13 @@ export function isTestFileName(name: string): boolean {
   return TEST_FILE_RE.test(name);
 }
 
-const packageRootCache = new Map<string, boolean>();
-
 function isPackageRoot(dir: string): boolean {
-  const cached = packageRootCache.get(dir);
-  if (cached !== undefined) return cached;
-  const result =
-    existsSync(join(dir, "package.json")) ||
+  // MCP processes outlive project edits: neither a positive nor a negative
+  // package-root result can be cached for the lifetime of this module.
+  return existsSync(join(dir, "package.json")) ||
     existsSync(join(dir, "pyproject.toml")) ||
     existsSync(join(dir, "deno.json")) ||
     existsSync(join(dir, "deno.jsonc"));
-  packageRootCache.set(dir, result);
-  return result;
 }
 
 /**
@@ -129,7 +124,9 @@ interface PackageManifest {
 
 function readPackageManifest(packageRoot: string): PackageManifest | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
+    const text = readSmallTextFile(join(packageRoot, "package.json"));
+    if (text === undefined) return undefined;
+    const parsed: unknown = JSON.parse(text);
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as PackageManifest)
       : undefined;
@@ -178,15 +175,28 @@ const PYPROJECT_SCRIPT_TABLES: ReadonlySet<string> = new Set([
 ]);
 const SETUP_CFG_SCRIPT_GROUPS: ReadonlySet<string> = new Set(["console_scripts", "gui_scripts"]);
 const PYTHON_MODULE_PATH_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
-const PYTHON_MANIFEST_MAX_BYTES = 512 * 1024;
+const MANIFEST_MAX_BYTES = 512 * 1024;
 
 function readSmallTextFile(path: string): string | undefined {
+  let fd: number | undefined;
   try {
-    const stat = statSync(path);
-    if (!stat.isFile() || stat.size > PYTHON_MANIFEST_MAX_BYTES) return undefined;
-    return readFileSync(path, "utf8");
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return undefined;
+    // Read from the checked handle and reserve one byte to detect growth.
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length !== stat.size) return undefined;
+    return buffer.subarray(0, length).toString("utf8");
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -214,8 +224,9 @@ export function readPythonDeclaredEntryModules(projectRoot: string): string[] {
       const line = raw.trim();
       if (line.length === 0 || line.startsWith("#")) continue;
       const header = /^\[\s*([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
-      if (header) {
-        table = header[1]!.replace(/\s+/g, "");
+      if (line.startsWith("[")) {
+        // An array-of-tables or unsupported header also ends the script table.
+        table = header ? header[1]!.replace(/\s+/g, "") : "";
         continue;
       }
       if (!PYPROJECT_SCRIPT_TABLES.has(table)) continue;
