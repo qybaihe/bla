@@ -30,4 +30,17 @@ describe("plaintext-secret fallback scanner nesting budget", () => {
 
     expect(report.findings.some((f) => f.id === "plaintext-scan-truncated")).toBe(false);
   }, 20000);
+
+  it("still sniffs a BOM-prefixed HTML document as markup rather than JS", () => {
+    const hex = "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8";
+    // Quoted prose between tags (no `=`) is not an attribute or script literal
+    // in HTML, whereas the JS fallback scanner would extract it as a false positive.
+    const prose = `\uFEFF<!DOCTYPE html><html><body><div>"${hex}"</div></body></html>`;
+    const proseReport = lintPlaintextSecretsSource(prose, { path: "bom.html" });
+    expect(proseReport.findings.some((f) => f.id === "plaintext-b64-or-hex")).toBe(false);
+
+    const attr = `\uFEFF<!DOCTYPE html><html><body><a href="https://example.test/unlock">x</a></body></html>`;
+    const attrReport = lintPlaintextSecretsSource(attr, { path: "bom.html" });
+    expect(attrReport.findings.map((f) => f.id)).toContain("plaintext-url-endpoint");
+  });
 });
