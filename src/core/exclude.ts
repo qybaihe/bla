@@ -7,7 +7,16 @@
  * matches any path segment (`vendor`, `*.min.js`). A single star stays inside
  * one segment, a double star crosses segments, `?` is one character. There is
  * no negation.
+ *
+ * The glob itself is compiled by `globToRegExp`, which consumes a whole `*` run
+ * before emitting one fragment. The patterns are project-supplied (`.blarc`,
+ * `bla.config.json`, `package.json#bla`), so emitting one fragment per `*` would
+ * turn `**********x` into chained `.*` quantifiers that backtrack exponentially
+ * on a name that does not match — blocking discovery, and with it the
+ * single-threaded MCP server, with no cancellation point.
  */
+import { globToRegExp } from "./sibling-globs.js";
+
 export function compileExcludeMatcher(
   patterns: readonly string[] | undefined,
 ): ((relativePath: string) => boolean) | undefined {
@@ -19,28 +28,7 @@ export function compileExcludeMatcher(
       .replace(/^(?:\.\/)+/, "")
       .replace(/\/+$/, "");
     if (pattern.length === 0) continue;
-    let source = "";
-    for (let i = 0; i < pattern.length; i++) {
-      const ch = pattern[i]!;
-      if (ch === "*") {
-        if (pattern[i + 1] === "*") {
-          i++;
-          if (pattern[i + 1] === "/") {
-            i++;
-            source += "(?:.*/)?";
-          } else {
-            source += ".*";
-          }
-        } else {
-          source += "[^/]*";
-        }
-      } else if (ch === "?") {
-        source += "[^/]";
-      } else {
-        source += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-      }
-    }
-    compiled.push({ anchored: pattern.includes("/"), re: new RegExp(`^${source}$`) });
+    compiled.push({ anchored: pattern.includes("/"), re: globToRegExp(pattern) });
   }
   if (compiled.length === 0) return undefined;
   return (relativePath: string): boolean => {

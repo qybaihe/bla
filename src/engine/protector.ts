@@ -1024,6 +1024,7 @@ function protectTargetInner(
   let honeySourceMapsGenerated = 0;
   let binarySectionsPatched = 0;
   let protectionSkipped: string | undefined;
+  const protectionWarnings: string[] = [];
   let weaveSkipReason: string | undefined;
   let wasmExportsRenamed = 0;
   let wasmExportRenames: { from: string; to: string; kind: string }[] = [];
@@ -1852,14 +1853,29 @@ function protectTargetInner(
     chaffPayloadsEmbedded = res.diagnosticsEmbedded;
     binarySectionsPatched = 1;
     counteredVectors.add("evm-bytecode-inspection");
+    if (res.exceedsEip170Limit) {
+      // Padded past the deployment ceiling: the artifact is hardened, but a chain
+      // that enforces EIP-170 will reject it. Say so instead of leaving the
+      // caller to discover it at deploy time.
+      protectionWarnings.push(
+        `Emitted EVM runtime is ${res.buffer.length} bytes, past the 24576-byte EIP-170 code-size limit, so a chain that enforces the cap will reject it; harden at a lower intensity to keep it deployable`,
+      );
+    }
   } else if (format === "pcap-capture") {
     const rawPcap = readFileSync(absInput);
     const res = protectPcapCaptureBuffer(rawPcap, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    decoyFunctionsInjected = res.packetsInjected;
+    decoyFunctionsInjected = res.applied ? res.packetsInjected : 0;
     chaffPayloadsEmbedded = res.canaryTokensEmbedded;
-    binarySectionsPatched = 1;
-    counteredVectors.add("pcap-capture-inspection");
+    // A passed-through capture is not a patched section and not a countered
+    // vector: the shield keeps the file byte-exact when the link type is not
+    // Ethernet (or the snaplen is 0), so the report says so instead.
+    binarySectionsPatched = res.applied ? 1 : 0;
+    if (res.applied) {
+      counteredVectors.add("pcap-capture-inspection");
+    } else {
+      protectionSkipped = res.skipReason ?? "capture left byte-exact";
+    }
   } else if (format === "gpu-ptx") {
     const rawPtx = readFileSync(absInput, "utf8");
     const res = protectGpuPtxText(rawPtx, { intensity, seed });
@@ -2006,6 +2022,7 @@ function protectTargetInner(
     originalSha256: beforeAudit.sha256,
     protectedSha256: afterAudit.sha256,
     ...(protectionSkipped ? { protectionSkipped } : {}),
+    ...(protectionWarnings.length > 0 ? { protectionWarnings } : {}),
     metrics,
     counteredReaVectors: [...counteredVectors],
     beforeAudit,

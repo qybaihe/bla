@@ -81,6 +81,13 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_FILES = 48;
 const MAX_SCAN_CHARS = 800_000;
+/**
+ * How deep `${ ... }` may nest before the tolerant scanner stops descending.
+ * The Babel path is iterative because bundled code nests far deeper than the JS
+ * stack allows; the fallback scanner recurses once per level, so it needs a
+ * budget of its own. Exceeding it is reported, never silently ignored.
+ */
+const MAX_TEMPLATE_NESTING = 64;
 
 const TARGET_BASENAME =
   /^(?:panel\.html?|license\.cjs|license\.js|vault\.cjs|vault\.js|gate\.cjs|gate\.js|auth\.cjs|auth\.js|entitlement\.cjs|entitlement\.js|activate\.cjs|activate\.js)$/i;
@@ -359,7 +366,11 @@ const REGEX_PRECEDING_KEYWORD =
  * tracks comments, regex literals, and `${…}` nesting, so the code *between*
  * two template literals is never mistaken for a string.
  */
-function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
+function scanStringLiterals(
+  source: string,
+  baseLine = 1,
+  state: { nestingTruncated: boolean } = { nestingTruncated: false },
+): ExtractedLiteral[] {
   const out: ExtractedLiteral[] = [];
   const n = source.length;
   let line = baseLine;
@@ -371,7 +382,11 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
   };
 
   /** Scans code until `stopAtBrace` depth closes (or EOF); returns the new index. */
-  const scanCode = (from: number, stopAtBrace: boolean): number => {
+  const scanCode = (from: number, stopAtBrace: boolean, nesting = 0): number => {
+    if (nesting > MAX_TEMPLATE_NESTING) {
+      state.nestingTruncated = true;
+      return from;
+    }
     let i = from;
     let depth = 0;
     while (i < n) {
@@ -417,7 +432,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
         continue;
       }
       if (c === "`") {
-        i = scanTemplate(i + 1);
+        i = scanTemplate(i + 1, nesting + 1);
         lastSignificant = "`";
         tail = "";
         continue;
@@ -474,7 +489,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
   };
 
   /** Scans a template body starting just after the opening backtick. */
-  const scanTemplate = (from: number): number => {
+  const scanTemplate = (from: number, nesting = 0): number => {
     let i = from;
     let chunk = "";
     let chunkLine = line;
@@ -496,7 +511,7 @@ function scanStringLiterals(source: string, baseLine = 1): ExtractedLiteral[] {
       }
       if (c === "$" && source[i + 1] === "{") {
         flush();
-        i = scanCode(i + 2, true);
+        i = scanCode(i + 2, true, nesting + 1);
         chunkLine = line;
         continue;
       }
@@ -561,13 +576,16 @@ function extractLiteralsFromHtml(source: string): ExtractedLiteral[] {
   return out;
 }
 
-function extractLiteralsDetailed(source: string): LiteralExtraction {
+function extractLiteralsDetailed(
+  source: string,
+  state?: { nestingTruncated: boolean },
+): LiteralExtraction {
   if (HTML_SNIFF_RE.test(source) || /<script\b/i.test(source)) {
     return { literals: extractLiteralsFromHtml(source), exact: false };
   }
   const viaAst = extractLiteralsFromJsAst(source);
   if (viaAst !== null) return { literals: viaAst, exact: true };
-  return { literals: scanStringLiterals(source), exact: false };
+  return { literals: scanStringLiterals(source, 1, state), exact: false };
 }
 
 /**
@@ -715,7 +733,17 @@ export function lintPlaintextSecretsSource(
     });
   }
 
-  const extraction = extractLiteralsDetailed(truncated);
+  const scanState = { nestingTruncated: false };
+  const extraction = extractLiteralsDetailed(truncated, scanState);
+  if (scanState.nestingTruncated) {
+    findings.push({
+      id: "plaintext-scan-truncated",
+      severity: severityFor("plaintext-scan-truncated"),
+      summary: `Plaintext-secret scan truncated: the tolerant scanner stopped at ${MAX_TEMPLATE_NESTING} nested template levels, so code below that depth was not inspected.`,
+      evidence: `template nesting exceeded ${MAX_TEMPLATE_NESTING} levels`,
+      literal: "",
+    });
+  }
   for (const { value: lit, line, inRegex } of extraction.literals) {
     // A parsed literal is verbatim cleartext in the file; the "no longer in the
     // source" suppression only makes sense for the tolerant scanner's guesses.

@@ -54,6 +54,20 @@ jobs:
       - name: Build dist & CLI
         run: npm run build
 
+      # `npm run build` starts with `sync-version`, which rewrites ten tracked
+      # files in the runner's tree. The drift test below then reads the repaired
+      # tree, so a commit that bumped package.json without regenerating them
+      # could never fail. Compare with HEAD to make that visible.
+      - name: Assert the build left the tree unchanged
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        shell: bash
+        run: |
+          if ! git diff --exit-code --stat; then
+            echo "::error::npm run build rewrote tracked files; commit the regenerated surfaces"
+            git diff --name-only
+            exit 1
+          fi
+
       # `files` is an allowlist, so a root `.npmignore` cannot filter inside an
       # included directory — the negation in `package.json` is the only thing
       # keeping BLA's own source maps (`tsconfig.json` sets `sourceMap` and
@@ -95,6 +109,12 @@ jobs:
           CRACKME_V7_CERT: ${{ secrets.CRACKME_V7_CERT }}
           CRACKME_V8_KEY: ${{ secrets.CRACKME_V8_KEY }}
           CRACKME_V8_FLAG: ${{ secrets.CRACKME_V8_FLAG }}
+          # v9 is the current challenge (`challenge/README.md`). `npm run
+          # crackme:seal` chains `v9-seal.mjs`, which silently prints a NOTE and
+          # exits 0 when these are unset — so binding them is what makes the live
+          # challenge's rebuild actually reproduce instead of skipping.
+          CRACKME_V9_KEY: ${{ secrets.CRACKME_V9_KEY }}
+          CRACKME_V9_FLAG: ${{ secrets.CRACKME_V9_FLAG }}
         run: npm run crackme:seal
 
       - name: Run Counter-REA showcase benchmark

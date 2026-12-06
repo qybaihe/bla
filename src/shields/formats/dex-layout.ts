@@ -278,7 +278,15 @@ export function decodeMutf8(bytes: Buffer): string {
       fail("invalid MUTF-8 lead byte");
     }
   }
-  return String.fromCharCode(...units);
+  // A DEX `string_data_item` carries a 32-bit length, and an obfuscated app
+  // routinely packs a large blob into one constant. Spreading the whole array
+  // exceeds V8's argument limit (~64k) and throws, which `parseDexLayout` then
+  // reports as an unreadable container. Decode in chunks, as `python.ts` does.
+  let text = "";
+  for (let offset = 0; offset < units.length; offset += 0x2000) {
+    text += String.fromCharCode(...units.slice(offset, offset + 0x2000));
+  }
+  return text;
 }
 
 export function utf16SizeOf(text: string): number {

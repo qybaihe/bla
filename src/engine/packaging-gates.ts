@@ -4,14 +4,14 @@
  * Aggregates every bankrupt refuse lint that harden already runs at project
  * level, plus advisory lane / panel-derive discovery (protect still refuses
  * those per-file). Agents call this via `bla lint` / MCP `bla_lint` instead of
- * eight separate tools.
+ * the individual `bla_lint_*` tools.
  *
  * Honesty: gates close *packaging* footguns. They do **not** claim white-box
  * secrecy against full WASM RE / online guessing / SMT (R8–R12 residual).
  */
 
 import { basename, relative, resolve, sep } from "node:path";
-import { listKnownBlaOutputs } from "../core/output-registry.js";
+import { listKnownBlaOutputsWithStatus } from "../core/output-registry.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, isInsideBuildOutput } from "./harden-apply.js";
 import { sanitizeTerminalText } from "../core/terminal-text.js";
@@ -236,6 +236,8 @@ export interface PackagingGatesReport {
    * files they were built from. Present only when non-empty.
    */
   readonly skippedHardenedOutputs?: readonly string[];
+  /** True when `skippedHardenedOutputs` stopped at its cap and understates the tree. */
+  readonly skippedHardenedOutputsTruncated?: boolean;
   /**
    * Linted files left out by `exclude` (project-relative, capped at 24). Their
    * findings and raw `details` entries are omitted from this report.
@@ -834,7 +836,8 @@ export function scanPackagingGates(
     };
   });
 
-  const skippedHardenedOutputs = listKnownBlaOutputs(absDir);
+  const skippedListing = listKnownBlaOutputsWithStatus(absDir);
+  const skippedHardenedOutputs = [...skippedListing.listed];
   const foldedSources = enrichedFindings.reduce(
     (n, f) => n + (f.sameFindingInSource?.length ?? 0),
     0,
@@ -842,7 +845,7 @@ export function scanPackagingGates(
   const excluded = [...excludedPaths].sort();
   const skippedNote =
     (skippedHardenedOutputs.length > 0
-      ? ` ${skippedHardenedOutputs.length} BLA-hardened output file(s) were not linted (see skippedHardenedOutputs) — lint the files they were built from.`
+      ? ` ${skippedListing.truncated ? "At least " : ""}${skippedHardenedOutputs.length} BLA-hardened output file(s) were not linted (see skippedHardenedOutputs${skippedListing.truncated ? ", which lists the first 24" : ""}) — lint the files they were built from.`
       : "") +
     (excluded.length > 0
       ? ` ${excluded.length} linted file(s) matched exclude and were left out of the report (see excluded).`
@@ -879,6 +882,7 @@ export function scanPackagingGates(
     oneLineAdvice,
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
+    ...(skippedListing.truncated ? { skippedHardenedOutputsTruncated: true } : {}),
     ...(excluded.length > 0 ? { excluded: excluded.slice(0, 24) } : {}),
     details: {
       seals,

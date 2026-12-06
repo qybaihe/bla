@@ -185,6 +185,28 @@ export function listKnownBlaOutputs(
   }).map((full) => relative(root, full).split(sep).join("/"));
 }
 
+export interface KnownBlaOutputListing {
+  /** Project-relative POSIX paths, sorted, at most `maxListed` of them. */
+  readonly listed: readonly string[];
+  /** True when the walk stopped at the cap, so `listed` is a prefix of more. */
+  readonly truncated: boolean;
+}
+
+/**
+ * `listKnownBlaOutputs` plus the answer to "was that list cut off?". The walker
+ * stops at its file cap silently, so a caller that reports a count — the
+ * packaging gate says how many hardened outputs it did not lint — needs the
+ * marker to avoid understating a large tree.
+ */
+export function listKnownBlaOutputsWithStatus(
+  directory: string,
+  options: { readonly stateRoot?: string; readonly maxListed?: number } = {},
+): KnownBlaOutputListing {
+  const maxListed = options.maxListed ?? 24;
+  const all = listKnownBlaOutputs(directory, { ...options, maxListed: maxListed + 1 });
+  return { listed: all.slice(0, maxListed), truncated: all.length > maxListed };
+}
+
 /** Directory-walk filter: drop files that are BLA's own output. */
 export function withoutKnownBlaOutputs(
   paths: readonly string[],

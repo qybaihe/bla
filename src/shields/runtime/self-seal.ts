@@ -426,7 +426,14 @@ function emitMeasureFunction(
     lines.push(`    throw new Error("integrity check failed");`);
   } else {
     lines.push(`    if (_e4 && _e4.message === "integrity check failed") throw _e4;`);
-    lines.push(`    digest = 0;`);
+    // Soft mode. A failed measurement is not the same signal as a stripped
+    // binding: ast-shield folds its opaque constant only when the binding reads
+    // `0`, so reporting `0` here made an unmeasurable seal (no `require`, no
+    // `node:crypto`, a browser-like host) look tampered and corrupted every
+    // masked string constant. Use the same non-zero sentinel a real zero
+    // measurement already gets, so an unmeasured seal leaves the key alone while
+    // a stripped one still trips it.
+    lines.push(`    digest = 0x40000100;`);
   }
   lines.push(`  }`);
   lines.push(`  return digest >>> 0;`);
