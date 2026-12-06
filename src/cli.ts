@@ -1172,7 +1172,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA lane-independence lint — ${sanitizeTerminalText(resolve(target))}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1194,7 +1194,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA seal-commitment lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1218,7 +1218,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA wasm-param-carrier lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary} @${f.offset}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)} @${f.offset}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1242,7 +1242,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA panel-derive ABI lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1268,7 +1268,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA js-aes-unwrap lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1293,7 +1293,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA js-wasm-hydrate-dump lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1317,7 +1317,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA wasm-xor-mask-sidecar lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1344,7 +1344,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(`BLA wasm-seal-xor-known-plaintext lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
           for (const f of report.findings) {
-            console.log(`  [${f.severity}] ${f.id}: ${f.summary}`);
+            console.log(`  [${f.severity}] ${f.id}: ${sanitizeTerminalText(f.summary)}`);
             if (f.evidence) console.log(`    evidence: ${sanitizeTerminalText(f.evidence)}`);
           }
           if (report.findings.length === 0) {
@@ -1557,7 +1557,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {
-          console.log(`${report.overallPassed ? "PASSED" : "FAILED"} (weaveScore: ${report.weaveScore}/100): ${report.summary}`);
+          console.log(`${report.overallPassed ? "PASSED" : "FAILED"} (weaveScore: ${report.weaveScore}/100): ${sanitizeTerminalText(report.summary)}`);
           for (const action of report.agentActions) {
             console.log(`  - [${action.priority}] ${sanitizeTerminalText(action.file)} (${action.checkId}): ${sanitizeTerminalText(action.instruction)}`);
           }

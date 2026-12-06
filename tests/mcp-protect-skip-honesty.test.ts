@@ -3,7 +3,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
+import { inspectReleaseExposure } from "../src/core/release-exposure.js";
+import { auditTarget } from "../src/engine/auditor.js";
+import { defendTarget } from "../src/engine/defender.js";
+import { hardenProject } from "../src/engine/harden.js";
+import { protectTarget } from "../src/engine/protector.js";
+import { verifyTarget } from "../src/engine/verifier.js";
+import { initBlaConfig } from "../src/core/config.js";
+import { runShowcaseBenchmark } from "../src/engine/benchmark.js";
+import { emitCompileTimeNativeHeader } from "../src/shields/formats/headers.js";
+import { runDoctor } from "../src/setup/doctor.js";
 import { handleMcpRequest, type McpEngineHandlers } from "../src/mcp/server.js";
+
+const realHandlers: McpEngineHandlers = {
+  auditTarget,
+  defendTarget,
+  hardenProject,
+  protectTarget,
+  verifyTarget,
+  runShowcaseBenchmark,
+  emitCompileTimeNativeHeader,
+  initBlaConfig,
+  inspectReleaseExposure,
+  runDoctor,
+};
 
 const tempDirs: string[] = [];
 
@@ -40,42 +63,67 @@ describe("a recorded protection skip is not reported as success", () => {
     expect(code).toBe(2);
   });
 
-  it("still reports success when the engine did not record a skip", async () => {
+  it("exits 0 from the CLI when a dictionary plist is hardened without a skip", async () => {
     const dir = makeTempDir();
-    const input = writeSkippedPlistFixture(dir);
-    const handlers: McpEngineHandlers = makeHandlers(() => ({
-      outputPath: join(dir, "clean.out.plist"),
-    }));
+    const input = join(dir, "dict-root.plist");
+    writeFileSync(
+      input,
+      '<plist version="1.0"><dict><key>CFBundleName</key><string>Demo</string></dict></plist>',
+      "utf8",
+    );
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const code = await runCli(["protect", input, "--output", join(dir, "out.plist"), "--json"]);
+    const printed = logSpy.mock.calls.map((args) => String(args[0])).join("\n");
+
+    expect(printed).not.toContain("protectionSkipped");
+    expect(code).toBe(0);
+  });
+
+  it("still reports success from bla_protect when a dictionary plist is hardened", async () => {
+    const dir = makeTempDir();
+    const input = join(dir, "dict-root.plist");
+    writeFileSync(
+      input,
+      '<plist version="1.0"><dict><key>CFBundleName</key><string>Demo</string></dict></plist>',
+      "utf8",
+    );
 
     const res = await handleMcpRequest(
       {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "bla_protect", arguments: { input_path: input } },
+        params: {
+          name: "bla_protect",
+          arguments: { input_path: input, output_path: join(dir, "clean.out.plist") },
+        },
       },
-      handlers,
+      realHandlers,
     );
-    const result = res!.result as { isError: boolean };
+    const result = res!.result as {
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+    };
     expect(result.isError).toBe(false);
+    expect(result.structuredContent?.protectionSkipped).toBeUndefined();
   });
 
   it("returns isError from bla_protect when the engine recorded a skip", async () => {
     const dir = makeTempDir();
     const input = writeSkippedPlistFixture(dir);
-    const handlers: McpEngineHandlers = makeHandlers(() => ({
-      outputPath: join(dir, "skipped.out.plist"),
-      protectionSkipped: "XML plist root element is not a <dict>",
-    }));
 
     const res = await handleMcpRequest(
       {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "bla_protect", arguments: { input_path: input } },
+        params: {
+          name: "bla_protect",
+          arguments: { input_path: input, output_path: join(dir, "skipped.out.plist") },
+        },
       },
-      handlers,
+      realHandlers,
     );
 
     expect(res?.error).toBeUndefined();
@@ -84,23 +132,6 @@ describe("a recorded protection skip is not reported as success", () => {
       structuredContent?: Record<string, unknown>;
     };
     expect(result.isError).toBe(true);
-    expect(result.structuredContent?.protectionSkipped).toBe(
-      "XML plist root element is not a <dict>",
-    );
+    expect(result.structuredContent?.protectionSkipped).toEqual(expect.any(String));
   });
 });
-
-function makeHandlers(protectTarget: () => unknown): McpEngineHandlers {
-  return {
-    hardenProject: vi.fn(),
-    defendTarget: vi.fn(),
-    auditTarget: vi.fn(),
-    protectTarget: vi.fn(protectTarget),
-    verifyTarget: vi.fn(),
-    runShowcaseBenchmark: vi.fn(),
-    emitCompileTimeNativeHeader: vi.fn(),
-    runDoctor: vi.fn(),
-    inspectReleaseExposure: vi.fn(),
-    initBlaConfig: vi.fn(),
-  };
-}
