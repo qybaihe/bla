@@ -1,10 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { lintJsAesUnwrapSource } from "../src/engine/js-aes-unwrap-lint.js";
 import { lintJsWasmHydrateDumpSource } from "../src/engine/js-wasm-hydrate-dump-lint.js";
+import { lintLaneIndependence } from "../src/engine/lane-independence-lint.js";
 import { lintPanelDeriveAbiSource } from "../src/engine/panel-derive-abi-lint.js";
+import { lintPlaintextSecretsSource } from "../src/engine/plaintext-secret-lint.js";
+import { lintReleaseHygieneFile } from "../src/engine/release-hygiene-lint.js";
 import { lintWasmParamCarrierBuffer } from "../src/engine/wasm-param-carrier-lint.js";
 import { lintWasmXorMaskSidecarBuffer } from "../src/engine/wasm-xor-mask-sidecar-lint.js";
 import { lintWasmSealXorKnownPlaintextBuffer } from "../src/engine/wasm-seal-xor-known-plaintext-lint.js";
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /** A valid module just over the 32 MiB scan window (one oversized custom section). */
 function oversizedWasm(): Buffer {
@@ -66,5 +77,32 @@ describe("lint scan-window honesty", () => {
     expect(report.truncated).toBe(true);
     expect(report.oneLineAdvice).toMatch(/window|truncat/i);
     expect(report.shouldRefuseBankrupt).toBe(false);
+  });
+
+  it("reports the window when the lane-independence lint truncates", () => {
+    const report = lintLaneIndependence(" ".repeat(400_001));
+    expect(report.truncated).toBe(true);
+    expect(report.scannedChars).toBe(400_000);
+    expect(report.sourceChars).toBe(400_001);
+    expect(report.oneLineAdvice).toMatch(/tail was not inspected/i);
+  });
+
+  it("reports the window when the plaintext-secret lint truncates", () => {
+    const report = lintPlaintextSecretsSource(" ".repeat(800_001));
+    expect(report.findings.map((finding) => finding.id)).toContain("plaintext-scan-truncated");
+    expect(report.oneLineAdvice).toMatch(/tail was not inspected/i);
+  });
+
+  it("reports the window when a dotenv file is longer than the release-hygiene scan window", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-release-window-"));
+    tempDirs.push(dir);
+    writeFileSync(join(dir, ".env"), `SAFE=1\n${"# padding\n".repeat(30_000)}`, "utf8");
+
+    const report = lintReleaseHygieneFile(join(dir, ".env"));
+    expect(report.findings.map((finding) => finding.kind)).toContain(
+      "release-hygiene-scan-truncated",
+    );
+    expect(report.shouldRefuseBankrupt).toBe(false);
+    expect(report.oneLineAdvice).toMatch(/scan window|truncat/i);
   });
 });
