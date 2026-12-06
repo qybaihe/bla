@@ -60,8 +60,9 @@ function referencePath(ref: string): string | undefined {
     // URL delimiters are removed before decoding so an encoded # or ? remains
     // part of the filename rather than becoming a fragment or query.
     return decodeURIComponent(cut === -1 ? ref : ref.slice(0, cut));
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
   }
 }
 
