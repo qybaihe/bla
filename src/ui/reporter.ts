@@ -137,6 +137,9 @@ export function formatProtectionResult(res: ProtectionResult): string {
     ...(res.metrics.inlineScriptsFailed > 0
       ? [`  ${ANSI.red}⚠ ${res.metrics.inlineScriptsFailed} inline <script> body(ies) shipped UNPROTECTED (AST shield failed on them)${ANSI.reset}`]
       : []),
+    ...(res.protectionWarnings ?? []).map(
+      (warning) => `  ${ANSI.yellow}⚠ ${sanitizeTerminalText(warning)}${ANSI.reset}`,
+    ),
     ...(res.protectionSkipped
       ? [`  ${ANSI.red}⚠ Protection skipped: ${sanitizeTerminalText(res.protectionSkipped)}${ANSI.reset}`]
       : []),
