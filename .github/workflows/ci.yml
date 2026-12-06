@@ -95,6 +95,12 @@ jobs:
           CRACKME_V7_CERT: ${{ secrets.CRACKME_V7_CERT }}
           CRACKME_V8_KEY: ${{ secrets.CRACKME_V8_KEY }}
           CRACKME_V8_FLAG: ${{ secrets.CRACKME_V8_FLAG }}
+          # v9 is the current challenge (`challenge/README.md`). `npm run
+          # crackme:seal` chains `v9-seal.mjs`, which silently prints a NOTE and
+          # exits 0 when these are unset — so binding them is what makes the live
+          # challenge's rebuild actually reproduce instead of skipping.
+          CRACKME_V9_KEY: ${{ secrets.CRACKME_V9_KEY }}
+          CRACKME_V9_FLAG: ${{ secrets.CRACKME_V9_FLAG }}
         run: npm run crackme:seal
 
       - name: Run Counter-REA showcase benchmark
