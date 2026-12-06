@@ -85,7 +85,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "benchmark": "node dist/cli.js benchmark",
-    "version": "node scripts/sync-version.mjs && git add src/identity.ts",
+    "version": "node scripts/sync-version.mjs && git add src/identity.ts package.json package-lock.json README.md docs/readme .mcp.json .claude-plugin .codex-plugin challenge/v6/SEAL.json challenge/v7/SEAL.json challenge/v8/SEAL.json challenge/v9/SEAL.json website/index.html examples/github-actions-defend.yml STATE.md .agents",
     "sync:site": "node scripts/sync-site.mjs",
     "release:patch": "npm version patch -m 'chore(release): bla-agents v%s' && git push --follow-tags",
     "release:minor": "npm version minor -m 'chore(release): bla-agents v%s' && git push --follow-tags",
