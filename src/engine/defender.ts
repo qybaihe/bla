@@ -312,8 +312,14 @@ export function defendTarget(
     },
     {
       stage: "3-exhaustion-and-deception-shield",
-      status: "passed",
-      headline: `Injected ${deceptionSummary.decoyFunctionsInjected} tarpit/shadow procedures, ${deceptionSummary.fakeCrossReferencesCreated} SCC XRefs, and ${deceptionSummary.chaffAndEvidenceLuresEmbedded} Evidence Contract lures (preset: ${intensity})`,
+      // `protectionSkipped` means the shield refused to touch the artifact.
+      // Every other consumer (CLI exit code, MCP isError, reporter) already acts
+      // on it, so the stage summary must not keep claiming a passing injection.
+      status: protection.protectionSkipped !== undefined ? "warn" : "passed",
+      headline:
+        protection.protectionSkipped !== undefined
+          ? `Protection skipped: ${protection.protectionSkipped} — no shield was injected, so stage 4 verifies structure only`
+          : `Injected ${deceptionSummary.decoyFunctionsInjected} tarpit/shadow procedures, ${deceptionSummary.fakeCrossReferencesCreated} SCC XRefs, and ${deceptionSummary.chaffAndEvidenceLuresEmbedded} Evidence Contract lures (preset: ${intensity})`,
     },
     {
       stage: "4-counter-rea-invariant-verification",
