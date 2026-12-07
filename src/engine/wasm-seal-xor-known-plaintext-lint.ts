@@ -17,9 +17,9 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import type { Dirent } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { walkBounded } from "../core/walk.js";
 import { extractWasmDataPayloads } from "./wasm-xor-mask-sidecar-lint.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -28,7 +28,8 @@ export const WASM_SEAL_XOR_KNOWN_PLAINTEXT_SCHEMA =
 
 export type WasmSealXorKnownPlaintextFindingId =
   | "wasm-seal-xor-known-plaintext"
-  | "wasm-seal-revision-mask-oracle";
+  | "wasm-seal-revision-mask-oracle"
+  | "wasm-seal-xor-discovery-truncated";
 
 export type WasmSealXorKnownPlaintextSeverity = "warning" | "error";
 
@@ -309,34 +310,84 @@ export function wasmSealXorKnownPlaintextRefuseMessage(
   return `BLA refused bankrupt/maximum protect of ${p}: WASM seal.revision XOR known-plaintext entitlement pack (${ids || "exposed"}). Pass allowWasmSealXorKnownPlaintext / --allow-wasm-seal-xor-known-plaintext / allow_wasm_seal_xor_known_plaintext to override. Prefer one-way mask KDFs and keep public digests out of masked plaintext (red/blue round-7).`;
 }
 
-function walkWasmFiles(root: string, out: string[], depth: number): void {
-  if (out.length >= MAX_WASM_FILES || depth > MAX_WALK_DEPTH) return;
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+/**
+ * Discovery must stay honest about its own bounds. A file-count cap, a depth
+ * cap, an oversized module or an unreadable directory each mean the inventory
+ * is incomplete, and an empty finding list must not read as a clean scan.
+ */
+function walkWasmFiles(root: string, notes: string[]): string[] {
+  const walked = walkBounded(root, {
+    maxDepth: MAX_WALK_DEPTH,
+    maxFiles: MAX_WASM_FILES + 1,
+    skipDirs: SKIP_DIR_NAMES,
+    skipHiddenDirs: true,
+    sortEntries: true,
+    onError: (path, error) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      noteOnce(
+        notes,
+        code === "EMAXDEPTH"
+          ? `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${path}`
+          : `cannot read ${path}: ${error.message}`,
+      );
+    },
+    accept: (full, name) => {
+      // Hidden files and the sibling skip-list stay out of the lint, exactly
+      // like the previous custom walker.
+      if (name.startsWith(".") || SKIP_DIR_NAMES.has(name)) return false;
+      if (!/\.wasm$/i.test(name)) return false;
+      try {
+        if (statSync(full).size > MAX_SCAN_BYTES) {
+          noteOnce(notes, `${name} is larger than ${MAX_SCAN_BYTES} bytes and was not linted`);
+          return false;
+        }
+      } catch (error) {
+        noteOnce(notes, `cannot stat ${full}: ${(error as Error).message}`);
+        return false;
+      }
+      return true;
+    },
+  });
+  if (walked.length > MAX_WASM_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_WASM_FILES})`);
+    return walked.slice(0, MAX_WASM_FILES);
   }
-  for (const entry of entries) {
-    if (out.length >= MAX_WASM_FILES) return;
-    // Same posture as the sibling wasm lints: never descend symlinked
-    // directories (Dirent.isDirectory() is false for links), and skip hidden
-    // directories so a planted tree cannot pull the lint outside its root.
-    if (SKIP_DIR_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-    const full = join(root, entry.name);
-    if (entry.isDirectory()) {
-      walkWasmFiles(full, out, depth + 1);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    if (!/\.wasm$/i.test(entry.name)) continue;
-    try {
-      if (statSync(full).size > MAX_SCAN_BYTES) continue;
-    } catch {
-      continue;
-    }
-    out.push(full);
-  }
+  return walked;
+}
+
+function buildDiscoveryGapReport(
+  root: string,
+  notes: readonly string[],
+): WasmSealXorKnownPlaintextReport {
+  return {
+    schema: WASM_SEAL_XOR_KNOWN_PLAINTEXT_SCHEMA,
+    path: root,
+    sealPath: null,
+    sha256Prefix: "",
+    revisionPrefix: null,
+    findings: [
+      {
+        id: "wasm-seal-xor-discovery-truncated",
+        severity: "warning",
+        summary:
+          `WASM seal-XOR discovery did not lint every .wasm candidate under ${root}; ` +
+          "the inventory is incomplete, so an empty result is not a clean scan.",
+        evidence: notes.join("; ").slice(0, 400),
+        offset: 0,
+        rounds: 0,
+        clen: 0,
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      `WARNING: WASM seal-XOR discovery is incomplete (${notes.length} cut-off(s)); ` +
+      "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
+  };
 }
 
 export function discoverAndLintWasmSealXorKnownPlaintext(
@@ -344,14 +395,15 @@ export function discoverAndLintWasmSealXorKnownPlaintext(
 ): WasmSealXorKnownPlaintextReport[] {
   const abs = resolve(directory);
   const files: string[] = [];
+  const notes: string[] = [];
   if (existsSync(abs) && statSync(abs).isFile() && /\.wasm$/i.test(abs)) files.push(abs);
   else if (existsSync(abs) && statSync(abs).isDirectory()) {
-    const walked: string[] = [];
-    walkWasmFiles(abs, walked, 0);
     // Hardened output is decoys by design; lint what it was built from.
-    files.push(...withoutKnownBlaOutputs(walked));
+    files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs, notes)));
   }
-  return files.map((f) => lintWasmSealXorKnownPlaintextFile(f));
+  const reports = files.map((f) => lintWasmSealXorKnownPlaintextFile(f));
+  if (notes.length > 0) reports.push(buildDiscoveryGapReport(abs, notes));
+  return reports;
 }
 
 function uleb(v: number): number[] {
