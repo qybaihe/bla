@@ -201,21 +201,21 @@ export function validateElf64Layout(bytes: Buffer): Elf64LayoutSummary {
       });
     }
 
-    // Verify no two PT_LOAD segments have overlapping virtual address ranges
-    const loadSegments = programHeaders.filter(
-      (ph) => ph.type === 1 && ph.memsz > 0n,
-    );
-    for (let i = 0; i < loadSegments.length; i++) {
-      const a = loadSegments[i]!;
-      const aEnd = a.vaddr + a.memsz;
-      for (let j = i + 1; j < loadSegments.length; j++) {
-        const b = loadSegments[j]!;
-        const bEnd = b.vaddr + b.memsz;
-        if (a.vaddr < bEnd && b.vaddr < aEnd) {
-          throw new InvalidNativeBinaryError(
-            `ELF64 PT_LOAD segments ${a.index} and ${b.index} have overlapping virtual address ranges`,
-          );
-        }
+    // Verify no two PT_LOAD segments have overlapping virtual address ranges.
+    // Sort once and compare neighbours, like the section check above: `e_phnum`
+    // is read from the file (up to 65535), so the pairwise scan was O(n^2) and a
+    // 1.8 MB ELF with 32k PT_LOAD entries occupied the process for ~18s per
+    // call - and validateElf64Layout runs several times per protection pass.
+    const loadSegments = programHeaders
+      .filter((ph) => ph.type === 1 && ph.memsz > 0n)
+      .sort((a, b) => (a.vaddr < b.vaddr ? -1 : a.vaddr > b.vaddr ? 1 : 0));
+    for (let i = 1; i < loadSegments.length; i++) {
+      const prev = loadSegments[i - 1]!;
+      const cur = loadSegments[i]!;
+      if (prev.vaddr + prev.memsz > cur.vaddr) {
+        throw new InvalidNativeBinaryError(
+          `ELF64 PT_LOAD segments ${prev.index} and ${cur.index} have overlapping virtual address ranges`,
+        );
       }
     }
   }
