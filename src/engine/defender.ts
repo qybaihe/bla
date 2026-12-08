@@ -346,6 +346,10 @@ export function defendTarget(
       detectedFormat: protection.detectedFormat,
       intensity,
       defenseScore: verification.defenseScore,
+      // Stage 4's verdict belongs beside the score: a consumer that reads only
+      // the manifest must not mistake a score from a failed verification for a
+      // passing run (`overallSuccess` below is the same predicate).
+      verificationPassed: verification.overallPassed,
       counteredReaVectors: protection.counteredReaVectors,
       reaBudgetsTargeted: REA_BUDGET_BREAKER_MATRIX.map((b) => b.id),
       exhaustionSummary,

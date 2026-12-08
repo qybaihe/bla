@@ -53,6 +53,12 @@ Signing fails closed: `--sign-manifest` without `--manifest-key`, a missing key
 file, or a key path without `--manifest` is an error, never a silently unsigned
 manifest.
 
+The payload also records `verificationPassed`, the stage-4 verdict for the run
+that wrote it. Read it together with `defenseScore`: a score on a failed
+verification is not a passing attestation, and `bla verify-manifest` prints the
+failed verdict on its `VALID` line. Manifests written before the field existed
+omit it — absent means "not recorded", never "passed".
+
 ## MCP Tools (`bla` Server)
 
 ### What every client gets

@@ -137,6 +137,11 @@ export interface ManifestVerifyResult {
   /** True when the protected artifact file's SHA-256 was checked and matched `protectedSha256`. */
   readonly artifactVerified: boolean;
   readonly reason: string;
+  /**
+   * The manifest's own stage-4 verdict. `undefined` when the manifest predates
+   * the field: the run recorded no verdict, which is not a pass.
+   */
+  readonly verificationPassed?: boolean;
 }
 
 function normalizePublicKeyPem(pem: string): string {
@@ -196,6 +201,8 @@ export function verifyManifestFile(
       reason: `cannot read manifest: ${message}`,
     };
   }
+  const verificationPassed =
+    typeof manifest.verificationPassed === "boolean" ? manifest.verificationPassed : undefined;
 
   const rawSignature = manifest.signature;
   const signed =
@@ -352,5 +359,6 @@ export function verifyManifestFile(
     pinned,
     artifactVerified,
     reason: `signature valid (${keyNote}${artifactNote})`,
+    ...(verificationPassed !== undefined ? { verificationPassed } : {}),
   };
 }

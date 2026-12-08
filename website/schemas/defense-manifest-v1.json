@@ -59,6 +59,10 @@
       "minimum": 0,
       "maximum": 100
     },
+    "verificationPassed": {
+      "type": "boolean",
+      "description": "Stage-4 structural verification verdict for the run that wrote this manifest. Older manifests omit it; an absent field means the verdict was not recorded, not that verification passed."
+    },
     "counteredReaVectors": {
       "type": "array",
       "items": {
