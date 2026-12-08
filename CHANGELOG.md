@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.3] — 2026-12-08
+
+CLI terminal-output sanitization completeness, MCP annotation honesty for the external red-team harness, Windows symlink test visibility, and CLI/MCP documentation parity, integrating 5 verified community PRs (thanks @DeryFerd; 328 test files / 2,077 tests passing).
+
+### Fixed
+- **CLI terminal sanitization (#469):** Routes the remaining four human-readable stdout formatters in `src/cli.ts` (`init`, `emit-headers`, `verify-manifest`, and `verify-sidecar`) through `sanitizeTerminalText` so caller-supplied paths and OS error messages cannot inject terminal escape sequences or bidi overrides; `--json` output stays untouched.
+- **MCP red-team harness idempotency annotation (#472):** Removes the `idempotentHint: true` carve-out on `bla_redteam_report` in `src/mcp/server.ts` so the mutating external-harness tool is consistently advertised as `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`.
+
+### Tests
+- **Windows symlink skip visibility (#473):** Replaces silent `EPERM` early returns in `tests/output-path-safety.test.ts`, `tests/release-exposure.test.ts`, and `tests/wasm-seal-walk-safety.test.ts` with upfront capability probes (`it.skipIf`), using NTFS junctions for directory-link tests so Windows CI exercises them rather than reporting skipped cases as passes.
+
+### Documentation
+- **CLI & MCP reference parity (#475, #476):** Documents `bla_verify`'s `sidecar_entangle_enabled` honesty-metadata parameter in `docs/cli-and-mcp.md`, and lists the `bla init [dir]` command in both `bla --help` and the CLI command table.
+
 ## [3.8.2] — 2026-12-08
 
 Browser WASM sidecar verification, sidecar module decomposition, scan-cutoff honesty across the refuse gates, and output-registry write-path correctness, integrating 10 verified community PRs (thanks @DeryFerd and @Onkipi) plus post-3.8.1 CI fixes (327 test files / 2,072 tests passing).

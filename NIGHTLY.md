@@ -1,6 +1,6 @@
 # BLA nightly development log
 
-> Latest release: **3.8.2**. The most recent nightly entry below is from 2026-11-21; later releases are tracked in `CHANGELOG.md`.
+> Latest release: **3.8.3**. The most recent nightly entry below is from 2026-11-21; later releases are tracked in `CHANGELOG.md`.
 
 ## 2026-11-21 ~America/Los_Angeles / ~2026-11-22 02:00 Asia/Shanghai
 
