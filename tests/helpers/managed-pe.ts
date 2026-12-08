@@ -12,6 +12,12 @@ export function buildPeFixture(
     readonly managed: boolean;
     readonly extraStrings?: Buffer;
     readonly rawDataOffset?: number;
+    /** Image `SectionAlignment` (optional header +32). Left 0 → not a power of two → shield skips. */
+    readonly sectionAlignment?: number;
+    /** Image `FileAlignment` (optional header +36). */
+    readonly fileAlignment?: number;
+    /** Image `SizeOfHeaders` (optional header +60); the injected-section path needs room for 40 more bytes. */
+    readonly sizeOfHeaders?: number;
   } = { managed: true },
 ): Buffer {
   const rawDataOffset = options.rawDataOffset ?? 0x200;
@@ -26,6 +32,9 @@ export function buildPeFixture(
   const opt = 0x98;
   buf.writeUInt16LE(0x10b, opt); // PE32 magic
   buf.writeUInt32LE(16, opt + 92); // NumberOfRvaAndSizes
+  if (options.sectionAlignment !== undefined) buf.writeUInt32LE(options.sectionAlignment, opt + 32);
+  if (options.fileAlignment !== undefined) buf.writeUInt32LE(options.fileAlignment, opt + 36);
+  if (options.sizeOfHeaders !== undefined) buf.writeUInt32LE(options.sizeOfHeaders, opt + 60);
   const clrDir = opt + 96 + 14 * 8;
   if (options.managed) {
     buf.writeUInt32LE(0x2000, clrDir);
