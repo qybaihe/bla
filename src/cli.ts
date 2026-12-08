@@ -76,6 +76,7 @@ Quick start:
 
 Commands:
   setup                       Configure agent MCP integrations & install the BLA skill
+  init [dir]                  Write a starter bla.config.json with a fresh project seed (--in-place overwrites)
   harden [dir]                DEFAULT: auto-discover build outputs under a project/build dir and bankrupt-harden all of them
   defend <target>             One-click full Counter-REA pipeline (inspect -> audit -> bankrupt protect -> verify)
   inspect-release <target>    Read-only local source-map & symbol exposure check
