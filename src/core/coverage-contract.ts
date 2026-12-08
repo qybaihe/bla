@@ -37,7 +37,9 @@ export function buildDefenseCoverageContract(options?: {
   readonly clientProtected?: boolean;
   readonly localServerFixtureVerified?: boolean;
 }): DefenseCoverageContract {
-  const clientProtected = options?.clientProtected ?? true;
+  // No assessment means no evidence of protection. Defaulting to true let a
+  // direct caller claim an "assessed" client artifact for an unexamined target.
+  const clientProtected = options?.clientProtected ?? false;
   const serverVerified = options?.localServerFixtureVerified ?? false;
 
   return {
