@@ -27,6 +27,7 @@ export type LaneIndependenceFindingId =
   | "chained-per-index-compare"
   | "split-segment-lane-compare"
   | "lane-scan-truncated"
+  | "lane-table-scan-truncated"
   | "lane-walk-truncated";
 
 export type LaneIndependenceSeverity = "error" | "warning";
@@ -178,14 +179,30 @@ function escapeForRegExp(text: string): string {
 }
 
 /**
+ * The table/use caps are a second scan window on top of the character window.
+ * A cap hit means later tables were not inspected, so the report must name it
+ * instead of leaving `truncated: false` on a gate that refuses artifacts.
+ */
+interface TableWindowState {
+  tablesTruncated: boolean;
+  usesTruncated: boolean;
+}
+
+/**
  * An integer table that is compared element by element (`=== T[i]`, `T[i] ^`,
  * `T.every(…)`) next to a per-character read or a secret-named identifier.
  * Returns the table literal, or undefined.
  */
-function findPerLaneCompareTable(text: string): string | undefined {
+function findPerLaneCompareTable(
+  text: string,
+  state: TableWindowState,
+): string | undefined {
   let examined = 0;
   for (const match of text.matchAll(NAMED_INT_TABLE)) {
-    if (examined >= MAX_TABLES_EXAMINED) break;
+    if (examined >= MAX_TABLES_EXAMINED) {
+      state.tablesTruncated = true;
+      break;
+    }
     examined += 1;
     const name = match[1] ?? match[2];
     const literal = match[3] ?? "";
@@ -197,7 +214,10 @@ function findPerLaneCompareTable(text: string): string | undefined {
     );
     let seen = 0;
     for (const use of text.matchAll(uses)) {
-      if (seen >= MAX_TABLE_USES_EXAMINED) break;
+      if (seen >= MAX_TABLE_USES_EXAMINED) {
+        state.usesTruncated = true;
+        break;
+      }
       seen += 1;
       const at = use.index ?? 0;
       const matched = use[0];
@@ -216,7 +236,10 @@ function findPerLaneCompareTable(text: string): string | undefined {
   }
   examined = 0;
   for (const match of text.matchAll(INLINE_INT_TABLE)) {
-    if (examined >= MAX_TABLES_EXAMINED) break;
+    if (examined >= MAX_TABLES_EXAMINED) {
+      state.tablesTruncated = true;
+      break;
+    }
     examined += 1;
     const literal = match[1] ?? "";
     if (isAllZeroTable(literal)) continue;
@@ -244,14 +267,20 @@ const EVERY_INDEXED_TARGET =
 const GENERIC_COLLECTION_EVERY =
   /\b(?:bytes?|parts?|chunks?|segments?)\s*\.\s*(?:every|all)\s*\([\s\S]{0,200}?(?:===?\s*[\w$.]+\s*\[\s*[\w$]+\s*\]|\]\s*===?)/gi;
 
-function findIndependentLaneReduce(text: string): string | undefined {
+function findIndependentLaneReduce(
+  text: string,
+  state: TableWindowState,
+): string | undefined {
   const direct = text.match(LANE_AND_REDUCE) ?? text.match(EVERY_INDEXED_LANE);
   if (direct) return direct[0];
   for (const pattern of [EVERY_INDEXED_TARGET, GENERIC_COLLECTION_EVERY]) {
     pattern.lastIndex = 0;
     let examined = 0;
     for (const match of text.matchAll(pattern)) {
-      if (examined >= MAX_TABLE_USES_EXAMINED) break;
+      if (examined >= MAX_TABLE_USES_EXAMINED) {
+        state.usesTruncated = true;
+        break;
+      }
       examined += 1;
       const at = match.index ?? 0;
       const window = text.slice(Math.max(0, at - 80), at + match[0].length + 80);
@@ -307,11 +336,17 @@ const CHAINED_PER_INDEX_COMPARE = new RegExp(
 const SPLIT_SEGMENT_LANE_COMPARE =
   /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:\)\s*)?\.\s*split\s*\(\s*['"][^'"]+['"]\s*\)[\s\S]{0,300}?\b(\w+)\s*\[\s*0\s*\]\s*===?\s*['"][^'"]+['"]\s*(?:&&|\band\b)[\s\S]{0,160}?\b\2\s*\[\s*1\s*\]\s*===?\s*['"][^'"]+['"]/gi;
 
-function findSplitSegmentCompare(text: string): string | undefined {
+function findSplitSegmentCompare(
+  text: string,
+  state: TableWindowState,
+): string | undefined {
   SPLIT_SEGMENT_LANE_COMPARE.lastIndex = 0;
   let examined = 0;
   for (const match of text.matchAll(SPLIT_SEGMENT_LANE_COMPARE)) {
-    if (examined >= MAX_TABLE_USES_EXAMINED) break;
+    if (examined >= MAX_TABLE_USES_EXAMINED) {
+      state.usesTruncated = true;
+      break;
+    }
     examined += 1;
     if (isSecretLikeIdentifier(match[1] ?? "")) return match[0];
   }
@@ -354,7 +389,11 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
     });
   }
 
-  const compareTable = findPerLaneCompareTable(text);
+  const tableWindow: TableWindowState = {
+    tablesTruncated: false,
+    usesTruncated: false,
+  };
+  const compareTable = findPerLaneCompareTable(text, tableWindow);
   if (compareTable !== undefined) {
     findings.push(
       finding(
@@ -365,7 +404,7 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
     );
   }
 
-  const laneReduce = findIndependentLaneReduce(text);
+  const laneReduce = findIndependentLaneReduce(text, tableWindow);
   if (laneReduce !== undefined) {
     findings.push(
       finding(
@@ -409,7 +448,7 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
     );
   }
 
-  const splitSegments = findSplitSegmentCompare(text);
+  const splitSegments = findSplitSegmentCompare(text, tableWindow);
   if (splitSegments !== undefined) {
     findings.push(
       finding(
@@ -418,6 +457,16 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
         splitSegments,
       ),
     );
+  }
+
+  const tableWindowTruncated = tableWindow.tablesTruncated || tableWindow.usesTruncated;
+  if (tableWindowTruncated) {
+    findings.push({
+      id: "lane-table-scan-truncated",
+      severity: "warning",
+      summary: `Lane-independence table inspection stopped at its cap (${MAX_TABLES_EXAMINED} tables / ${MAX_TABLE_USES_EXAMINED} uses); later tables were not inspected.`,
+      evidence: `tables=${MAX_TABLES_EXAMINED} uses=${MAX_TABLE_USES_EXAMINED}`,
+    });
   }
 
   const errorFindings = findings.filter((f) => f.severity === "error");
@@ -433,10 +482,11 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
     looksLaneIndependent: errorFindings.length > 0,
     scannedChars: Math.min(sourceChars, MAX_SCAN_CHARS),
     sourceChars,
-    truncated,
-    oneLineAdvice: truncated
-      ? `${baseAdvice} NOTE: only the first ${MAX_SCAN_CHARS} of ${sourceChars} characters were scanned; the tail was not inspected.`
-      : baseAdvice,
+    truncated: truncated || tableWindowTruncated,
+    oneLineAdvice:
+      truncated || tableWindowTruncated
+        ? `${baseAdvice} NOTE: ${truncated ? `only the first ${MAX_SCAN_CHARS} of ${sourceChars} characters were scanned; the tail was not inspected.` : `table inspection stopped at ${MAX_TABLES_EXAMINED} tables / ${MAX_TABLE_USES_EXAMINED} uses; later tables were not inspected.`}`
+        : baseAdvice,
   };
 }
 
