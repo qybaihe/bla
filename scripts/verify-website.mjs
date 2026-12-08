@@ -35,6 +35,8 @@ const REQUIRED_ASSETS = [
   "assets/social-card.png",
   "schemas/defense-manifest-v1.json",
   "schemas/bla.config.v1.json",
+  "schemas/bla-weave-plan.v1.json",
+  "schemas/bla-weave-verify.v1.json",
 ];
 
 const SUPPORTED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko", "es", "fr", "de"];

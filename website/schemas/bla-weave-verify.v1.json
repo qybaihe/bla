@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bla.tools/schemas/bla-weave-verify.v1.json",
+  "title": "BLA weave verification report (bla_verify_weave / bla-weave-verify/v1)",
+  "description": "Structural verification of agent-authored source weave, emitted by `bla_verify_weave` and CLI `bla verify-weave`. For a directory the verdict rests on `requiredFiles`: with `scope: \"auto\"` those are the crown-jewel files, and every other verified file is listed in `advisoryFiles` and never fails the run. `truncated: true` means some candidate files were never examined, so the verdict covers a window. `agentActions[].file` is a locator (`bla_harden` groups actions by that exact string), not agent prose.",
+  "type": "object",
+  "required": [
+    "schema",
+    "targetPath",
+    "verifiedAtIso",
+    "overallPassed",
+    "weaveScore",
+    "scope",
+    "requiredFiles",
+    "advisoryFiles",
+    "files",
+    "agentActions",
+    "candidateFilesConsidered",
+    "filesVerified",
+    "truncated",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "bla-weave-verify/v1"
+    },
+    "targetPath": {
+      "type": "string"
+    },
+    "verifiedAtIso": {
+      "type": "string"
+    },
+    "overallPassed": {
+      "type": "boolean"
+    },
+    "weaveScore": {
+      "type": "number"
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "crown-jewels",
+        "agent-selected",
+        "all"
+      ],
+      "description": "Which file set decides overallPassed: crown-jewel files, a single agent-chosen woven file when nothing is named like a gate, or every verified file."
+    },
+    "requiredFiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "advisoryFiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "relativePath",
+          "format",
+          "passed",
+          "score",
+          "checks"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path."
+          },
+          "relativePath": {
+            "type": "string",
+            "description": "Locator, verbatim."
+          },
+          "format": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "score": {
+            "type": "number"
+          },
+          "syntaxValid": {
+            "type": "boolean",
+            "description": "False when the file could not be parsed; absent when the check did not run."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "titleZh",
+                "passed",
+                "evidence"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "titleZh": {
+                  "type": "string"
+                },
+                "passed": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "remediation": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "discoveredFunctions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reachableFunctions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unreferencedFunctions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sharedStateVars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exemptedChecks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Crown-jewel checks skipped because the file already looks post-harden."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Whether this file counts toward overallPassed."
+          },
+          "crownJewelSignals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "agentActions": {
+      "type": "array",
+      "description": "Actions for `required` files only; an empty list means nothing is pending.",
+      "items": {
+        "type": "object",
+        "required": [
+          "priority",
+          "file",
+          "checkId",
+          "instruction",
+          "verifyTool"
+        ],
+        "properties": {
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Locator: the raw relative path. `bla_harden` groups actions by this exact string."
+          },
+          "checkId": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "verifyTool": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "candidateFilesConsidered": {
+      "type": "integer",
+      "description": "Candidate files the walk found, before the maxTargets slice."
+    },
+    "filesVerified": {
+      "type": "integer",
+      "description": "Candidate files actually examined; lower than candidateFilesConsidered when truncated."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "True when some candidates were never examined, so the verdict covers a window."
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

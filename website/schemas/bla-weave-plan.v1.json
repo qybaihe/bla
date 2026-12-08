@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bla.tools/schemas/bla-weave-plan.v1.json",
+  "title": "BLA weave plan (bla_weave_plan / bla-weave-plan/v1)",
+  "description": "Read-only AST-level surgical workorder emitted by `bla_weave_plan` and CLI `bla weave-plan`. The host coding agent follows surgicalWorkorder.agentRewriteRecipe and re-checks the result with `bla_verify_weave` (bla-weave-verify/v1). `targets[].relativePath` is a locator: `bla_harden` keys its per-artifact weave actions on that raw relative path, so a consumer must not rewrite it.",
+  "type": "object",
+  "required": [
+    "schema",
+    "docPath",
+    "directivesUri",
+    "targetPath",
+    "analyzedAtIso",
+    "overallStatus",
+    "summaryZh",
+    "targets",
+    "surgicalTargetsCount",
+    "siblingEntanglementCandidates",
+    "agentPlaybook",
+    "principles",
+    "forbidden",
+    "acceptanceTests",
+    "checklist",
+    "pipelineHook"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "bla-weave-plan/v1"
+    },
+    "docPath": {
+      "type": "string",
+      "description": "Repository-relative path of the weave directives document served with this plan."
+    },
+    "directivesUri": {
+      "type": "string",
+      "description": "MCP resource URI that serves the same directives to a client that never loaded the skill."
+    },
+    "targetPath": {
+      "type": "string"
+    },
+    "analyzedAtIso": {
+      "type": "string"
+    },
+    "overallStatus": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "needs-agent-weave",
+        "unsupported",
+        "empty"
+      ]
+    },
+    "summaryZh": {
+      "type": "string"
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "relativePath",
+          "format",
+          "maturity",
+          "status",
+          "notesZh",
+          "recommendedActions"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path."
+          },
+          "relativePath": {
+            "type": "string",
+            "description": "Locator, verbatim. `bla_harden` groups its weave actions by this exact string."
+          },
+          "format": {
+            "type": "string"
+          },
+          "maturity": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "notesZh": {
+            "type": "string"
+          },
+          "recommendedActions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "surgicalWorkorder": {
+            "type": "object",
+            "description": "Present when the file has a weavable shape.",
+            "required": [
+              "language",
+              "entryFunctions",
+              "sharedStateSlots",
+              "branchCandidates",
+              "crownJewelCandidates",
+              "dataFlowEntanglementPlan",
+              "suggestedIdentifierStems",
+              "agentRewriteRecipe"
+            ],
+            "properties": {
+              "language": {
+                "type": "string",
+                "enum": [
+                  "javascript-ts",
+                  "python",
+                  "native-source",
+                  "other"
+                ]
+              },
+              "entryFunctions": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "sharedStateSlots": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "branchCandidates": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "crownJewelCandidates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "functionName",
+                    "line",
+                    "vulnerabilityKind",
+                    "riskSummary",
+                    "agentRefactorDirective"
+                  ],
+                  "properties": {
+                    "functionName": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    },
+                    "vulnerabilityKind": {
+                      "type": "string",
+                      "enum": [
+                        "single-point-boolean-gate",
+                        "isolated-verify-oracle",
+                        "cleartext-comparison",
+                        "narrow-32bit-gate",
+                        "unentangled-export"
+                      ]
+                    },
+                    "riskSummary": {
+                      "type": "string"
+                    },
+                    "agentRefactorDirective": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "dataFlowEntanglementPlan": {
+                "type": "object",
+                "required": [
+                  "stateCarrierName",
+                  "antiPatchStrategy",
+                  "codeTransformSteps"
+                ],
+                "properties": {
+                  "stateCarrierName": {
+                    "type": "string"
+                  },
+                  "antiPatchStrategy": {
+                    "type": "string"
+                  },
+                  "codeTransformSteps": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "crossModuleBindingRecipe": {
+                    "type": "string"
+                  }
+                }
+              },
+              "suggestedIdentifierStems": {
+                "type": "object",
+                "required": [
+                  "mundane",
+                  "security"
+                ],
+                "properties": {
+                  "mundane": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "security": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "agentRewriteRecipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "surgicalTargetsCount": {
+      "type": "integer"
+    },
+    "siblingEntanglementCandidates": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "agentPlaybook": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stage",
+          "id",
+          "title",
+          "owner",
+          "tools",
+          "goal"
+        ],
+        "properties": {
+          "stage": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "goal": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "principles": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "forbidden": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "acceptanceTests": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "checklist": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "pipelineHook": {
+      "type": "object",
+      "required": [
+        "mcpFlag",
+        "hardenOption",
+        "todayBehaviorZh",
+        "followUpZh"
+      ],
+      "properties": {
+        "mcpFlag": {
+          "type": "string",
+          "const": "weave_decoys"
+        },
+        "hardenOption": {
+          "type": "string",
+          "const": "weaveDecoys"
+        },
+        "todayBehaviorZh": {
+          "type": "string"
+        },
+        "followUpZh": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
