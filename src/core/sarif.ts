@@ -53,6 +53,12 @@ export function sarifArtifactUri(path: string): string {
   return encodePath(normalized);
 }
 
+const SARIF_LEVEL_RANK: Record<"note" | "warning" | "error", number> = {
+  note: 0,
+  warning: 1,
+  error: 2,
+};
+
 /**
  * Formats an `AuditReport` (and optional `ReleaseExposureReport`) as a SARIF 2.1.0 JSON document
  * compatible with GitHub Code Scanning (`github/codeql-action/upload-sarif`).
@@ -82,7 +88,8 @@ export function buildSarifReport(
           ? "warning"
           : "note";
 
-    if (!rulesMap.has(ruleId)) {
+    const existingRule = rulesMap.get(ruleId);
+    if (existingRule === undefined) {
       rulesMap.set(ruleId, {
         id: ruleId,
         name: `ExposedArtifact_${item.kind}`,
@@ -91,6 +98,13 @@ export function buildSarifReport(
         },
         defaultConfiguration: { level },
       });
+    } else if (
+      SARIF_LEVEL_RANK[level] > SARIF_LEVEL_RANK[existingRule.defaultConfiguration.level]
+    ) {
+      // A rule's default level must reflect the worst severity it carries, not
+      // the first one seen, so a rule-level reader cannot understate a critical
+      // item that arrived after a milder one for the same ruleId.
+      existingRule.defaultConfiguration = { level };
     }
 
     const lineMatch = /:(\d+)$/.exec(item.location);
