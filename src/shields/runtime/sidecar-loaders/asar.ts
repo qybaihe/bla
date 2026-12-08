@@ -3,64 +3,15 @@
  * Pickle note, its host-side verifier, and the optional in-archive main-JS
  * preamble that re-measures members through Electron's patched `readFileSync`.
  *
- * Extracted from `sidecar-entangle.ts` unchanged. The names are re-exported
- * there, so importers keep resolving the same public surface.
+ * Extracted from `sidecar-entangle.ts`. The names are re-exported there, so
+ * importers keep resolving the same public surface.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
-import { isBuiltin } from "node:module";
-import {
-  INTEGRITY_COVERAGE_SCHEMA,
-  buildInterleavedCoverageMatrix,
-  evaluateCoverageMatrix,
-  finalizeCoverageMatrixHashes,
-  type CoverageEvaluation,
-  type CoverageMatrix,
-} from "../../../engine/integrity-coverage.js";
-import { findPythonPrologueInsertionOffset } from "../../formats/python.js";
-import {
-  appendWasmCustomSection,
-  createWasmCustomSection,
-  inspectWasmBinary,
-  readWasmCustomSectionContent,
-  stripWasmCustomSectionByName,
-} from "../../formats/wasm.js";
+import { posix } from "node:path";
 import { unpackAsarBuffer } from "../../formats/asar.js";
-import {
-  encodeGgufStringKv,
-  parseGgufLayout,
-  readGgufStringKv,
-  rebuildGguf,
-} from "../../formats/gguf-layout.js";
-import {
-  buildSafetensorsBuffer,
-  validateSafetensorsBuffer,
-} from "../../formats/model.js";
-import {
-  DEX_SIDECAR_STRING_KEY,
-  chooseSortLastDexString,
-  dropDexSidecarStrings,
-  parseDexLayout,
-  rebuildDex,
-  stripDexSidecarPrefix,
-} from "../../formats/dex-layout.js";
-import {
-  SQLITE_SIDECAR_NOTE_COLUMN,
-  SQLITE_SIDECAR_VIEW_NAME,
-  canRewriteSqliteSidecar,
-  computeSqliteSidecarCodeIdentity,
-  extractSqliteSidecarSchemaCommentJson,
-  plantSqliteSidecarSchemaComment,
-  stripSqliteSidecarSchemaComment as dropSqliteSidecarSchemaView,
-} from "../../formats/sqlite.js";
-import type { Program } from "@babel/types";
 import {
   parseNodeRuntimeJavaScript,
   readNodePackageType,
-  resolveNodePackageModuleType,
 } from "../../javascript/node-runtime-carrier.js";
-import { ESM_PREHOIST_CAPTURE_DATA_URL } from "../self-seal.js";
 import {
   SIDECAR_ENTANGLE_SCHEMA,
   assertJsBindingName,

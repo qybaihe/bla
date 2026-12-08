@@ -99,6 +99,11 @@ import {
   resolveNodePackageModuleType,
 } from "../javascript/node-runtime-carrier.js";
 import { ESM_PREHOIST_CAPTURE_DATA_URL } from "./self-seal.js";
+import {
+  verifyAsarSidecarArchiveNote,
+  generateSidecarAsarMainJsPreamble,
+} from "./sidecar-loaders/asar.js";
+export * from "./sidecar-loaders/asar.js";
 
 /** Insert after the shebang, leading comments, and all directive statements. */
 export function prependJsPreamble(source: string, preamble: string, filename?: string): string {
@@ -5956,6 +5961,3 @@ export function relativeSqlitePathFromLoader(
   const rel = relative(dirname(loaderPath), sqlitePath).split("\\").join("/");
   return rel.length === 0 ? basename(sqlitePath) : rel;
 }
-
-import { verifyAsarSidecarArchiveNote, generateSidecarAsarMainJsPreamble } from "./sidecar-loaders/asar.js";
-export * from "./sidecar-loaders/asar.js";

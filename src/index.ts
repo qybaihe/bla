@@ -735,6 +735,13 @@ export {
   type DexSidecarVerifyOptions,
   type DexSidecarVerifyResult,
 } from "./shields/runtime/sidecar-entangle.js";
+export {
+  generateSidecarWasmBrowserLoaderSnippet,
+  entangleWasmBrowserLoaderWithSidecars,
+  type BrowserWasmLoaderCarrier,
+  type SidecarWasmBrowserLoaderInjectOptions,
+  type SidecarWasmBrowserLoaderInjectResult,
+} from "./shields/runtime/wasm-browser-sidecar-loader.js";
 
 export {
   recommendOpaqueSeedBinding,

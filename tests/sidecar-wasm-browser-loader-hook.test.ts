@@ -10,7 +10,7 @@ import {
 import {
   entangleWasmBrowserLoaderWithSidecars,
   generateSidecarWasmBrowserLoaderSnippet,
-} from "../src/shields/runtime/wasm-browser-sidecar-loader.js";
+} from "../src/index.js";
 import { collectDefenseScoreGaps } from "../src/engine/defense-score-honesty.js";
 
 /** Minimal WASM exporting compute_score(i32)->i32 = x*42+7 (so f(1) === 49). */
@@ -88,7 +88,13 @@ function makeFetch(map: Map<string, Uint8Array>) {
 function installHook(
   snippet: string,
   fetchMap: Map<string, Uint8Array>,
-): { instantiate: (...a: unknown[]) => Promise<{ instance: { exports: Record<string, unknown> } }>; compile: (...a: unknown[]) => Promise<unknown>; Module: unknown } {
+): {
+  instantiate: (...a: unknown[]) => Promise<{ instance: { exports: Record<string, unknown> } }>;
+  instantiateStreaming: (...a: unknown[]) => Promise<{ instance: { exports: Record<string, unknown> } }>;
+  compile: (...a: unknown[]) => Promise<unknown>;
+  compileStreaming: (...a: unknown[]) => Promise<unknown>;
+  Module: unknown;
+} {
   const WA = freshWebAssembly();
   const sandbox: Record<string, unknown> = {
     WebAssembly: WA,
@@ -97,6 +103,7 @@ function installHook(
     TextEncoder,
     TextDecoder,
     URL,
+    Response,
     Uint8Array,
     ArrayBuffer,
     Promise,
@@ -113,6 +120,13 @@ function installHook(
   vm.createContext(sandbox);
   vm.runInContext(snippet, sandbox);
   return WA as never;
+}
+
+function wasmResponse(bytes: Uint8Array): Response {
+  return new Response(Uint8Array.from(bytes), {
+    status: 200,
+    headers: { "Content-Type": "application/wasm" },
+  });
 }
 
 function snippetForBound(bound: Buffer): string {
@@ -211,6 +225,44 @@ describe("browser WASM sidecar loader hook", () => {
       Uint8Array.from(fixtureEmptyModule()),
     );
     expect(instance.exports.compute_score).toBeUndefined();
+  });
+
+  it("instantiateStreaming and compileStreaming verify a clone before native compile", async () => {
+    const bound = boundModule();
+    const stripped = stripWasmSidecarCustomSection(bound);
+    const WA = installHook(
+      snippetForBound(bound),
+      new Map([[SIDECAR_URL, SIDECAR_BYTES]]),
+    );
+
+    const response = wasmResponse(bound);
+    const { instance } = await WA.instantiateStreaming(response);
+    // The verifier reads a clone; the native API then consumes the original.
+    expect(response.bodyUsed).toBe(true);
+    expect(response.headers.get("Content-Type")).toBe("application/wasm");
+    expect((instance.exports.compute_score as (x: number) => number)(1)).toBe(49);
+
+    const mod = await WA.compileStreaming(Promise.resolve(wasmResponse(bound)));
+    expect(mod).toBeInstanceOf(WA.Module as never);
+
+    await expect(
+      WA.instantiateStreaming(wasmResponse(stripped)),
+    ).rejects.toThrow(/missing or unreadable|integrity binding mismatch/);
+    await expect(
+      WA.compileStreaming(wasmResponse(stripped)),
+    ).rejects.toThrow(/missing or unreadable|integrity binding mismatch/);
+  });
+
+  it("instantiateStreaming fails closed when a sibling sidecar was altered", async () => {
+    const bound = boundModule();
+    const WA = installHook(
+      snippetForBound(bound),
+      new Map([[SIDECAR_URL, new TextEncoder().encode("tampered\n")]]),
+    );
+
+    await expect(
+      WA.instantiateStreaming(wasmResponse(bound)),
+    ).rejects.toThrow(/integrity binding mismatch/);
   });
 
   it("entangle is idempotent via the shared loader marker", () => {
