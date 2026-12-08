@@ -30,6 +30,24 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** A directory link is a junction on Windows, which needs no elevation. */
+const canCreateDirLinks = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "bla-symlink-dir-probe-"));
+  try {
+    mkdirSync(join(probe, "target"));
+    symlinkSync(
+      join(probe, "target"),
+      join(probe, "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 describe("read-only release exposure observations", () => {
   it("reports actual embedded content counts without source text or source names and leaves input unchanged", () => {
     const file = join(temp(), "bundle.js.map");
@@ -135,16 +153,15 @@ describe("read-only release exposure observations", () => {
     expect(report.bytesRead).toBeLessThan(1024 * 1024);
   });
 
-  it("refuses selected symlinks and skips links within the release tree", () => {
+  it.skipIf(!canCreateDirLinks)("refuses selected symlinks and skips links within the release tree", () => {
     const root = temp();
     const external = temp();
     writeFileSync(join(external, "private.map"), map);
-    try {
-      symlinkSync(external, join(root, "linked"), "dir");
-    } catch (err) {
-      if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return;
-      throw err;
-    }
+    symlinkSync(
+      external,
+      join(root, "linked"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
     expect(inspectReleaseExposure(root)).toMatchObject({
       status: "partial",
       filesInspected: 0,
