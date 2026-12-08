@@ -25,7 +25,8 @@ export type SealCommitmentFindingId =
   | "seal-offline-oracle-package"
   | "public-materialization-seed"
   | "public-key-digest-oracle"
-  | "seal-oversized-sidecar";
+  | "seal-oversized-sidecar"
+  | "seal-walk-truncated";
 
 export type SealCommitmentSeverity = "warning" | "error";
 
@@ -385,14 +386,45 @@ export function lintSealCommitmentFile(filePath: string): SealCommitmentReport {
   return lintSealCommitmentSource(source, { path: abs });
 }
 
-function walkSealCandidates(dir: string): string[] {
-  return walkBounded(dir, {
+function walkSealCandidates(dir: string): {
+  readonly files: readonly string[];
+  readonly gaps: readonly string[];
+} {
+  const gaps: string[] = [];
+  const files = walkBounded(dir, {
     maxDepth: MAX_WALK_DEPTH,
     maxFiles: MAX_SEAL_FILES,
     skipDirs: SKIP_DIR_NAMES,
     skipHiddenDirs: true,
+    // A directory the walk cannot enter, or one past the depth budget, hides
+    // every seal sidecar below it. `walkBounded` treats that as an absent
+    // directory, so without this collector the gate answers "no seal findings"
+    // for a subtree it never linted.
+    onError: (gapPath) => {
+      gaps.push(gapPath);
+    },
     accept: (_full, name) => looksLikeSealFileName(name),
   });
+  return { files, gaps };
+}
+
+/** A clean tree and an unfinished walk must not look the same in the report. */
+function buildWalkGapReport(dir: string, gaps: readonly string[]): SealCommitmentReport {
+  return {
+    schema: SEAL_COMMITMENT_SCHEMA,
+    path: dir,
+    findings: [
+      finding(
+        "seal-walk-truncated",
+        "warning",
+        `Seal-sidecar discovery did not finish: ${gaps.length} director${gaps.length === 1 ? "y" : "ies"} could not be entered, so a plaintext or reversible seal below that point would go unreported`,
+        gaps.slice(0, 4).join(", "),
+      ),
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice: `WARNING: Seal-sidecar discovery is incomplete (${gaps.length} cut-off(s)); lint the remaining directories directly before treating the artifact as clean.`,
+  };
 }
 
 /**
@@ -409,10 +441,11 @@ export function discoverAndLintSealSidecars(
   if (st.isFile()) {
     return [lintSealCommitmentFile(abs)];
   }
-  const candidates = walkSealCandidates(abs);
+  const { files: candidates, gaps } = walkSealCandidates(abs);
   // Also check common build output folder names one level down even if skipped
   // as deep roots — seal.json often sits next to dist artifacts at project root.
-  return candidates.map((p) => lintSealCommitmentFile(p));
+  const reports = candidates.map((p) => lintSealCommitmentFile(p));
+  return gaps.length > 0 ? [...reports, buildWalkGapReport(abs, gaps)] : reports;
 }
 
 /**
