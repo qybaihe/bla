@@ -198,10 +198,14 @@ function readUleb128(buf: Buffer, offset: number): { value: number; next: number
   let i = offset;
   while (i < buf.length) {
     const b = buf[i++]!;
+    // A u32 uleb128 is at most five bytes and the fifth may only carry bits
+    // 28..31. JavaScript shifts are taken mod 32, so folding a sixth byte (or a
+    // fifth byte with bits 4..6 set) silently wraps the value instead of failing
+    // — a crafted count then decodes to a number the file never declared.
+    if (shift === 28 && ((b & 0x80) !== 0 || (b & 0x70) !== 0)) fail("uleb128 overflow");
     value |= (b & 0x7f) << shift;
     if ((b & 0x80) === 0) return { value: value >>> 0, next: i };
     shift += 7;
-    if (shift > 35) fail("uleb128 overflow");
   }
   fail("truncated uleb128");
 }
