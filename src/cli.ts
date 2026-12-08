@@ -612,6 +612,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     argErrors.push("--max-artifacts / --offset are only supported by the harden command");
   }
 
+  // `defend` and `protect` write their output; neither implements a preview.
+  // Accepting `--dry-run` there made a "preview" write a real artifact, which is
+  // the destructive direction this parser refuses elsewhere (protect + manifest,
+  // --max-artifacts outside harden).
+  if (dryRun && (command === "defend" || command === "protect")) {
+    argErrors.push(
+      `--dry-run is not implemented for '${command}' and would still write its output; use 'bla harden --dry-run' for a zero-write preview`,
+    );
+  }
+
   return {
     command,
     positionals,

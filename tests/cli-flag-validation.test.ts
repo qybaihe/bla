@@ -88,6 +88,39 @@ describe("CLI flag validation", () => {
     expect(parseCliArgs(["defend", "./dist", "--manifest"]).argErrors).toEqual([]);
   });
 
+  it("rejects --dry-run on defend/protect, which would write the artifact anyway", async () => {
+    for (const argv of [
+      ["defend", "x.js", "--dry-run"],
+      ["protect", "x.js", "--dry-run", "--json"],
+    ]) {
+      expect(parseCliArgs(argv).argErrors.join(" ")).toMatch(
+        /--dry-run is not implemented for '.*' and would still write/,
+      );
+    }
+
+    // runCli refuses before the engine runs, so a "preview" cannot create a file.
+    await expect(runCli(["defend", "x.js", "--dry-run"])).resolves.toBe(1);
+
+    // Commands that implement a preview still accept it.
+    for (const argv of [
+      ["harden", "./dist", "--dry-run"],
+      ["harden", "./dist", "--restore", "--dry-run"],
+      ["setup", "--dry-run"],
+      ["uninstall", "--dry-run"],
+    ]) {
+      expect(parseCliArgs(argv).argErrors).toEqual([]);
+    }
+
+    // Read-only commands keep accepting it: nothing is written either way.
+    for (const argv of [
+      ["audit", "x.js", "--dry-run"],
+      ["verify", "x.js", "--dry-run"],
+      ["lint", ".", "--dry-run"],
+    ]) {
+      expect(parseCliArgs(argv).argErrors).toEqual([]);
+    }
+  });
+
   it("accepts --flag=value spellings for every value flag", () => {
     const parsed = parseCliArgs([
       "defend",
