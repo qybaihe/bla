@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.2] — 2026-12-08
+
+Browser WASM sidecar verification, sidecar module decomposition, scan-cutoff honesty across the refuse gates, and output-registry write-path correctness, integrating 10 verified community PRs (thanks @DeryFerd and @Onkipi) plus post-3.8.1 CI fixes (327 test files / 2,072 tests passing).
+
+### Added
+- **Browser-safe WASM sidecar loader hook (#459):** `generateSidecarWasmBrowserLoaderSnippet` / `entangleWasmBrowserLoaderWithSidecars` (exported from the package root) emit a host-opt-in snippet using WebCrypto (`crypto.subtle` SHA-256) and `fetch` to wrap async `WebAssembly.instantiate`, `compile`, `instantiateStreaming`, and `compileStreaming`, failing closed on stripped `bla.sidecar.v1` notes or tampered/missing sidecars. Sync `new WebAssembly.Module` is not covered, and the `wasm-sidecar-host-verify-only` gap remains until wired.
+
+### Changed
+- **ASAR sidecar module extraction (#458):** Moves the 634-line Electron ASAR archive-note, binder, verifier, and main-JS preamble cluster out of `sidecar-entangle.ts` into `src/shields/runtime/sidecar-loaders/asar.ts` (re-exported from the parent module), with dead cross-format imports pruned.
+
+### Fixed
+- **Output-registry write-path hashing (#457):** `registerBlaOutput` always hashes written bytes fresh instead of reusing the stat-keyed read cache, so an in-place rewrite at the same byte length within one filesystem timestamp tick cannot record the pre-write digest; the read cache also keys on `ino`.
+- **Scan-cutoff honesty (#463, #465):** `discoverAndLintWasmSealXorKnownPlaintext` walks via `walkBounded` and reports `wasm-seal-xor-discovery-truncated` on depth, file-count, 32 MiB window, or unreadable-directory cutoffs; `lintLaneIndependence` reports `lane-table-scan-truncated` and sets `truncated: true` when its 256-table / 64-use examination caps stop inspection.
+- **Defend & coverage defaults (#464, #467):** `defendTarget` marks stage 3 `"warn"` with the skip reason when `protectionSkipped` is set; `buildDefenseCoverageContract()` defaults `clientProtected` to `false` (`not-protected`) when no assessment is supplied.
+- **SARIF rule severity (#466):** `buildSarifReport` raises a rule's `defaultConfiguration.level` to the worst severity seen (`note < warning < error`) instead of keeping the first result's level.
+
+### Documentation
+- **Disclaimer, Windows REA feasibility & DEX hook design (#460–#462):** Reconciles `DISCLAIMER.md` §1 so active opt-in runtime shields (`--self-seal`, `--sidecar-entangle`, anti-CDP/Frida/Inspector) are stated to run during normal execution; records an honest-negative Windows feasibility report for `redteam:rea`; documents why DEX sidecar runtime verification requires a developer-wired Java/Kotlin snippet rather than an auto-wired loader hook.
+
 ## [3.8.1] — 2026-12-07
 
 Community bugfix, parser-safety, and report-honesty release integrating 71 verified community PRs (thanks @DeryFerd and @Afloat16), completing the Vitest 5 migration, eliminating per-row SQLite `fsync` stalls, and hardening the tag-to-publish pipeline end to end (321 test files / 2,050 tests passing).
