@@ -13,6 +13,7 @@ import _traverse from "@babel/traverse";
 import * as t from "@babel/types";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { sanitizeTerminalText } from "../../core/terminal-text.js";
 import {
   detectArtifactFormat,
   isTypeScriptDeclarationPath,
@@ -1918,11 +1919,12 @@ const HIGH_RISK_FILENAME_RE =
  * agent's context.
  */
 export function sanitizeAgentText(value: string, maxChars = 240): string {
-  return value
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxChars);
+  // One sanitiser for both sinks: the shared terminal helper strips C0/C1, the
+  // bidi overrides/isolates, the invisible marks and U+2028/2029 (a superset of
+  // the set this function used to hand-roll). Collapsing whitespace afterwards is
+  // what actually prevents a crafted name from opening a new directive line, and
+  // the cap stops one file from flooding the agent's context.
+  return sanitizeTerminalText(value).replace(/\s+/g, " ").trim().slice(0, maxChars);
 }
 
 function scoreCandidatePriority(filePath: string): number {
@@ -3289,7 +3291,7 @@ function verifyJsWeaveFile(
 
   const crownJewelDefects: string[] = [];
   if (!syntaxValid) {
-    crownJewelDefects.push(`syntax error (${syntaxErrorMessage})`);
+    crownJewelDefects.push(`syntax error (${sanitizeAgentText(syntaxErrorMessage, 200)})`);
   }
   if (!isPostHardenLabyrinth && rawBooleanReturnFunctions.size > 0) {
     crownJewelDefects.push(
@@ -3350,7 +3352,7 @@ function verifyJsWeaveFile(
               cosmeticOnlyGateEntries[0] ?? [...rawBooleanReturnFunctions][0],
           }
         : {}),
-      instruction: `Resolve crown-jewel entanglement defects in ${relPath}: ${crownJewelDefects.join("; ")}. Ensure helper return values and shared-state slots feed directly into the verification digest or payload derivation rather than side-effect-only calls.`,
+      instruction: `Resolve crown-jewel entanglement defects in ${sanitizeAgentText(relPath)}: ${sanitizeAgentText(crownJewelDefects.join("; "), 400)}. Ensure helper return values and shared-state slots feed directly into the verification digest or payload derivation rather than side-effect-only calls.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3671,7 +3673,7 @@ function verifyPythonWeaveFile(
         priority: "high",
         file: relPath,
         checkId: c.id,
-        instruction: `Fix failed weave check '${c.id}' (${c.evidence}) in ${relPath}, or run bla_harden with weave_decoys:true.`,
+        instruction: `Fix failed weave check '${c.id}' (${sanitizeAgentText(c.evidence)}) in ${sanitizeAgentText(relPath)}, or run bla_harden with weave_decoys:true.`,
         verifyTool: "bla_verify_weave",
       });
     }
@@ -3843,7 +3845,7 @@ function verifyNativeWeaveFile(
       !BENIGN_COMPARE_STRING_REGEX.test(literalSecret)
     ) {
       nativeCrownJewelDefects.push(
-        `cleartext secret comparison '${literalSecret}' in '${fn}'`,
+        `cleartext secret comparison '${sanitizeAgentText(literalSecret)}' in '${sanitizeAgentText(fn)}'`,
       );
     }
     if (!calledFns.has(fn) || callingFns.has(fn)) {
@@ -3940,7 +3942,7 @@ function verifyNativeWeaveFile(
         priority: "high",
         file: relPath,
         checkId: c.id,
-        instruction: `Fix failed native weave check '${c.id}' (${c.evidence}) in ${relPath}. Emit shield headers via bla_emit_headers or weave shared state + mundane helpers into the native entry function.`,
+        instruction: `Fix failed native weave check '${c.id}' (${sanitizeAgentText(c.evidence)}) in ${sanitizeAgentText(relPath)}. Emit shield headers via bla_emit_headers or weave shared state + mundane helpers into the native entry function.`,
         verifyTool: "bla_verify_weave",
       });
     }
