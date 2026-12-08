@@ -555,6 +555,39 @@ export function collectApplyCandidates(params: {
   });
 }
 
+/**
+ * Conventional source directories. `isInsideBuildOutput` cannot tell "the user
+ * pointed apply at `dist/`" from "the project happens to be checked out in a
+ * directory whose name is a build-output name" (`…/target`, `…/build`, `…/bin`).
+ * In the second case every path classifies as build output, so a promotion would
+ * replace `src/` with unreadable hardened bytes — the one thing apply promises
+ * never to do. These names are therefore refused unless the path also sits under
+ * a real build-output subdirectory or a configured build root.
+ */
+const SOURCE_LAYOUT_DIR_NAMES: ReadonlySet<string> = new Set([
+  "src",
+  "lib",
+  "app",
+  "test",
+  "tests",
+  "__tests__",
+  "e2e",
+]);
+
+/** `relativePath` lies under a build-output subdirectory, or under a configured build root. */
+function isUnderBuildOutputRoot(
+  relativePath: string,
+  buildDirNames: readonly string[],
+  buildRoots: readonly string[],
+): boolean {
+  if (!validRelativePath(relativePath)) return false;
+  const [topLevel, ...rest] = relativePath.split("/");
+  return (
+    (rest.length > 0 && buildDirNames.includes(topLevel!)) ||
+    buildRoots.some((root) => relativePath.startsWith(`${root}/`))
+  );
+}
+
 /** Promote with private backups and an atomic commit of the new backup index. */
 export function applyHardenedOutputs(params: {
   readonly projectDirectory: string;
@@ -584,6 +617,22 @@ export function applyHardenedOutputs(params: {
     return { status: "refused", reason: "No hardened files to promote." };
   }
   const declaredEntries = readPackageRuntimeEntries(projectRoot);
+  const sourceLayout = params.candidates
+    .map((c) => relOf(c.destinationPath))
+    .filter((rel) => {
+      if (isUnderBuildOutputRoot(rel, params.buildDirNames, params.buildRoots ?? [])) return false;
+      return SOURCE_LAYOUT_DIR_NAMES.has(rel.split("/")[0] ?? "");
+    });
+  if (sourceLayout.length > 0) {
+    return {
+      status: "refused",
+      reason:
+        `${projectRoot} only counts as build output because of its own directory name, but it holds a source layout: ` +
+        "promoting these files would replace source code with hardened output. Point apply at the real build directory " +
+        "(for example `bla harden dist --apply`), or harden without apply and overlay the hardened mirror onto a staging copy.",
+      sourceFiles: sourceLayout,
+    };
+  }
   const sourceFiles = params.candidates
     .map((c) => relOf(c.destinationPath))
     .filter(
