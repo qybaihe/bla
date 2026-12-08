@@ -28,6 +28,42 @@ afterEach(() => {
   }
 });
 
+/**
+ * Windows needs Developer Mode or elevation to create file symlinks; probe once
+ * instead of assuming, so the cases that need one are reported as skipped rather
+ * than passing without running their assertions.
+ */
+const canCreateSymlinks = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "bla-symlink-probe-"));
+  try {
+    writeFileSync(join(probe, "target"), "x", "utf8");
+    symlinkSync(join(probe, "target"), join(probe, "link"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+/** A directory link is a junction on Windows, which needs no elevation. */
+const canCreateDirLinks = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "bla-symlink-dir-probe-"));
+  try {
+    mkdirSync(join(probe, "target"));
+    symlinkSync(
+      join(probe, "target"),
+      join(probe, "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
 describe("protectTarget output path safety", () => {
   it("rejects directory outputs inside the input directory, in-place directories, and existing directories", () => {
     const root = makeTempDir();
@@ -70,19 +106,14 @@ describe("protectTarget output path safety", () => {
     expect(readFileSync(output, "utf8")).toContain("answer");
   });
 
-  it("rejects symlinked directory outputs that resolve inside the input directory", () => {
+  it.skipIf(!canCreateDirLinks)("rejects symlinked directory outputs that resolve inside the input directory", () => {
     const root = makeTempDir();
     const inputDir = join(root, "app");
     const insideDir = join(inputDir, "inside");
     const aliasParent = join(root, "alias");
     mkdirSync(insideDir, { recursive: true });
     writeFileSync(join(inputDir, "index.js"), "export const answer = 42;\n");
-    try {
-      symlinkSync(insideDir, aliasParent, process.platform === "win32" ? "junction" : "dir");
-    } catch (err) {
-      if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") return;
-      throw err;
-    }
+    symlinkSync(insideDir, aliasParent, process.platform === "win32" ? "junction" : "dir");
 
     expect(() =>
       protectTarget({
@@ -100,16 +131,11 @@ describe("protectTarget output path safety", () => {
     const original = "export function calc(x) { return x + 1; }\n";
     writeFileSync(inputFile, original);
     linkSync(inputFile, hardlinkFile);
-    let hasFileSymlink = true;
-    try {
-      symlinkSync(inputFile, symlinkFile);
-    } catch (err) {
-      if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
-        hasFileSymlink = false;
-      } else {
-        throw err;
-      }
-    }
+    // Windows without Developer Mode refuses file symlinks (EPERM); keep the
+    // symlink arm where the platform can create one, and cover the direct and
+    // hardlink aliases everywhere.
+    const hasFileSymlink = canCreateSymlinks;
+    if (hasFileSymlink) symlinkSync(inputFile, symlinkFile);
 
     const candidates = hasFileSymlink
       ? [inputFile, symlinkFile, hardlinkFile]
@@ -129,21 +155,14 @@ describe("protectTarget output path safety", () => {
     expect(readFileSync(inputFile, "utf8")).not.toBe(original);
   });
 
-  it("refuses to write through a symlinked output that points at an unrelated file", () => {
+  it.skipIf(!canCreateSymlinks)("refuses to write through a symlinked output that points at an unrelated file", () => {
     const root = makeTempDir();
     const inputFile = join(root, "bundle.js");
     const victimFile = join(root, "victim.conf");
     const outputLink = join(root, "bundle.shielded.js");
     writeFileSync(inputFile, "export const answer = 42;\n", "utf8");
     writeFileSync(victimFile, "do not touch\n", "utf8");
-    try {
-      symlinkSync(victimFile, outputLink);
-    } catch (err) {
-      if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
-        return; // symlink creation needs Developer Mode / admin on Windows
-      }
-      throw err;
-    }
+    symlinkSync(victimFile, outputLink);
 
     expect(() =>
       protectTarget({ inputPath: inputFile, outputPath: outputLink }),
