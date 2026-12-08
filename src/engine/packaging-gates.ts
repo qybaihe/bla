@@ -105,6 +105,21 @@ export type PackagingGateId =
   | "bind-scope"
   | "release-hygiene";
 
+/**
+ * Whether one gate finished. `gateCounts` answers "how many findings", not "did
+ * the gate see the tree": a walk that hit its depth/entry budget, an unreadable
+ * subtree, or a size-window cutoff produces the same empty finding list as a
+ * clean tree. Gating on `truncated === false` is the machine-readable form of
+ * that answer for a CI job reading `bla lint --json`.
+ */
+export interface PackagingGateCoverage {
+  readonly gate: PackagingGateId;
+  /** Reports the gate returned (one per file, or one per tree it walked). */
+  readonly reports: number;
+  /** True when any report was cut off (walk budget, unreadable subtree, size window). */
+  readonly truncated: boolean;
+}
+
 /** One concrete hit behind a gate finding — what was matched and where. */
 export interface PackagingGateEvidence {
   /** Sub-finding id from the underlying lint (e.g. `plaintext-flag-literal`). */
@@ -228,6 +243,8 @@ export interface PackagingGatesReport {
   readonly remediationPlan: readonly PackagingGateRemediation[];
   readonly shouldRefuseBankrupt: boolean;
   readonly gateCounts: Readonly<Record<PackagingGateId, number>>;
+  /** Per-gate coverage: did each gate that ran actually finish its walk? */
+  readonly coverage: readonly PackagingGateCoverage[];
   readonly oneLineAdvice: string;
   readonly honestyNote: string;
   /**
@@ -343,6 +360,42 @@ function emptyCounts(): Record<PackagingGateId, number> {
     "integrity-coverage": 0,
     "bind-scope": 0,
     "release-hygiene": 0,
+  };
+}
+
+/**
+ * The structural slice of a per-lint report coverage needs. Gates differ (some
+ * report `findings`, bind-scope reports `reasons`, integrity-coverage reports a
+ * matrix), so every field is optional and only truncation evidence is read.
+ */
+interface CoverageSource {
+  readonly findings?: readonly unknown[];
+  readonly reasons?: readonly unknown[];
+  readonly truncated?: boolean;
+}
+
+function isCutOffFinding(finding: unknown): boolean {
+  if (typeof finding !== "object" || finding === null) return false;
+  const record = finding as { readonly id?: unknown; readonly kind?: unknown };
+  const label =
+    typeof record.id === "string" ? record.id : typeof record.kind === "string" ? record.kind : "";
+  // Sibling gates name their gap findings `*-walk-truncated`,
+  // `*-scan-truncated`, `*-discovery-truncated`, `lane-walk-truncated`, ...
+  return /truncat|walk-gap|discovery-incomplete/i.test(label);
+}
+
+function gateCoverage(
+  gate: PackagingGateId,
+  reports: readonly CoverageSource[],
+): PackagingGateCoverage {
+  return {
+    gate,
+    reports: reports.length,
+    truncated: reports.some(
+      (report) =>
+        report.truncated === true ||
+        (report.findings ?? report.reasons ?? []).some(isCutOffFinding),
+    ),
   };
 }
 
@@ -870,6 +923,24 @@ export function scanPackagingGates(
 
   const gateCounts = emptyCounts();
   for (const finding of enrichedFindings) gateCounts[finding.gate] += 1;
+  const coverage: PackagingGateCoverage[] = [
+    gateCoverage("seal-commitment", seals),
+    gateCoverage("wasm-param-carrier", wasmParams),
+    gateCoverage("js-aes-unwrap", jsAes),
+    gateCoverage("js-wasm-hydrate-dump", jsHydrateDump),
+    gateCoverage("wasm-xor-mask-sidecar", wasmXorMask),
+    gateCoverage("wasm-seal-xor-known-plaintext", wasmSealXor),
+    ...(includeProtectTime
+      ? [
+          gateCoverage("lane-independence", lanes),
+          gateCoverage("panel-derive", panelDerive),
+        ]
+      : []),
+    gateCoverage("plaintext-secret", plaintextSecrets),
+    gateCoverage("integrity-coverage", integrityCoverage),
+    gateCoverage("bind-scope", bindScope),
+    gateCoverage("release-hygiene", releaseHygiene),
+  ];
   return {
     schema: PACKAGING_GATES_SCHEMA,
     directory: absDir,
@@ -879,6 +950,7 @@ export function scanPackagingGates(
     remediationPlan,
     shouldRefuseBankrupt: blocking.length > 0,
     gateCounts,
+    coverage,
     oneLineAdvice,
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
