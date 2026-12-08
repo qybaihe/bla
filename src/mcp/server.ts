@@ -285,9 +285,11 @@ function withToolAnnotations(tool: McpToolDefinition): McpToolDefinition {
     annotations: {
       readOnlyHint: !isMutating,
       // Mutating tools write or overwrite files, so clients that honor the
-      // hint can prompt the operator before executing them.
+      // hint can prompt the operator before executing them. A mutating tool
+      // that can also run an external harness (bla_redteam_report) is not
+      // idempotent, so it must not invite an automatic retry either.
       destructiveHint: isMutating,
-      idempotentHint: !isMutating || tool.name === "bla_redteam_report",
+      idempotentHint: !isMutating,
       openWorldHint: false,
     },
   };
