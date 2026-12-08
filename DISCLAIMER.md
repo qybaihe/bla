@@ -6,7 +6,9 @@
 
 You may only run BLA on software, bundles, models, and binaries that **you own** or have **explicit authorization** to modify and distribute. BLA is **not** a tool for attacking, probing, or reverse-engineering third-party software you do not control.
 
-Protective payloads (decoy metadata, honey tables, nesting breakers, canary credentials, synthetic diagnostics) are inert under normal application execution. They are designed to activate **only when an automated reverse-engineering / inspection pipeline** reads the protected artifact — not when your users run the product.
+Decoy and deception structures (decoy metadata, honey tables, nesting breakers, canary credentials, synthetic diagnostics) are inert under normal application execution. They are designed to surface **only when an automated reverse-engineering / inspection pipeline** reads the protected artifact — not when your users run the product.
+
+A subset of protections are instead **active runtime components**: the opt-in self-seal / sidecar-entanglement integrity checks (`--self-seal`, `--sidecar-entangle`) and the runtime anti-inspection shields (CDP / Node Inspector / Frida / WebDriver detection). These **do** execute during normal runs. They are designed to preserve behavior for legitimate users while detecting tampering or automated inspection, and are off by default; always confirm runtime equivalence with `bla verify` before shipping (see §3).
 
 ## 2. Benign structures only
 
