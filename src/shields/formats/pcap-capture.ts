@@ -85,7 +85,18 @@ export interface PcapInspection {
   /** DNS responses of the answer flood (see FLOOD_PACKETS) found in the capture. */
   readonly answerFloodPackets: number;
   readonly blaProtected: boolean;
+  /**
+   * The record walk stopped before the end of the file: a record declares more
+   * bytes than remain, or a trailing fragment cannot form a record header.
+   * `exactFraming` is false both for this and for a capped scan — report which.
+   */
+  readonly truncated: boolean;
+  /** The walk stopped at `MAX_INSPECT_PACKETS`; the rest of the capture was not read. */
+  readonly packetScanCapped: boolean;
 }
+
+/** Records one inspection reads before it stops. A longer capture is capped, and says so. */
+const MAX_INSPECT_PACKETS = 100_000;
 
 /** Answers per message from which a response counts as the flood. */
 const FLOOD_MIN_ANSWERS = 1_000;
@@ -310,13 +321,14 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
   let decoyPacketCount = 0;
   let answerFloodPackets = 0;
   let exactFraming = false;
+  let truncated = false;
+  let packetScanCapped = false;
   const marker = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
   if (header) {
     const le = header.littleEndian;
     versionMajor = le ? bytes.readUInt16LE(4) : bytes.readUInt16BE(4);
     versionMinor = le ? bytes.readUInt16LE(6) : bytes.readUInt16BE(6);
     let at = 24;
-    let truncated = false;
     while (at + 16 <= bytes.length) {
       const incl = le ? bytes.readUInt32LE(at + 8) : bytes.readUInt32BE(at + 8);
       const dataStart = at + 16;
@@ -334,13 +346,18 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
       }
       at = nextAt;
       packetCount++;
-      if (packetCount > 100_000) break;
+      if (packetCount > MAX_INSPECT_PACKETS) {
+        packetScanCapped = true;
+        break;
+      }
     }
     exactFraming = !truncated && at === bytes.length;
   }
   return {
     validMagic: header !== null,
     exactFraming,
+    truncated,
+    packetScanCapped,
     versionMajor,
     versionMinor,
     packetCount,

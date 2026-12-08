@@ -63,4 +63,29 @@ describe("protect refuses a libpcap capture whose record table is incomplete", (
     expect(result.buffer.length).toBeGreaterThan(wellFormed.length);
     expect(inspectPcapCapture(result.buffer).validMagic).toBe(true);
   });
+
+  it("reports the inspection window instead of dropping it", () => {
+    const truncated = Buffer.concat([globalHeader(), Buffer.alloc(16, 0)]);
+    truncated.writeUInt32LE(4000, 24 + 8);
+
+    const partial = inspectPcapCapture(truncated);
+    expect(partial.truncated).toBe(true);
+    expect(partial.packetScanCapped).toBe(false);
+
+    const complete = inspectPcapCapture(
+      Buffer.concat([globalHeader(), record(Buffer.from("12345678", "latin1"))]),
+    );
+    expect(complete.truncated).toBe(false);
+    expect(complete.packetScanCapped).toBe(false);
+  });
+
+  it("names the packet-scan cap when the capture runs past the inspection window", () => {
+    const manyEmptyRecords = Buffer.alloc(16 * 100_002, 0);
+    const capped = inspectPcapCapture(Buffer.concat([globalHeader(), manyEmptyRecords]));
+    expect(capped.packetScanCapped).toBe(true);
+    expect(capped.truncated).toBe(false);
+    expect(capped.packetCount).toBe(100_001);
+    // The tail was never examined, so framing must not be reported as exact.
+    expect(capped.exactFraming).toBe(false);
+  });
 });
