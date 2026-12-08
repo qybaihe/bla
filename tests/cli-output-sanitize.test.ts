@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -61,5 +61,52 @@ describe("CLI output sanitization", () => {
     expect(text).not.toContain("\u001b");
     expect(text).not.toContain("\u0007");
     expect(CONTROL_CHARS.test(text)).toBe(false);
+  });
+
+  it("sanitizes the init confirmation path printed to stdout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bla-cli-init-sanitize-"));
+    tempDirs.push(root);
+    const dir = join(root, "init\u202etarget");
+    mkdirSync(dir, { recursive: true });
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = await runCli(["init", dir]);
+    const text = logSpy.mock.calls.map((args) => String(args[0])).join("\n");
+
+    expect(code).toBe(0);
+    expect(text).toContain("Created");
+    expect(text).not.toContain("\u202e");
+  });
+
+  it("sanitizes the emit-headers output path printed to stdout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bla-cli-emit-headers-sanitize-"));
+    tempDirs.push(root);
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = await runCli([
+      "emit-headers",
+      "--lang",
+      "c",
+      "--output",
+      join(root, "h\u202eeader.h"),
+    ]);
+    const text = logSpy.mock.calls.map((args) => String(args[0])).join("\n");
+
+    expect(code).toBe(0);
+    expect(text).toContain("Emitted C defense header");
+    expect(text).not.toContain("\u202e");
+  });
+
+  it("sanitizes the verify-manifest reason printed to stdout", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bla-cli-manifest-sanitize-"));
+    tempDirs.push(root);
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const code = await runCli(["verify-manifest", join(root, "missing\u202emanifest.json")]);
+    const text = logSpy.mock.calls.map((args) => String(args[0])).join("\n");
+
+    expect(code).toBe(2);
+    expect(text).toContain("INVALID");
+    expect(text).not.toContain("\u202e");
   });
 });

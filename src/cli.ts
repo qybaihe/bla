@@ -872,8 +872,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         } else {
           console.log(
             res.created
-              ? `Created ${res.configPath} (default input: "${res.config.input}", intensity: "${res.config.intensity}").`
-              : `Config already exists at ${res.configPath}. Pass --in-place to overwrite.`,
+              ? `Created ${sanitizeTerminalText(res.configPath)} (default input: "${sanitizeTerminalText(res.config.input ?? "")}", intensity: "${sanitizeTerminalText(res.config.intensity ?? "")}").`
+              : `Config already exists at ${sanitizeTerminalText(res.configPath)}. Pass --in-place to overwrite.`,
           );
         }
         return 0;
@@ -1497,7 +1497,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           if (parsed.json) {
             console.log(JSON.stringify({ ...emitted, outputPath: outPath }, null, 2));
           } else {
-            console.log(`Emitted ${emitted.language.toUpperCase()} defense header to ${outPath} (${emitted.decoyFunctionsCount} decoy tarpit functions).`);
+            console.log(`Emitted ${emitted.language.toUpperCase()} defense header to ${sanitizeTerminalText(outPath)} (${emitted.decoyFunctionsCount} decoy tarpit functions).`);
           }
         } else if (parsed.json) {
           console.log(JSON.stringify(emitted, null, 2));
@@ -1520,7 +1520,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(result, null, 2));
         } else {
-          console.log(`${result.ok ? "VALID" : "INVALID"}: ${result.reason}`);
+          console.log(`${result.ok ? "VALID" : "INVALID"}: ${sanitizeTerminalText(result.reason)}`);
         }
         return result.ok ? 0 : 2;
       }
@@ -1538,7 +1538,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.log(JSON.stringify(result, null, 2));
         } else {
           console.log(
-            `${result.ok ? "VALID" : "INVALID"}: [${result.verifier}] ${result.reason}`,
+            `${result.ok ? "VALID" : "INVALID"}: [${sanitizeTerminalText(result.verifier)}] ${sanitizeTerminalText(result.reason)}`,
           );
         }
         return result.ok ? 0 : 2;
