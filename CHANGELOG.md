@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.9.0] — 2026-12-09
+
+Per-gate lint coverage reporting, stage-4 verdicts in defense attestation manifests, scan-cutoff and unreadable-target honesty across lints, audit, and restore previews, and parser, path, and allocation safety bounds, integrating 13 verified community PRs (thanks @DeryFerd; 340 test files / 2,121 tests passing).
+
+### Added
+- **Per-gate lint coverage block (#489):** `bla lint --json` and MCP `bla_lint` return `coverage` (`gate`, `reports`, `truncated`) for each gate that ran, so a walk cut-off, size window, or unreadable subtree is visible to CI jobs instead of reading as a clean scan; gates that did not run are omitted rather than reported as clean.
+
+### Fixed
+- **Release-hygiene unreadable candidates (#484):** `readBoundedHead` distinguishes an absent `.env` / key file from one that exists but cannot be read (or is not a regular file), raising `release-hygiene-unreadable` and refusing `bankrupt` / `maximum` harden instead of reporting "No release-hygiene leaks detected."
+- **Seal-sidecar walk cut-offs (#485):** `discoverAndLintSealSidecars` collects `walkBounded` depth and unreadable-directory cut-offs and emits a `seal-walk-truncated` warning rather than a silent clean seal gate.
+- **Defense manifest verification verdict (#487):** `bla defend --manifest` records `verificationPassed` (stage 4's verdict) next to `defenseScore`; `verifyManifestFile` surfaces it (leaving older manifests `undefined` rather than inventing a pass), `bla verify-manifest` notes a `false` verdict on its `VALID` line, and the published manifest schema documents the optional field.
+- **Single-file unreadable audits (#491):** `auditTarget` guards format detection and single-file reads so an unreadable target returns `parseStatus: "partial"` with an `unreadableFiles` entry (matching directory audits) instead of aborting with a raw filesystem error; missing/unsupported targets still fail as before.
+- **Restore dry-run honesty (#490):** `bla harden --restore --dry-run` reports promoted files it cannot inspect in `unreadable` with `status: "failed"` (exit 2), matching the real restore instead of printing a clean preview.
+- **CLI `--dry-run` validation (#486):** `bla defend --dry-run` and `bla protect --dry-run` fail argument validation (exit 1) instead of ignoring the flag and writing hardened output.
+- **Config output containment (#479):** `loadBlaConfig` rejects a config-supplied `output` that is absolute, escapes the config directory, or names the directory itself, so a cloned repository's config cannot overwrite files outside the project; explicit `--output` remains operator-controlled.
+- **DEX uleb128 overflow (#481):** `readUleb128` in `dex-layout.ts` rejects six-byte encodings and fifth bytes carrying bits above bit 31 before JavaScript's mod-32 shift wraps crafted counts and offsets.
+- **Native PE alignment bounds (#477):** `injectMappedWindowsPeDecoySection` caps image-declared `FileAlignment` (64 KiB) and `SectionAlignment` (1 MiB) before sizing decoy-section allocations, falling back to the plain shield on crafted gigabyte-scale alignments.
+- **CrackMe build `--out` guard (#482):** `scripts/crackme/out-dir.mjs` refuses `--out` values that would `rm -rf` the checkout, its parents, the home directory, the working directory, or a filesystem root across the v6, v8, and v9 CrackMe builds.
+- **Release retry completion flag (#488):** `planNpmPublishRetry` derives `allCompletedAfterPlan` from remaining publish work instead of returning a constant `true`.
+
+### Performance
+- **ELF64 PT_LOAD overlap scan (#480):** `validateElf64Layout` sorts `PT_LOAD` segments by virtual address and compares neighbours instead of every pair, reducing validation of crafted 32k-segment images from ~18s per call to milliseconds while preserving the overlap verdict and segment indices.
+
+### Tests
+- **Regression coverage (#477, #479–#482, #484–#491):** Adds suites for PE alignment bounds, config output containment, ELF64 PT_LOAD overlap complexity, DEX uleb128 overflow, the CrackMe `--out` guard (with `HOME` isolated from runner checkouts), unreadable release-hygiene candidates, seal-walk cut-offs, CLI `--dry-run` refusals, manifest verification verdicts, release retry completion flags, per-gate lint coverage, unreadable restore previews, and unreadable single-file audits.
+
+### Documentation
+- **Lint coverage & manifest verdict reference (#487, #489):** Documents how to read `bla_lint`'s `coverage` block and the defense manifest's `verificationPassed` field in `docs/cli-and-mcp.md`.
+
 ## [3.8.3] — 2026-12-08
 
 CLI terminal-output sanitization completeness, MCP annotation honesty for the external red-team harness, Windows symlink test visibility, and CLI/MCP documentation parity, integrating 5 verified community PRs (thanks @DeryFerd; 328 test files / 2,077 tests passing).
