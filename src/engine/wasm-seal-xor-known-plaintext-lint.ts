@@ -17,7 +17,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 import { extractWasmDataPayloads } from "./wasm-xor-mask-sidecar-lint.js";
@@ -73,6 +73,33 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_WASM_FILES = 32;
 const MAX_SCAN_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Bounded read for the explicit-file path. The discovery walk already caps at
+ * `MAX_SCAN_BYTES`, but `lintWasmSealXorKnownPlaintextFile` read the whole file
+ * first, so naming a multi-GB `.wasm` in an MCP call forced the allocation the
+ * scan window was meant to avoid.
+ */
+function readWasmScanPrefix(abs: string): { buf: Buffer; truncated: boolean } {
+  const fd = openSync(abs, "r");
+  try {
+    const stats = fstatSync(fd);
+    const length = Math.min(stats.size, MAX_SCAN_BYTES);
+    const buf = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buf, offset, length - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return {
+      buf: offset === length ? buf : buf.subarray(0, offset),
+      truncated: stats.size > MAX_SCAN_BYTES,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
 const MASK_LEN = 32;
 const COMMIT_OFF = 8;
 const CLEN_OFF = 40;
@@ -189,6 +216,7 @@ export function lintWasmSealXorKnownPlaintextBuffer(
     readonly path?: string;
     readonly sealPath?: string | null;
     readonly sealRaw?: string | null;
+    readonly truncated?: boolean;
   } = {},
 ): WasmSealXorKnownPlaintextReport {
   const pathLabel = options.path ?? "<memory>";
@@ -232,7 +260,7 @@ export function lintWasmSealXorKnownPlaintextBuffer(
   // An oversized module is still linted over the window instead of skipped, so
   // a caller that already holds the bytes never gets an empty report that reads
   // like a clean scan.
-  const truncated = buffer.length > MAX_SCAN_BYTES;
+  const truncated = options.truncated === true || buffer.length > MAX_SCAN_BYTES;
   const scanned = truncated ? buffer.subarray(0, MAX_SCAN_BYTES) : buffer;
 
   const findings: WasmSealXorKnownPlaintextFinding[] = [];
@@ -291,8 +319,12 @@ export function lintWasmSealXorKnownPlaintextFile(
     return emptyReport(abs, null, "000000000000", `File not found: ${abs}`);
   }
   const sealPath = resolveSiblingSealPath(abs, sealPathExplicit);
-  const buf = readFileSync(abs);
-  return lintWasmSealXorKnownPlaintextBuffer(buf, { path: abs, sealPath });
+  const { buf, truncated } = readWasmScanPrefix(abs);
+  return lintWasmSealXorKnownPlaintextBuffer(buf, {
+    path: abs,
+    sealPath,
+    ...(truncated ? { truncated: true } : {}),
+  });
 }
 
 export function intensityEnforcesWasmSealXorKnownPlaintextRefusal(

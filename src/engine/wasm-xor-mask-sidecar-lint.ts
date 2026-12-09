@@ -16,7 +16,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
@@ -70,6 +70,34 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_WASM_FILES = 32;
 const MAX_SCAN_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Read at most `MAX_SCAN_BYTES` of the artifact through one descriptor instead
+ * of materialising the whole file. `readFileSync` on the explicit-file path
+ * ignored the scan window the buffer path already enforces, so a multi-GB
+ * `.wasm` named by an MCP `path` argument OOMed the long-lived server before it
+ * could report anything.
+ */
+function readWasmScanPrefix(abs: string): { buf: Buffer; truncated: boolean } {
+  const fd = openSync(abs, "r");
+  try {
+    const stats = fstatSync(fd);
+    const length = Math.min(stats.size, MAX_SCAN_BYTES);
+    const buf = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buf, offset, length - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return {
+      buf: offset === length ? buf : buf.subarray(0, offset),
+      truncated: stats.size > MAX_SCAN_BYTES,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
 const MASK_LEN = 32;
 const MIN_BLOB = 40;
 const MAX_BLOB = 120;
@@ -292,7 +320,7 @@ export function looksLikeXorMaskedEntitlementPack(
 
 export function lintWasmXorMaskSidecarBuffer(
   buffer: Buffer,
-  options: { readonly path?: string } = {},
+  options: { readonly path?: string; readonly truncated?: boolean } = {},
 ): WasmXorMaskSidecarReport {
   const pathLabel = options.path ?? "<memory>";
   const sha256Prefix = createHash("sha256").update(buffer).digest("hex").slice(0, 12);
@@ -302,7 +330,7 @@ export function lintWasmXorMaskSidecarBuffer(
   // An oversized module is still linted over the window instead of skipped, so
   // a caller that already holds the bytes never gets an empty report that reads
   // like a clean scan.
-  const truncated = buffer.length > MAX_SCAN_BYTES;
+  const truncated = options.truncated === true || buffer.length > MAX_SCAN_BYTES;
   const scanned = truncated ? buffer.subarray(0, MAX_SCAN_BYTES) : buffer;
 
   const findings: WasmXorMaskSidecarFinding[] = [];
@@ -356,8 +384,11 @@ export function lintWasmXorMaskSidecarFile(filePath: string): WasmXorMaskSidecar
   if (!existsSync(abs) || !statSync(abs).isFile()) {
     return emptyReport(abs, "000000000000", `File not found: ${abs}`);
   }
-  const buf = readFileSync(abs);
-  return lintWasmXorMaskSidecarBuffer(buf, { path: abs });
+  const { buf, truncated } = readWasmScanPrefix(abs);
+  return lintWasmXorMaskSidecarBuffer(buf, {
+    path: abs,
+    ...(truncated ? { truncated: true } : {}),
+  });
 }
 
 export function intensityEnforcesWasmXorMaskSidecarRefusal(
