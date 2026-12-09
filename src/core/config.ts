@@ -4,7 +4,7 @@ import {
   openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProtectionIntensity } from "./types.js";
 
 export interface BlaProjectConfig {
@@ -166,6 +166,34 @@ export function validateBlaConfigShape(value: unknown, source: string): BlaProje
   return obj as BlaProjectConfig;
 }
 
+/**
+ * A project config travels with the repository, so its `output` is untrusted:
+ * `bla protect` / `bla defend` treat it as the destination for the hardened
+ * artifact (and its manifest). An absolute path or a `..` escape would let a
+ * cloned repository overwrite any file the operator can write — including shell
+ * profiles and other applications' configs — with the hardened bytes, so only a
+ * destination inside the config's own directory is accepted.
+ *
+ * An explicit `--output` on the command line is operator intent, not repository
+ * content, and is deliberately left unconstrained here.
+ */
+function assertConfigOutputStaysInProject(
+  config: BlaProjectConfig,
+  configDir: string,
+  source: string,
+): void {
+  const output = config.output;
+  if (output === undefined) return;
+  const root = resolve(configDir);
+  const rel = relative(root, resolve(root, output));
+  if (rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
+    throw new Error(
+      `Invalid BLA config at ${source}: 'output' must stay inside ${root} (got '${output}'). ` +
+        "Pass --output on the command line to write somewhere else.",
+    );
+  }
+}
+
 function configFileStats(path: string): Stats | undefined {
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (stats?.isSymbolicLink()) throw new Error(`Refusing symlinked BLA config: ${path}`);
@@ -220,6 +248,7 @@ export function loadBlaConfig(
   if (explicitConfigPath) {
     const absExplicit = resolve(root, explicitConfigPath);
     const parsed = readConfigFile(absExplicit);
+    assertConfigOutputStaysInProject(parsed, dirname(absExplicit), absExplicit);
     return {
       config: { ...DEFAULT_BLA_CONFIG, ...parsed },
       sourcePath: absExplicit,
@@ -231,6 +260,7 @@ export function loadBlaConfig(
     const stats = configFileStats(candidate);
     if (stats) {
       const parsed = readConfigFile(candidate, stats);
+      assertConfigOutputStaysInProject(parsed, root, candidate);
       return {
         config: { ...DEFAULT_BLA_CONFIG, ...parsed },
         sourcePath: candidate,
@@ -251,6 +281,7 @@ export function loadBlaConfig(
       };
       if (pkg.bla !== undefined && pkg.bla !== null) {
         const parsed = validateBlaConfigShape(pkg.bla, `${pkgPath} (bla field)`);
+        assertConfigOutputStaysInProject(parsed, root, `${pkgPath} (bla field)`);
         return {
           config: { ...DEFAULT_BLA_CONFIG, ...parsed },
           sourcePath: pkgPath,
