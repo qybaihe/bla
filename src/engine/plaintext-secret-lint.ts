@@ -580,11 +580,15 @@ function extractLiteralsDetailed(
   source: string,
   state?: { nestingTruncated: boolean },
 ): LiteralExtraction {
+  // Try the real JS/TS grammar first. A source that parses is source code, even
+  // if it mentions `<script` (a UI string, a sanitizer regex, a template); the
+  // markup path below only extracts attribute-shaped values and script bodies,
+  // which would hide every object / array / call / return literal.
+  const viaAst = extractLiteralsFromJsAst(source);
+  if (viaAst !== null) return { literals: viaAst, exact: true };
   if (HTML_SNIFF_RE.test(source) || /<script\b/i.test(source)) {
     return { literals: extractLiteralsFromHtml(source), exact: false };
   }
-  const viaAst = extractLiteralsFromJsAst(source);
-  if (viaAst !== null) return { literals: viaAst, exact: true };
   return { literals: scanStringLiterals(source, 1, state), exact: false };
 }
 
