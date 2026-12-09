@@ -21,6 +21,10 @@ import { writeFileAtomicSync } from "./protector.js";
 
 export const BIND_SCOPE_SCHEMA = "bla-bind-scope/v1" as const;
 export const BIND_SCOPE_FILE_NAME = "bind-scope.json" as const;
+/** The contract is a small JSON document; anything larger is not one we should parse. */
+const MAX_BIND_SCOPE_BYTES = 1024 * 1024;
+/** The paired entry is source code, but the offline scan never needs more than this. */
+const MAX_BIND_SCOPE_ENTRY_BYTES = 8 * 1024 * 1024;
 /** Greppable runtime marker — lint looks for this exact token. */
 export const BIND_SCOPE_RUNTIME_MARKER = "BLA_BIND_SCOPE_CHECK" as const;
 
@@ -46,6 +50,8 @@ export type BindScopeRefuseReason =
   | "hidden-field"
   | "missing-runtime-check"
   | "schema-mismatch"
+  | "oversized-contract"
+  | "oversized-entry"
   | "parse-error";
 
 export interface BindScopeLintReport {
@@ -443,6 +449,12 @@ function adviceFor(reasons: readonly BindScopeRefuseReason[]): string {
   if (reasons.includes("missing-runtime-check")) {
     return "ERROR: bind-scope.json present but entry lacks BLA_BIND_SCOPE_CHECK — run bla_bind_scope.";
   }
+  if (reasons.includes("oversized-contract")) {
+    return `ERROR: bind-scope.json exceeds the ${MAX_BIND_SCOPE_BYTES}-byte limit; refusing to parse it.`;
+  }
+  if (reasons.includes("oversized-entry")) {
+    return `ERROR: bind-scope entry exceeds the ${MAX_BIND_SCOPE_ENTRY_BYTES}-byte limit; refusing to scan it.`;
+  }
   if (reasons.includes("empty-constraints")) {
     return "ERROR: bind-scope needs domains and/or validFrom/validUntil.";
   }
@@ -454,6 +466,19 @@ export function lintBindScopeFile(
   entryPath?: string,
 ): BindScopeLintReport {
   const abs = resolve(contractPath);
+  const contractStats = statSync(abs, { throwIfNoEntry: false });
+  if (contractStats !== undefined && contractStats.size > MAX_BIND_SCOPE_BYTES) {
+    return {
+      schema: BIND_SCOPE_SCHEMA,
+      path: abs,
+      ok: false,
+      shouldRefuseBankrupt: true,
+      reasons: ["oversized-contract"],
+      runtimeCheckPresent: false,
+      oneLineAdvice: adviceFor(["oversized-contract"]),
+      honestyNote: HONESTY,
+    };
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(abs, "utf8"));
@@ -473,10 +498,15 @@ export function lintBindScopeFile(
   let runtimeCheckPresent = false;
   const reasons = [...validated.reasons];
   if (entryPath && existsSync(entryPath)) {
-    const src = readFileSync(entryPath, "utf8");
-    runtimeCheckPresent = src.includes(BIND_SCOPE_RUNTIME_MARKER);
-    if (!runtimeCheckPresent) {
-      reasons.push("missing-runtime-check");
+    const entryStats = statSync(entryPath, { throwIfNoEntry: false });
+    if (entryStats !== undefined && entryStats.size > MAX_BIND_SCOPE_ENTRY_BYTES) {
+      reasons.push("oversized-entry");
+    } else {
+      const src = readFileSync(entryPath, "utf8");
+      runtimeCheckPresent = src.includes(BIND_SCOPE_RUNTIME_MARKER);
+      if (!runtimeCheckPresent) {
+        reasons.push("missing-runtime-check");
+      }
     }
   } else if (validated.ok) {
     // Contract alone without an entry to check → still require caller to supply entry.
