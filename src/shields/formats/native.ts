@@ -796,6 +796,20 @@ function deriveOddMixPrime32(prng: SeededPrng): number {
  */
 const ISLAND_STRIDE = 64;
 
+/**
+ * Alignment ceilings for the injected Windows PE section.
+ *
+ * `SectionAlignment` / `FileAlignment` are read straight out of the image and
+ * then size `alignUpU32` + `Buffer.alloc` for the new section's raw data (see
+ * `injectMappedWindowsPeDecoySection`). The PE spec caps `FileAlignment` at
+ * 64 KiB and no real image uses a `SectionAlignment` past 1 MiB, but a crafted
+ * image can declare any power of two up to 2 GiB — so a ~1 KiB file would
+ * otherwise force a gigabyte-scale allocation and a multi-gigabyte output.
+ * Anything past these bounds gets the plain shield with no injected section.
+ */
+const MAX_PE_FILE_ALIGNMENT = 0x10000;
+const MAX_PE_SECTION_ALIGNMENT = 0x100000;
+
 function writeInt32BytesLE(val: number): [number, number, number, number] {
   const u = val >>> 0;
   return [u & 0xff, (u >>> 8) & 0xff, (u >>> 16) & 0xff, (u >>> 24) & 0xff];
@@ -1655,7 +1669,9 @@ function injectMappedWindowsPeDecoySection(
   if (
     !isPowerOfTwoU32(sectionAlignment) ||
     !isPowerOfTwoU32(fileAlignment) ||
-    sectionAlignment < fileAlignment
+    sectionAlignment < fileAlignment ||
+    fileAlignment > MAX_PE_FILE_ALIGNMENT ||
+    sectionAlignment > MAX_PE_SECTION_ALIGNMENT
   ) {
     return { buffer: working, sectionAdded: false, slackPlanted: false };
   }
