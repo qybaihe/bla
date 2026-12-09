@@ -1517,7 +1517,14 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         // `protectionSkipped` means the engine recorded that a shield did not do
         // its work (e.g. an XML plist whose root is not a <dict>). Reporting
         // success here lets `bla protect ... && publish` ship that artifact.
-        return finalRes.protectionSkipped !== undefined ? 2 : 0;
+        if (finalRes.protectionSkipped !== undefined) return 2;
+        // CI gating parity with audit/verify/defend: exposureScore is 0 (fully
+        // shielded) to 100 (completely exposed), so the threshold is inclusive
+        // and a score above it fails the command.
+        if (parsed.failUnder !== undefined && finalRes.afterAudit.exposureScore > parsed.failUnder) {
+          return 2;
+        }
+        return 0;
       }
 
       case "verify": {
