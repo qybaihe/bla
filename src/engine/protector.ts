@@ -185,7 +185,12 @@ function selfSealTransformOption(
     if (typeof rel !== "string" || rel.length === 0) continue;
     const abs = isAbsolute(rel) ? rel : join(base, rel);
     try {
-      if (!lstatUnlinkedPath(abs)?.isFile()) continue;
+      const state = lstatUnlinkedPath(abs);
+      if (!state?.isFile()) continue;
+      // Mirror the ceiling every other entangled format uses: never read a
+      // caller-named sibling whole when it exceeds what the verifier would
+      // accept back.
+      if (state.size > MAX_SIDECAR_ENTRY_BYTES) continue;
       expectedSiblingSha256[rel] = createHash("sha256")
         .update(readFileSync(abs))
         .digest("hex");
@@ -1395,7 +1400,12 @@ function protectTargetInner(
         }
         const abs = isAbsolute(rel) ? rel : join(dirname(absOutput), rel);
         try {
-          if (!lstatUnlinkedPath(abs)?.isFile()) continue;
+          const state = lstatUnlinkedPath(abs);
+          if (!state?.isFile()) continue;
+          if (state.size > MAX_SIDECAR_ENTRY_BYTES) {
+            sidecarEntangleSkipped.add(rel);
+            continue;
+          }
           sidecars.push({ pathLabel: rel, bytes: readFileSync(abs) });
         } catch {
           /* skip unreadable */
