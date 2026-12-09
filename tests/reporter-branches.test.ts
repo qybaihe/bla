@@ -149,6 +149,50 @@ describe("reporter branches", () => {
     expect(formatBenchmarkReport(report)).toContain("1 of 2 fixture checks failed");
   });
 
+  it("renders the After-BLA status from the case, not a constant", () => {
+    const base = {
+      title: "case",
+      reaShowcaseReference: "rea",
+      format: "javascript",
+      before: {
+        exposureScore: 80,
+        examinationStatus: "complete",
+        obligationNodes: 1,
+        estimatedTokens: 1000,
+        estimatedCostUsd: 0.1,
+        estimatedSeconds: 1,
+        agentOutcome: "TRIVIAL_CLONE",
+      },
+      after: {
+        exposureScore: 2,
+        examinationStatus: "limited",
+        triggeredLimits: ["buffer"],
+        obligationNodes: 1,
+        estimatedTokens: 1000,
+        estimatedCostUsd: 0.1,
+        estimatedSeconds: 1,
+        agentOutcome: "AGENT_HALLUCINATION_AND_BANKRUPTCY",
+      },
+      tokenMultiplier: 1,
+      costMultiplier: 1,
+      functionalCheckPassed: true,
+    };
+    const make = (examinationStatus: string) => ({
+      timestamp: "2026-01-01T00:00:00.000Z",
+      blaVersion: "3.9.0",
+      cases: [{ ...base, id: "a", after: { ...base.after, examinationStatus } }],
+      aggregateTokenMultiplier: 1,
+      aggregateCostMultiplier: 1,
+    }) as unknown as BenchmarkReport;
+    // A shield that did exhaust the budgets says LIMITED; one that did not must
+    // not borrow that word, because the row would then claim an outcome the run
+    // never produced.
+    expect(formatBenchmarkReport(make("limited"))).toContain("LIMITED");
+    const completeRow = formatBenchmarkReport(make("complete"));
+    expect(completeRow).toContain("COMPLETE");
+    expect(completeRow).not.toContain("LIMITED");
+  });
+
   it("marks a preserved disabled MCP registration in setup output", () => {
     const report = {
       status: "applied",
