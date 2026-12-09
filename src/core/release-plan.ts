@@ -307,7 +307,9 @@ export function planNpmPublishRetry(state: PackagePublishInputState): NpmPublish
     shouldPublishPrimary,
     shouldPublishAlias,
     requiresPublish: shouldPublishPrimary || shouldPublishAlias,
-    allCompletedAfterPlan: true,
+    // Completion is a property of the plan's remaining work, not a constant:
+    // a retry that still has a publish to run cannot report the release as done.
+    allCompletedAfterPlan: !shouldPublishPrimary && !shouldPublishAlias,
   };
 }
 
