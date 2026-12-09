@@ -125,8 +125,10 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`  var __marker = ${markerLiteral};`);
   lines.push(`  var __bakedBase = ${baseUrlLiteral};`);
   lines.push(`  if (typeof WebAssembly === "undefined" || typeof crypto === "undefined" || !crypto.subtle) {`);
-  lines.push(`    ${bindingName} = { ok: false, reason: "WebCrypto / WebAssembly unavailable" };`);
-  lines.push(`    return;`);
+  // Fail closed: a `return` here leaves WebAssembly.instantiate/compile
+  // unpatched, so a stripped module would load unverified with no error. The
+  // Node sibling throws at load for the same condition.
+  lines.push(`    throw new Error("integrity binding mismatch: WebCrypto / WebAssembly unavailable");`);
   lines.push(`  }`);
   lines.push(`  var __te = new TextEncoder();`);
   lines.push(`  var __td = new TextDecoder("utf-8");`);
