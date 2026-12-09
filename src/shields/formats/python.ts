@@ -799,13 +799,15 @@ function encodePythonCustomerStrings(
       if (decoded === null) break;
       run.push({ decoded });
       end = t.end;
-      encodedCount++;
       j++;
     }
     if (run.length === 0) continue;
     // Runs bordering an f-string / raw / bytes token participate in a mixed
     // implicit concatenation (`F"{x}" 'glue'` or `b"..." "..."`): leave them intact.
     if (significant[i - 1]?.kind === "string" || significant[j]?.kind === "string") continue;
+    // Count only after the run is accepted: an abandoned run (f-string / bytes
+    // neighbour) stays plaintext, so it must not appear in `stringsEncoded`.
+    encodedCount += run.length;
     // Fold implicitly concatenated plain literals into one call so the decoded AST
     // has the exact single `Constant` node Python compiles for `"a" "b"`.
     const combined = run.map((r) => r.decoded).join("");
