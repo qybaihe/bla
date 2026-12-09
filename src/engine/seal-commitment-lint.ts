@@ -13,11 +13,20 @@
  * DEFENSIVE ONLY — no inversion / crack advice.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 
 export const SEAL_COMMITMENT_SCHEMA = "bla-seal-commitment-lint/v1" as const;
+
+/**
+ * A raw crackme/sidecar seed tag, e.g. `v9p-<32 hex>`. The lint must reject it
+ * wherever it is published, including inside an emitted JS/Python preamble — the
+ * seal JSON check alone missed a real release bundle that carried it in
+ * `license.cjs`. The one-way public tag (`scn1-<32 hex>`) is intentionally
+ * allowed; it is a hash of the seed, not the seed.
+ */
+const RAW_SEED_TAG_RE = /\b[A-Za-z]\d+p-[0-9a-f]{32}\b/g;
 
 export type SealCommitmentFindingId =
   | "plaintext-seal-sidecar"
@@ -25,6 +34,7 @@ export type SealCommitmentFindingId =
   | "seal-offline-oracle-package"
   | "public-materialization-seed"
   | "public-key-digest-oracle"
+  | "preamble-seed-literal"
   | "seal-oversized-sidecar"
   | "seal-walk-truncated";
 
@@ -90,6 +100,10 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_SEAL_FILES = 32;
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
+/** Cap the emitted-code scan window; a raw seed sits in a short preamble. */
+const MAX_PREAMBLE_SCAN_BYTES = 256 * 1024;
+/** Code carriers a sidecar-entangle preamble is emitted into. */
+const PREAMBLE_CODE_NAME_RE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx|py)$/i;
 
 function buildOversizedSealReport(
   pathLabel: string,
@@ -403,9 +417,56 @@ function walkSealCandidates(dir: string): {
     onError: (gapPath) => {
       gaps.push(gapPath);
     },
-    accept: (_full, name) => looksLikeSealFileName(name),
+    // Seal-named JSON is linted directly; code carriers are admitted so their
+    // emitted sidecar-entanglement preamble can be checked for a raw seed tag.
+    accept: (_full, name) => looksLikeSealFileName(name) || PREAMBLE_CODE_NAME_RE.test(name),
   });
   return { files, gaps };
+}
+
+/**
+ * Report a raw harden seed tag published verbatim in an emitted preamble. The
+ * seal JSON check only inspects `seal*.json`, so a bundle that folded the raw
+ * seed into `license.cjs` (or a Python/JS carrier) went unreported even while the
+ * same secret in a `seal.json` would have been flagged. The one-way public tag
+ * (`scn1-<32 hex>`) is allowed on purpose.
+ */
+function lintPreambleSeedLiteral(filePath: string): SealCommitmentReport | undefined {
+  let text: string;
+  try {
+    const size = statSync(filePath).size;
+    const readLen = Math.min(size, MAX_PREAMBLE_SCAN_BYTES);
+    const fd = openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(readLen);
+      const n = readSync(fd, buf, 0, readLen, 0);
+      text = buf.subarray(0, n).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // An unreadable candidate is a coverage gap the directory walk reports; do
+    // not turn it into a false "no seed" verdict for this file.
+    return undefined;
+  }
+  const matches = text.match(RAW_SEED_TAG_RE);
+  if (!matches || matches.length === 0) return undefined;
+  const distinct = [...new Set(matches)];
+  const f = finding(
+    "preamble-seed-literal",
+    "warning",
+    "Emitted preamble publishes the raw materialization/harden seed literal — a reader can re-derive the seed schedule (salt/rounds/pads) and strip the XOR mask. Emit a one-way public tag (scn1-…) instead and rotate the release secrets.",
+    `tags=${distinct.slice(0, 3).join(",")}`,
+  );
+  return {
+    schema: SEAL_COMMITMENT_SCHEMA,
+    path: filePath,
+    findings: [f],
+    looksExposed: true,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      "WARNING: raw harden seed literal in an emitted preamble. Keep the seed private and publish only a non-cryptographic tag; rotate the release key/flag if this artifact already shipped.",
+  };
 }
 
 /** A clean tree and an unfinished walk must not look the same in the report. */
@@ -444,7 +505,17 @@ export function discoverAndLintSealSidecars(
   const { files: candidates, gaps } = walkSealCandidates(abs);
   // Also check common build output folder names one level down even if skipped
   // as deep roots — seal.json often sits next to dist artifacts at project root.
-  const reports = candidates.map((p) => lintSealCommitmentFile(p));
+  // Seal-named JSON is linted as JSON; a code carrier is scanned only for a raw
+  // seed literal in its preamble.
+  const reports: SealCommitmentReport[] = [];
+  for (const p of candidates) {
+    if (looksLikeSealFileName(basename(p))) {
+      reports.push(lintSealCommitmentFile(p));
+    } else {
+      const preamble = lintPreambleSeedLiteral(p);
+      if (preamble) reports.push(preamble);
+    }
+  }
   return gaps.length > 0 ? [...reports, buildWalkGapReport(abs, gaps)] : reports;
 }
 
