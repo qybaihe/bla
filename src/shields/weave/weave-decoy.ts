@@ -4098,11 +4098,21 @@ export function verifyWeaveTarget(
       : scope === "agent-selected"
         ? `${requiredReports.length} agent-selected file(s)`
         : `${requiredReports.length} file(s)`;
-  const scanTruncated =
+  const examinedCount = requiredReports.length + advisoryReports.length;
+  const unexaminedCandidates = Math.max(0, candidateFiles.length - examinedCount);
+  const windowTruncated =
     scan !== undefined && (scan.considered > scan.files.length || scan.walkTruncated);
-  const coverageNote = scanTruncated
-    ? ` Verified ${scan!.files.length} of ${scan!.considered} candidate file(s); the rest were not examined — raise maxTargets to widen the window.`
+  // A candidate whose format the dispatch does not handle is not examined, so
+  // the verdict covers a window just like a `maxTargets` cut. Both must surface.
+  const scanTruncated = windowTruncated || unexaminedCandidates > 0;
+  const windowNote = windowTruncated
+    ? ` Verified ${examinedCount} of ${scan!.considered} candidate file(s); the rest were not examined — raise maxTargets to widen the window.`
     : "";
+  const skippedNote =
+    !windowTruncated && unexaminedCandidates > 0
+      ? ` Verified ${examinedCount} of ${candidateFiles.length} candidate file(s); the rest are not JS/TS/Python/native sources and were not examined.`
+      : "";
+  const coverageNote = windowNote + skippedNote;
   const summary =
     (fileReports.length === 0
       ? "No JS/TS/Python source files found to verify weave entanglement."
@@ -4123,7 +4133,7 @@ export function verifyWeaveTarget(
     files: [...requiredReports, ...advisoryReports],
     agentActions: allActions,
     candidateFilesConsidered: scan?.considered ?? candidateFiles.length,
-    filesVerified: candidateFiles.length,
+    filesVerified: examinedCount,
     truncated: scanTruncated,
     summary,
   };
