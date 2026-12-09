@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertSafeChallengeOutDir } from "../scripts/crackme/out-dir.mjs";
 
 /**
@@ -11,6 +12,12 @@ import { assertSafeChallengeOutDir } from "../scripts/crackme/out-dir.mjs";
  * directory.
  */
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 describe("CrackMe --out guard", () => {
   it("refuses the repository root", () => {
@@ -22,7 +29,26 @@ describe("CrackMe --out guard", () => {
   });
 
   it("refuses the home directory", () => {
-    expect(() => assertSafeChallengeOutDir(homedir())).toThrow(/home directory/);
+    // On GitHub-hosted Linux runners HOME is /home/runner, an ancestor of the
+    // checkout (/home/runner/work/bla/bla), so an unstubbed homedir() would trip
+    // the repository-ancestor check instead of the home-directory check.
+    const fakeHome = mkdtempSync(join(tmpdir(), "bla-crackme-home-"));
+    tempDirs.push(fakeHome);
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("USERPROFILE", fakeHome);
+
+    expect(homedir()).toBe(fakeHome);
+    expect(() => assertSafeChallengeOutDir(fakeHome)).toThrow(/home directory/);
+  });
+
+  it("still refuses the real home directory", () => {
+    const realHome = homedir();
+    const rel = relative(realHome, REPO_ROOT);
+    const containsCheckout =
+      rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+    expect(() => assertSafeChallengeOutDir(realHome)).toThrow(
+      containsCheckout ? /repository root/ : /home directory/,
+    );
   });
 
   it("refuses an empty value", () => {
