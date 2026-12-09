@@ -218,6 +218,17 @@ function readSleb128(buf: Buffer, offset: number): { value: number; next: number
   do {
     if (i >= buf.length) fail("truncated sleb128");
     b = buf[i++]!;
+    // A 32-bit sleb128 is at most five bytes and the fifth may only carry bits
+    // 28..31: continuation clear, and bits 4..6 all zero or all one (the sign
+    // extension of bit 3). Falling through folded bits 4..6 away, so a crafted
+    // catch-handler size decoded to a number the file never declared. The
+    // unsigned sibling got this guard in #481; this is the signed half.
+    if (
+      shift === 28 &&
+      ((b & 0x80) !== 0 || ((b & 0x70) !== 0 && (b & 0x70) !== 0x70))
+    ) {
+      fail("sleb128 overflow");
+    }
     value |= (b & 0x7f) << shift;
     shift += 7;
     if (shift > 35) fail("sleb128 overflow");
