@@ -194,6 +194,30 @@ function assertConfigOutputStaysInProject(
   }
 }
 
+/**
+ * Mirror of the output check for the sibling role: `input` becomes the target
+ * of `protect` / `defend` / `audit` / `lint` / `harden` when no positional is
+ * given, so a config that travels with the clone must not point BLA outside its
+ * own directory. Passing the target on the command line is the explicit escape
+ * hatch, exactly like `--output` above.
+ */
+function assertConfigInputStaysInProject(
+  config: BlaProjectConfig,
+  configDir: string,
+  source: string,
+): void {
+  const input = config.input;
+  if (input === undefined) return;
+  const root = resolve(configDir);
+  const rel = relative(root, resolve(root, input));
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
+    throw new Error(
+      `Invalid BLA config at ${source}: 'input' must stay inside ${root} (got '${input}'). ` +
+        "Pass the target path on the command line to read somewhere else.",
+    );
+  }
+}
+
 function configFileStats(path: string): Stats | undefined {
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (stats?.isSymbolicLink()) throw new Error(`Refusing symlinked BLA config: ${path}`);
@@ -249,6 +273,7 @@ export function loadBlaConfig(
     const absExplicit = resolve(root, explicitConfigPath);
     const parsed = readConfigFile(absExplicit);
     assertConfigOutputStaysInProject(parsed, dirname(absExplicit), absExplicit);
+    assertConfigInputStaysInProject(parsed, dirname(absExplicit), absExplicit);
     return {
       config: { ...DEFAULT_BLA_CONFIG, ...parsed },
       sourcePath: absExplicit,
@@ -261,6 +286,7 @@ export function loadBlaConfig(
     if (stats) {
       const parsed = readConfigFile(candidate, stats);
       assertConfigOutputStaysInProject(parsed, root, candidate);
+      assertConfigInputStaysInProject(parsed, root, candidate);
       return {
         config: { ...DEFAULT_BLA_CONFIG, ...parsed },
         sourcePath: candidate,
@@ -282,6 +308,7 @@ export function loadBlaConfig(
       if (pkg.bla !== undefined && pkg.bla !== null) {
         const parsed = validateBlaConfigShape(pkg.bla, `${pkgPath} (bla field)`);
         assertConfigOutputStaysInProject(parsed, root, `${pkgPath} (bla field)`);
+        assertConfigInputStaysInProject(parsed, root, `${pkgPath} (bla field)`);
         return {
           config: { ...DEFAULT_BLA_CONFIG, ...parsed },
           sourcePath: pkgPath,
