@@ -90,6 +90,12 @@ export interface HardenApplyReport {
   readonly removed?: readonly string[];
   /** Files `restore` left alone because they changed after the promotion. */
   readonly skippedModified?: readonly string[];
+  /**
+   * `harden --restore --dry-run`: files the preview could not inspect (not a
+   * regular file, or unreadable). The real restore fails on these, so they are
+   * never folded into `skippedModified` or left out of the report.
+   */
+  readonly unreadable?: readonly string[];
   /** Hardened files that are source code, not build output (refusal detail). */
   readonly sourceFiles?: readonly string[];
   /** Where the originals are kept (outside the project). */

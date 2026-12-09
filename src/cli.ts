@@ -742,15 +742,26 @@ function previewHardenRestore(directory: string): HardenApplyReport {
   const removed: string[] = [];
   const skippedModified: string[] = [];
   const missingBackups: string[] = [];
+  const unreadable: string[] = [];
   for (const file of state.files) {
     const path = join(root, file.relativePath);
     let current: string | undefined;
     let missing = false;
     try {
-      if (!statSync(path).isFile()) continue;
+      if (!statSync(path).isFile()) {
+        // Present, but not the regular file the promotion wrote: the real
+        // restore refuses to hash it. A preview that skipped it read as clean.
+        unreadable.push(`${file.relativePath}: not a regular file`);
+        continue;
+      }
       current = sha256File(path);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || file.originalSha256 === null) continue;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") {
+        unreadable.push(`${file.relativePath}: ${code ?? "unreadable"}`);
+        continue;
+      }
+      if (file.originalSha256 === null) continue;
       missing = true;
     }
     if (!missing) {
@@ -774,13 +785,23 @@ function previewHardenRestore(directory: string): HardenApplyReport {
     }
     missingBackups.push(file.relativePath);
   }
+  const problems = [
+    ...(missingBackups.length > 0 ? [`Backups missing or damaged for ${missingBackups.join(", ")}`] : []),
+    ...(unreadable.length > 0 ? [`Cannot inspect ${unreadable.join(", ")}`] : []),
+  ];
   return {
-    status: missingBackups.length ? "failed" : restored.length || removed.length ? "planned" : "nothing-to-restore",
-    ...(missingBackups.length ? { reason: `Backups missing or damaged for ${missingBackups.join(", ")}` } : {}),
+    status:
+      problems.length > 0
+        ? "failed"
+        : restored.length || removed.length
+          ? "planned"
+          : "nothing-to-restore",
+    ...(problems.length > 0 ? { reason: problems.join("; ") } : {}),
     restored,
     removed,
     skippedModified,
     backupDirectory,
+    ...(unreadable.length > 0 ? { unreadable } : {}),
   };
 }
 
@@ -941,6 +962,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           if (!parsed.json && (restored.skippedModified?.length ?? 0) > 0) {
             console.log(
               `${parsed.dryRun ? "Would leave alone" : "Left alone"} (changed since apply, e.g. rebuilt): ${(restored.skippedModified ?? []).map((f) => sanitizeTerminalText(f)).join(", ")}`,
+            );
+          }
+          if (!parsed.json && (restored.unreadable?.length ?? 0) > 0) {
+            console.log(
+              `Cannot inspect (the real restore fails here): ${(restored.unreadable ?? []).map((f) => sanitizeTerminalText(f)).join(", ")}`,
             );
           }
           return restored.status === "failed" ? 2 : 0;
