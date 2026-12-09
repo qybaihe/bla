@@ -50,13 +50,31 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
+const SIBLING_GLOB_MAX_DEPTH = 16;
+const SIBLING_GLOB_MAX_FILES = 100_000;
+
+/**
+ * Result of a sibling-glob expansion. `truncated` is true when the bounded walk
+ * stopped at its depth or file cap instead of listing the whole tree, so a
+ * caller that pins these siblings can say the set is incomplete.
+ */
+export interface SiblingGlobExpansion {
+  readonly paths: string[];
+  readonly truncated: boolean;
+}
+
 /**
  * Expands glob patterns against files under `root` (bounded, symlink-safe
  * walk). Returns absolute paths sorted by the stable walk order.
+ *
+ * `onError` receives a read error or an `EMAXDEPTH` cutoff. The `maxFiles`
+ * cutoff is not reported by `walkBounded`, so use
+ * {@link expandSiblingGlobsWithStatus} when the caller needs to know.
  */
 export function expandSiblingGlobs(
   root: string,
   patterns: readonly string[],
+  onError?: (path: string, error: Error) => void,
 ): string[] {
   const rules = patterns.filter((pattern) => pattern.length > 0).map((pattern) => {
     const parts = pattern.split("/");
@@ -74,8 +92,8 @@ export function expandSiblingGlobs(
   const explicitlyAllows = (prefixes: string[], directories: RegExp[]): boolean =>
     prefixes.every((prefix) => directories.some((re) => re.test(prefix)));
   return walkBounded(absRoot, {
-    maxDepth: 16,
-    maxFiles: 100_000,
+    maxDepth: SIBLING_GLOB_MAX_DEPTH,
+    maxFiles: SIBLING_GLOB_MAX_FILES,
     sortEntries: true,
     skipDir: (path, name) => {
       if (!restrictedDirectories.has(name)) return name.startsWith(".");
@@ -88,5 +106,24 @@ export function expandSiblingGlobs(
       const prefixes = restrictedPrefixes(parts.slice(0, -1));
       return rules.some((rule) => rule.file.test(rel) && explicitlyAllows(prefixes, rule.explicitDirectories));
     },
+    ...(onError !== undefined ? { onError } : {}),
   });
+}
+
+/**
+ * Like {@link expandSiblingGlobs}, but also reports whether the walk hit its
+ * cutoff. The depth and read-error cases arrive through `onError`; the file cap
+ * is inferred from the returned length because `walkBounded` stops there without
+ * calling back.
+ */
+export function expandSiblingGlobsWithStatus(
+  root: string,
+  patterns: readonly string[],
+): SiblingGlobExpansion {
+  let truncated = false;
+  const paths = expandSiblingGlobs(root, patterns, () => {
+    truncated = true;
+  });
+  if (!truncated && paths.length >= SIBLING_GLOB_MAX_FILES) truncated = true;
+  return { paths, truncated };
 }

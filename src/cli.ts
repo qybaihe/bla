@@ -15,7 +15,7 @@ import { verifyManifestFile } from "./core/manifest-verify.js";
 import type { ProtectionIntensity } from "./core/types.js";
 import { auditTarget } from "./engine/auditor.js";
 import { protectTarget, resolveProtectOutputPath, writeFileAtomicSync } from "./engine/protector.js";
-import { expandSiblingGlobs } from "./core/sibling-globs.js";
+import { expandSiblingGlobsWithStatus } from "./core/sibling-globs.js";
 import { verifyTarget } from "./engine/verifier.js";
 import { defendTarget } from "./engine/defender.js";
 import {
@@ -690,14 +690,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
  * output's directory (what the shipped self-seal preamble resolves at runtime).
  * Exported for tests.
  */
-export function resolveSelfSealSiblingPaths(options: {
+export function resolveSelfSealSiblingPathsWithStatus(options: {
   readonly root: string;
   readonly globs: readonly string[];
   readonly targetPath: string;
   readonly outputPath?: string;
   readonly inPlace?: boolean;
-}): string[] {
-  if (options.globs.length === 0) return [];
+}): { readonly paths: string[]; readonly truncated: boolean } {
+  if (options.globs.length === 0) return { paths: [], truncated: false };
   const absTarget = resolve(options.targetPath);
   const absOutput = resolveProtectOutputPath(
     absTarget,
@@ -705,10 +705,23 @@ export function resolveSelfSealSiblingPaths(options: {
     options.inPlace === true,
   );
   const base = dirname(absOutput);
-  return expandSiblingGlobs(options.root, options.globs)
+  const expanded = expandSiblingGlobsWithStatus(options.root, options.globs);
+  const paths = expanded.paths
     .filter((abs) => abs !== absOutput && abs !== absTarget)
     .map((abs) => relative(base, abs).split(sep).join("/"))
     .filter((rel) => rel.length > 0 && rel !== ".");
+  return { paths, truncated: expanded.truncated };
+}
+
+/** Backwards-compatible wrapper that drops the truncation status. */
+export function resolveSelfSealSiblingPaths(options: {
+  readonly root: string;
+  readonly globs: readonly string[];
+  readonly targetPath: string;
+  readonly outputPath?: string;
+  readonly inPlace?: boolean;
+}): string[] {
+  return resolveSelfSealSiblingPathsWithStatus(options).paths;
 }
 
 /** Merge CLI and .blarc WASM export preservation lists without duplicates. */
@@ -1424,6 +1437,16 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const resolved = resolveProjectSeed(process.cwd(), parsed.seed, parsed.configPath);
+        const siblingGlobStatus =
+          parsed.selfSealSiblingGlobs.length > 0
+            ? resolveSelfSealSiblingPathsWithStatus({
+                root: process.cwd(),
+                globs: parsed.selfSealSiblingGlobs,
+                targetPath: target,
+                outputPath: parsed.output ?? loaded.config.output,
+                inPlace: parsed.inPlace,
+              })
+            : undefined;
         const res = protectTarget({
           inputPath: target,
           ...((parsed.output ?? loaded.config.output) !== undefined
@@ -1439,16 +1462,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
           ...(parsed.selfSealAllowInspector ? { selfSealAllowInspector: true } : {}),
-          ...(parsed.selfSealSiblingGlobs.length > 0
-            ? {
-                selfSealSiblingPaths: resolveSelfSealSiblingPaths({
-                  root: process.cwd(),
-                  globs: parsed.selfSealSiblingGlobs,
-                  targetPath: target,
-                  outputPath: parsed.output ?? loaded.config.output,
-                  inPlace: parsed.inPlace,
-                }),
-              }
+          ...(siblingGlobStatus !== undefined
+            ? { selfSealSiblingPaths: siblingGlobStatus.paths }
             : {}),
           sidecarEntangle: parsed.sidecarEntangle || loaded.config.sidecarEntangle === true,
           ...(parsed.sqliteEvalTrap || loaded.config.sqliteEvalTrap === true
@@ -1486,13 +1501,23 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowReleaseHygieneLeak ||
             loaded.config.allowReleaseHygieneLeak === true,
         });
-        registerBlaOutput(res.outputPath);
-        if (parsed.json) console.log(JSON.stringify(res, null, 2));
-        else console.log(formatProtectionResult(res));
+        const finalRes =
+          siblingGlobStatus?.truncated === true
+            ? {
+                ...res,
+                protectionWarnings: [
+                  ...(res.protectionWarnings ?? []),
+                  "self-seal sibling glob expansion stopped at its walk limit; some requested siblings are not integrity-bound.",
+                ],
+              }
+            : res;
+        registerBlaOutput(finalRes.outputPath);
+        if (parsed.json) console.log(JSON.stringify(finalRes, null, 2));
+        else console.log(formatProtectionResult(finalRes));
         // `protectionSkipped` means the engine recorded that a shield did not do
         // its work (e.g. an XML plist whose root is not a <dict>). Reporting
         // success here lets `bla protect ... && publish` ship that artifact.
-        return res.protectionSkipped !== undefined ? 2 : 0;
+        return finalRes.protectionSkipped !== undefined ? 2 : 0;
       }
 
       case "verify": {
