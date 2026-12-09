@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { assertSafeChallengeOutDir } from "./out-dir.mjs";
 import {
   KEY_LENGTH,
   KEY_SLOT,
@@ -430,6 +431,7 @@ export function ensureDistBuilt() {
  *   Stage 4: Post-harden `verifyWeaveTarget` (must score 100/100) + `integrityCoverageSelfVerified: true`
  */
 export async function hardenChallenge({ key, flag, outDir, seed = privateSeed(key, flag) }) {
+  assertSafeChallengeOutDir(outDir);
   ensureDistBuilt();
   const {
     buildWeavePlan,

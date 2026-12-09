@@ -38,6 +38,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { assertSafeChallengeOutDir } from "./out-dir.mjs";
 
 export const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const V8_DIR = join(ROOT, "challenge", "v8");
@@ -945,6 +946,7 @@ export function ensureDistBuilt() {
  * Writes license.cjs / panel.html / core.wasm.gz / seal.json to outDir.
  */
 export async function hardenChallenge({ key, flag, outDir, seed = privateSeed(key, flag) }) {
+  assertSafeChallengeOutDir(outDir);
   ensureDistBuilt();
   const { hardenProject } = await import("../../dist/engine/harden.js");
   const { BLA_IDENTITY } = await import("../../dist/identity.js");
