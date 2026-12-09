@@ -556,11 +556,47 @@ export function auditTarget(targetPath: string): AuditReport {
   return report;
 }
 
+/**
+ * Read a single-file audit target, recording a read failure instead of throwing.
+ * The directory path already lists members it could not read in
+ * `unreadableFiles` and returns a `partial` report; the single-file path threw,
+ * so `bla audit app.js --json` printed a bare EPERM and no JSON at all.
+ *
+ * No size cap here on purpose: an unconditional cap was proposed in #295 and
+ * declined because `.asar`, `.gguf`, `.safetensors`, `.dll` and native binaries
+ * routinely exceed it, and one existing branch reports a >64 MiB managed
+ * metadata budget.
+ */
+function readAuditTargetBytes(
+  absPath: string,
+  unreadableFiles: string[],
+): Buffer | undefined {
+  try {
+    return readFileSync(absPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unreadable";
+    unreadableFiles.push(`${basename(absPath)}: ${code}`);
+    return undefined;
+  }
+}
+
 function auditTargetUncached(targetPath: string): AuditReport {
   const absPath = resolve(targetPath);
-  const format = detectArtifactFormat(absPath);
+  const unreadableFiles: string[] = [];
+  let format: ArtifactFormat = "unknown";
+  let detectionError: string | undefined;
+  try {
+    format = detectArtifactFormat(absPath);
+  } catch (error) {
+    // Format detection opens the file, so an unreadable target fails here
+    // before the guarded read below. Record it and build the partial report:
+    // a directory audit names its unreadable members, and the single-file path
+    // must not answer with a bare EPERM (or no JSON in --json mode).
+    detectionError = (error as NodeJS.ErrnoException).code ?? "unreadable";
+    unreadableFiles.push(`${basename(absPath)}: ${detectionError}`);
+  }
 
-  if (format === "unknown") {
+  if (format === "unknown" && detectionError === undefined) {
     throw new Error(`Unable to audit target (file not found or unsupported format): ${absPath}`);
   }
 
@@ -589,7 +625,6 @@ function auditTargetUncached(targetPath: string): AuditReport {
   let skippedDirectories = 0;
   let skippedFiles = 0;
   let skippedBytes = 0;
-  const unreadableFiles: string[] = [];
 
   // Directory targets have no single format; keep every member format so
   // verify can apply the same honesty caps a single-file run would.
@@ -747,9 +782,16 @@ function auditTargetUncached(targetPath: string): AuditReport {
       architecturalChaffPayloads: chaff,
     };
   } else {
-    const rawBytes = readFileSync(absPath);
-    byteSize = rawBytes.length;
-    sha256 = createHash("sha256").update(rawBytes).digest("hex");
+    const rawBytes =
+      detectionError !== undefined ? undefined : readAuditTargetBytes(absPath, unreadableFiles);
+    byteSize = rawBytes?.length ?? 0;
+    sha256 = createHash("sha256").update(rawBytes ?? Buffer.alloc(0)).digest("hex");
+    // A target that cannot be read still gets a report: the directory path
+    // already records unreadable members and keeps going, and `bla audit --json`
+    // must emit JSON instead of a bare EPERM on the single-file path too.
+    if (rawBytes === undefined) {
+      sim = { ...sim, parseStatus: "partial" };
+    } else {
 
     if (format === "javascript" || format === "typescript") {
       const text = rawBytes.toString("utf8");
@@ -1720,6 +1762,7 @@ function auditTargetUncached(targetPath: string): AuditReport {
         obligationLedgerNodes: isProtected ? 56 : 2,
         architecturalChaffPayloads: isProtected ? 8 : 0,
       };
+    }
     }
   }
 
