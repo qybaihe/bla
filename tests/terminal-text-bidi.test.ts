@@ -16,6 +16,17 @@ describe("terminal text sanitization — bidi and separators", () => {
     expect(safe).toBe("a?b?c?d?e?f");
   });
 
+  it("replaces the Arabic Letter Mark and other invisible formatting marks", () => {
+    // U+061C is a bidi formatting character in the same class as LRM/RLM; a
+    // crafted name that carried it could still reorder a line on terminals that
+    // honour it. The word joiner / invisible operators and the soft hyphen are
+    // invisible forger candidates too.
+    const raw = "licen؜se­.js⁠x⁡y⁢z⁣w⁤s";
+    const safe = sanitizeTerminalText(raw);
+    expect(safe).not.toMatch(/[؜­⁠-⁤]/);
+    expect(safe).toBe("licen?se?.js?x?y?z?w?s");
+  });
+
   it("keeps ordinary paths and newlines untouched", () => {
     expect(sanitizeTerminalText("dist/a.js\nnext\tcol")).toBe("dist/a.js\nnext\tcol");
   });
