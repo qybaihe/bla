@@ -1531,7 +1531,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           console.log(JSON.stringify(result, null, 2));
         } else {
-          console.log(`${result.ok ? "VALID" : "INVALID"}: ${sanitizeTerminalText(result.reason)}`);
+          // `ok` speaks for the manifest's signature; the manifest's own
+          // stage-4 verdict is a separate fact a release check must see.
+          const verdictNote =
+            result.verificationPassed === false
+              ? " [verification failed for the run that wrote this manifest]"
+              : "";
+          console.log(
+            `${result.ok ? "VALID" : "INVALID"}: ${sanitizeTerminalText(result.reason)}${verdictNote}`,
+          );
         }
         return result.ok ? 0 : 2;
       }
