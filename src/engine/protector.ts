@@ -1100,6 +1100,22 @@ function protectTargetInner(
     const panelSafe = applyPanelDeriveRewrite(raw, seed, intensity, options, absInput);
     const browserBundle = (options.selfSeal === true || options.sidecarEntangle === true) &&
       classifyBrowserBundles([{ path: absInput, relativePath: basename(absInput) }], dirname(absInput)).has(absInput);
+    if (browserBundle) {
+      // A Node integrity binding cannot run in a browser page, so dropping it is
+      // correct — but the run must say so. The project-level path already reports
+      // this as `integrityBindingSkipped`; silently succeeding here leaves the
+      // operator believing a requested control shipped.
+      if (options.selfSeal === true) {
+        protectionWarnings.push(
+          "self-seal binding was requested but the artifact is classified as a browser bundle; no Node integrity binding was applied.",
+        );
+      }
+      if (options.sidecarEntangle === true) {
+        protectionWarnings.push(
+          "sidecar-entangle binding was requested but the artifact is classified as a browser bundle; no binding was applied.",
+        );
+      }
+    }
     const selfSealOpt = browserBundle ? undefined : selfSealTransformOption(options, absOutput);
     // Refine JS carrier against nearest package.json ("type": "module") BEFORE
     // running the AST shield so `.js` files inside ESM packages without static
