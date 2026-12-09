@@ -1178,13 +1178,23 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
     }
   >();
   const results: SarifLog["runs"][0]["results"][number][] = [];
+  // Same ordering sarif.ts uses: a rule's default level must reflect the worst
+  // finding it carries. Taking it from the first finding alone understated a
+  // gate that refuses on one file when a milder finding for the same gate was
+  // seen first.
+  const levelRank: Record<"note" | "warning" | "error", number> = {
+    note: 0,
+    warning: 1,
+    error: 2,
+  };
 
   for (const f of report.findings) {
     const ruleId = `BLA-LINT-${f.gate.toUpperCase().replace(/[^A-Z0-9]+/g, "-")}`;
     const level: "error" | "warning" | "note" = f.shouldRefuseBankrupt
       ? "error"
       : "note";
-    if (!rulesMap.has(ruleId)) {
+    const existingRule = rulesMap.get(ruleId);
+    if (!existingRule) {
       rulesMap.set(ruleId, {
         id: ruleId,
         name: `PackagingGate_${f.gate}`,
@@ -1193,6 +1203,8 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
         },
         defaultConfiguration: { level },
       });
+    } else if (levelRank[level] > levelRank[existingRule.defaultConfiguration.level]) {
+      existingRule.defaultConfiguration = { level };
     }
     results.push({
       ruleId,
