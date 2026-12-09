@@ -138,6 +138,17 @@ A plain `bla_harden` / `bla harden .` writes `.bla-hardened/`, a **partial mirro
 
 What hardened JavaScript keeps for its callers: exported and top-level function and class names (`fn.name`, `error.name`, `instance.constructor.name`), inheritance, and the export list. Hardened TypeScript starts with `// @ts-nocheck`, so the injected code is not held to the project's `strict` settings.
 
+### Reading a lint report
+
+`bla lint --json` (`bla_lint` `structuredContent`) carries `findings`, `blocking`, `gateCounts`,
+`details` and `coverage`. `coverage` answers what `gateCounts` cannot: one entry per gate that ran,
+with `reports` and `truncated`. `truncated: true` means that gate stopped early — a walk depth/entry
+budget, an unreadable subtree, or a size window — so its empty finding list is not a clean tree: lint
+the remaining files directly, or raise the budget, before shipping. A gate that did not run (the
+protect-time lanes/panel gates when `includeProtectTimeGates: false`) is absent from the list rather
+than reported as clean. Cut-offs also stay visible in the text output through each gate's warning
+finding.
+
 ### Write safety (dry-run, confirmation, receipts)
 
 - `bla_harden` with `dry_run: true` (CLI `bla harden . --dry-run`) discovers targets and plans outputs with **zero bytes written** (no `.bla-hardened/`, no summary, no `.blarc` seed). Dry-run sets `overallSuccess: false` — it never claims a successful harden.
