@@ -6,6 +6,8 @@ import { runCli } from "../src/cli.js";
 import {
   buildPackagingGatesSarif,
   scanPackagingGates,
+  type PackagingGateFinding,
+  type PackagingGatesReport,
 } from "../src/engine/packaging-gates.js";
 
 const SECRET_ENTRY = `module.exports.unlock = function unlock(key) {
@@ -57,6 +59,42 @@ describe("bla lint SARIF 2.1.0 output", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("raises a rule default level to the worst finding it carries", () => {
+    // One gate, two files: the informational finding comes first, the refusal
+    // second. A rule-level SARIF reader must still see `error`, not the `note`
+    // the first finding set.
+    const finding = (
+      relativePath: string,
+      shouldRefuseBankrupt: boolean,
+    ): PackagingGateFinding => ({
+      gate: "plaintext-secret",
+      path: relativePath,
+      relativePath,
+      shouldRefuseBankrupt,
+      oneLineAdvice: "advice",
+      findingCount: 1,
+    });
+    const report = {
+      schema: "bla-packaging-gates/v1",
+      directory: ".",
+      intensity: "bankrupt",
+      findings: [finding("a.js", false), finding("b.js", true)],
+      blocking: [finding("b.js", true)],
+      remediationPlan: [],
+      shouldRefuseBankrupt: true,
+      gateCounts: { "plaintext-secret": 2 },
+      coverage: [],
+      oneLineAdvice: "advice",
+      honestyNote: "",
+      details: {} as PackagingGatesReport["details"],
+    } as unknown as PackagingGatesReport;
+    const sarif = buildPackagingGatesSarif(report);
+    const rule = sarif.runs[0].tool.driver.rules.find(
+      (r) => r.id === "BLA-LINT-PLAINTEXT-SECRET",
+    );
+    expect(rule?.defaultConfiguration.level).toBe("error");
   });
 
   it("emits SARIF from `bla lint --sarif`", async () => {
