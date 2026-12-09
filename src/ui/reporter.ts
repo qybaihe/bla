@@ -207,7 +207,12 @@ export function formatBenchmarkReport(bench: BenchmarkReport): string {
 
   for (const c of bench.cases) {
     const beforeCol = `${String(c.before.exposureScore).padStart(2)}/100 | ${c.before.estimatedTokens.toLocaleString().padStart(6)} tok | $${c.before.estimatedCostUsd.toFixed(2).padStart(5)}`;
-    const afterCol = `${ANSI.green}${String(c.after.exposureScore).padStart(2)}/100 | ${c.after.estimatedTokens.toLocaleString().padStart(7)} tok | $${c.after.estimatedCostUsd.toFixed(2).padStart(6)} | LIMITED${ANSI.reset}`;
+    // Derive the After column's status from the case, not a constant. A shield
+    // that failed to trip the resource limits has `examinationStatus: "complete"`
+    // and must not be rendered as if REA was budget-limited; the word would
+    // otherwise claim an exhaustion outcome the run did not produce.
+    const afterStatus = c.after.examinationStatus === "limited" ? "LIMITED" : "COMPLETE";
+    const afterCol = `${ANSI.green}${String(c.after.exposureScore).padStart(2)}/100 | ${c.after.estimatedTokens.toLocaleString().padStart(7)} tok | $${c.after.estimatedCostUsd.toFixed(2).padStart(6)} | ${afterStatus}${ANSI.reset}`;
     const multCol = `${ANSI.yellow}${ANSI.bold}${String(c.tokenMultiplier + "x").padStart(8)}${ANSI.reset}`;
     const fnCol = c.functionalCheckPassed ? `${ANSI.green}✓ PASS${ANSI.reset}` : `${ANSI.red}✗ FAILED${ANSI.reset}`;
     lines.push(
