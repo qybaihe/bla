@@ -5,17 +5,16 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readFileSync,
   readSync,
-  statSync,
 } from "node:fs";
 import { resolve } from "node:path";
 import { verifyManifestSignature } from "./manifest-signing.js";
 
 /**
  * A signed manifest is a few kilobytes. Anything past this is not a manifest we
- * can afford to parse on someone else's say-so (`statSync` guarantees it before
- * the read, so a multi-gigabyte file is never loaded).
+ * can afford to parse on someone else's say-so, so the read goes through one
+ * guarded descriptor that refuses a symlink, caps the size, and re-checks the
+ * file after the read.
  */
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 
@@ -161,6 +160,61 @@ function normalizePublicKeyPem(pem: string): string {
  * adjacent to a regular file `<artifact>` — `protectedSha256` in the manifest is
  * also checked against the on-disk artifact bytes.
  */
+/**
+ * Read the attestation manifest through one guarded descriptor, the same way
+ * the pinned key and the artifact hash are read. A final-component symlink is
+ * refused, the read is capped at `MAX_MANIFEST_BYTES`, and the descriptor is
+ * re-checked against the pre-open `lstat` so a path swapped between the two
+ * calls cannot substitute another file. The earlier `statSync` plus
+ * `readFileSync` shape promised a size guarantee it could not keep.
+ */
+function readManifestSourceOrThrow(absManifest: string): string {
+  const linkStats = lstatSync(absManifest, { throwIfNoEntry: false });
+  if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
+    throw new Error(`${absManifest} is not a regular file (symlinks are not followed)`);
+  }
+  if (linkStats.size > MAX_MANIFEST_BYTES) {
+    throw new Error(
+      `manifest is ${linkStats.size} bytes (limit ${MAX_MANIFEST_BYTES}); refusing to parse it`,
+    );
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(
+      absManifest,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.dev !== linkStats.dev ||
+      stat.ino !== linkStats.ino ||
+      stat.size > MAX_MANIFEST_BYTES
+    ) {
+      throw new Error("manifest changed before opening");
+    }
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    const after = fstatSync(fd);
+    if (
+      length !== stat.size ||
+      after.size !== stat.size ||
+      after.mtimeMs !== stat.mtimeMs ||
+      after.ctimeMs !== stat.ctimeMs
+    ) {
+      throw new Error("manifest changed while it was being read");
+    }
+    return buffer.subarray(0, length).toString("utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 export function verifyManifestFile(
   manifestPath: string,
   publicKeyPath?: string,
@@ -170,17 +224,7 @@ export function verifyManifestFile(
   const absManifest = resolve(manifestPath);
   let manifest: Record<string, unknown>;
   try {
-    const manifestStats = statSync(absManifest, { throwIfNoEntry: false });
-    if (manifestStats !== undefined && manifestStats.size > MAX_MANIFEST_BYTES) {
-      return {
-        ok: false,
-        signed: false,
-        pinned: false,
-        artifactVerified: false,
-        reason: `manifest is ${manifestStats.size} bytes (limit ${MAX_MANIFEST_BYTES}); refusing to parse it`,
-      };
-    }
-    const parsed: unknown = JSON.parse(readFileSync(absManifest, "utf8"));
+    const parsed: unknown = JSON.parse(readManifestSourceOrThrow(absManifest));
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return {
         ok: false,
