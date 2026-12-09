@@ -25,7 +25,8 @@ export type JsAesUnwrapFindingId =
   | "js-aes-wrap-key-material"
   | "js-aes-create-cipheriv"
   | "js-aes-fixed-sealed-hdr"
-  | "js-aes-sealed-blob-unwrap";
+  | "js-aes-sealed-blob-unwrap"
+  | "js-aes-walk-truncated";
 
 export type JsAesUnwrapSeverity = "warning" | "error";
 
@@ -270,25 +271,69 @@ export function lintJsAesUnwrapFile(filePath: string): JsAesUnwrapReport {
   return lintJsAesUnwrapSource(readFileSync(abs, "utf8"), { path: abs });
 }
 
-function walkJsCandidates(dir: string, depth: number, out: string[]): void {
-  if (out.length >= MAX_JS_FILES || depth > MAX_WALK_DEPTH) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+function walkJsCandidates(dir: string, depth: number, out: string[], notes: string[]): void {
+  if (out.length >= MAX_JS_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+    return;
+  }
+  if (depth > MAX_WALK_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${dir}`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
     return;
   }
   for (const entry of entries) {
-    if (out.length >= MAX_JS_FILES) return;
+    if (out.length >= MAX_JS_FILES) {
+      noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+      return;
+    }
     if (entry.isDirectory()) {
       if (SKIP_DIR_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkJsCandidates(join(dir, entry.name), depth + 1, out);
+      walkJsCandidates(join(dir, entry.name), depth + 1, out, notes);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!JS_EXT.test(entry.name) && !/\.html?$/i.test(entry.name)) continue;
     out.push(join(dir, entry.name));
   }
+}
+
+/**
+ * The discovery walk can stop at its file/depth cap or fail to read a
+ * directory. An inventory that was cut short must not look like a clean scan, so
+ * it gets its own warning entry even when no footgun was found in the files it
+ * did reach.
+ */
+function buildWalkHonestyReport(root: string, notes: readonly string[]): JsAesUnwrapReport {
+  return {
+    schema: JS_AES_UNWRAP_SCHEMA,
+    path: root,
+    sha256Prefix: "",
+    findings: [
+      finding(
+        "js-aes-walk-truncated",
+        "warning",
+        `JS AES-unwrap discovery did not lint every JS/TS candidate under ${root}; an empty result is not a clean scan`,
+        notes.join("; ").slice(0, 160),
+      ),
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    hasWrapKeyMaterial: false,
+    hasCreateCipherIv: false,
+    hasFixedSealedHdr: false,
+    truncated: true,
+    oneLineAdvice: `WARNING: JS AES-unwrap discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or lint the remaining files directly before treating the artifact as clean.`,
+  };
 }
 
 /**
@@ -305,10 +350,13 @@ export function discoverAndLintJsAesUnwrap(
   if (st.isFile()) {
     return [lintJsAesUnwrapFile(abs)];
   }
+  const notes: string[] = [];
   const candidates: string[] = [];
-  walkJsCandidates(abs, 0, candidates);
+  walkJsCandidates(abs, 0, candidates, notes);
   // Hardened output is decoys by design; lint what it was built from.
-  return withoutKnownBlaOutputs(candidates).map((p) => lintJsAesUnwrapFile(p));
+  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintJsAesUnwrapFile(p));
+  if (notes.length > 0) return [...reports, buildWalkHonestyReport(abs, notes)];
+  return reports;
 }
 
 export function jsAesUnwrapRefuseMessage(

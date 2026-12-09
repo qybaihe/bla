@@ -32,7 +32,8 @@ export type PanelDeriveFindingId =
   | "stable-panel-derive-global"
   | "stable-local-derive"
   | "classic-fnv-prime-literal"
-  | "panel-token-sha-oracle";
+  | "panel-token-sha-oracle"
+  | "panel-derive-walk-truncated";
 
 export type PanelDeriveSeverity = "warning" | "error";
 
@@ -351,25 +352,66 @@ const PANEL_JS_EXT = /\.(?:[cm]?[jt]s|tsx?|html?)$/i;
 const PANEL_MAX_FILES = 64;
 const PANEL_MAX_DEPTH = 8;
 
-function walkPanelCandidates(dir: string, depth: number, out: string[]): void {
-  if (out.length >= PANEL_MAX_FILES || depth > PANEL_MAX_DEPTH) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+function walkPanelCandidates(dir: string, depth: number, out: string[], notes: string[]): void {
+  if (out.length >= PANEL_MAX_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${PANEL_MAX_FILES})`);
+    return;
+  }
+  if (depth > PANEL_MAX_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${PANEL_MAX_DEPTH}) under ${dir}`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
     return;
   }
   for (const entry of entries) {
-    if (out.length >= PANEL_MAX_FILES) return;
+    if (out.length >= PANEL_MAX_FILES) {
+      noteOnce(notes, `walk stopped at the file limit (${PANEL_MAX_FILES})`);
+      return;
+    }
     if (entry.isDirectory()) {
       if (PANEL_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkPanelCandidates(join(dir, entry.name), depth + 1, out);
+      walkPanelCandidates(join(dir, entry.name), depth + 1, out, notes);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!PANEL_JS_EXT.test(entry.name)) continue;
     out.push(join(dir, entry.name));
   }
+}
+
+/**
+ * A walk cap or an unreadable directory means the inventory is incomplete, so an
+ * empty result must not be read as a clean scan.
+ */
+function buildWalkHonestyReport(root: string, notes: readonly string[]): PanelDeriveAbiReport {
+  return {
+    schema: PANEL_DERIVE_ABI_SCHEMA,
+    path: root,
+    findings: [
+      finding(
+        "panel-derive-walk-truncated",
+        "warning",
+        `Panel-derive discovery did not lint every JS/TS candidate under ${root}; an empty result is not a clean scan`,
+        notes.join("; ").slice(0, 160),
+      ),
+    ],
+    looksExposed: false,
+    shouldRewriteOrRefuse: false,
+    shouldRefuseBankrupt: false,
+    stableSymbols: [],
+    localDeriveSymbols: [],
+    truncated: true,
+    oneLineAdvice: `WARNING: panel-derive discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or lint the remaining files directly before treating the artifact as clean.`,
+  };
 }
 
 /**
@@ -387,8 +429,11 @@ export function discoverAndLintPanelDerive(
   if (st.isFile()) {
     return [lintPanelDeriveAbiFile(abs)];
   }
+  const notes: string[] = [];
   const candidates: string[] = [];
-  walkPanelCandidates(abs, 0, candidates);
+  walkPanelCandidates(abs, 0, candidates, notes);
   // Hardened output is decoys by design; lint what it was built from.
-  return withoutKnownBlaOutputs(candidates).map((p) => lintPanelDeriveAbiFile(p));
+  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintPanelDeriveAbiFile(p));
+  if (notes.length > 0) return [...reports, buildWalkHonestyReport(abs, notes)];
+  return reports;
 }

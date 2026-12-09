@@ -25,7 +25,8 @@ export const WASM_XOR_MASK_SIDECAR_SCHEMA = "bla-wasm-xor-mask-sidecar-lint/v1" 
 
 export type WasmXorMaskSidecarFindingId =
   | "wasm-xor-mask-sidecar"
-  | "wasm-xor-mask-entitlement-pack";
+  | "wasm-xor-mask-entitlement-pack"
+  | "wasm-xor-walk-truncated";
 
 export type WasmXorMaskSidecarSeverity = "warning" | "error";
 
@@ -375,25 +376,59 @@ export function wasmXorMaskSidecarRefuseMessage(
   return `BLA refused bankrupt/maximum protect of ${p}: WASM XOR-mask sidecar entitlement pack (${ids || "exposed"}). Pass allowWasmXorMaskSidecar / --allow-wasm-xor-mask-sidecar / allow_wasm_xor_mask_sidecar to override. Prefer key-dependent unmask and one-way commitments (red/blue round-6).`;
 }
 
-function walkWasmFiles(root: string): string[] {
+function walkWasmFiles(root: string, notes: string[]): string[] {
   return walkBounded(root, {
     maxDepth: MAX_WALK_DEPTH,
     maxFiles: MAX_WASM_FILES,
     skipDirs: SKIP_DIR_NAMES,
     maxFileBytes: MAX_SCAN_BYTES,
     accept: (_full, name) => /\.wasm$/i.test(name),
+    onError: (path, error) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      const note =
+        code === "EMAXDEPTH"
+          ? `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${path}`
+          : `cannot read ${path}: ${error.message}`;
+      if (!notes.includes(note)) notes.push(note);
+    },
   });
+}
+
+function buildWalkHonestyReport(root: string, notes: readonly string[]): WasmXorMaskSidecarReport {
+  return {
+    schema: WASM_XOR_MASK_SIDECAR_SCHEMA,
+    path: root,
+    sha256Prefix: "",
+    findings: [
+      finding(
+        "wasm-xor-walk-truncated",
+        "warning",
+        `WASM xor-mask sidecar discovery did not lint every .wasm candidate under ${root}; an empty result is not a clean scan`,
+        notes.join("; ").slice(0, 160),
+        0,
+        0,
+        0,
+      ),
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    truncated: true,
+    oneLineAdvice: `WARNING: WASM xor-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or lint the remaining files directly before treating the artifact as clean.`,
+  };
 }
 
 export function discoverAndLintWasmXorMaskSidecars(directory: string): WasmXorMaskSidecarReport[] {
   const abs = resolve(directory);
   const files: string[] = [];
+  const notes: string[] = [];
   if (existsSync(abs) && statSync(abs).isFile() && /\.wasm$/i.test(abs)) files.push(abs);
   else if (existsSync(abs) && statSync(abs).isDirectory()) {
     // Hardened output is decoys by design; lint what it was built from.
-    files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs)));
+    files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs, notes)));
   }
-  return files.map((f) => lintWasmXorMaskSidecarFile(f));
+  const reports = files.map((f) => lintWasmXorMaskSidecarFile(f));
+  if (notes.length > 0) reports.push(buildWalkHonestyReport(abs, notes));
+  return reports;
 }
 
 /**

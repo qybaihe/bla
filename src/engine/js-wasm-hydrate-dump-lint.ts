@@ -26,7 +26,8 @@ export type JsWasmHydrateDumpFindingId =
   | "js-wasm-memory-buffer-read"
   | "js-wasm-hydrate-call"
   | "js-wasm-param-layout-decode"
-  | "js-wasm-hydrate-param-dump";
+  | "js-wasm-hydrate-param-dump"
+  | "js-wasm-walk-truncated";
 
 export type JsWasmHydrateDumpSeverity = "warning" | "error";
 
@@ -261,25 +262,67 @@ export function lintJsWasmHydrateDumpFile(filePath: string): JsWasmHydrateDumpRe
   return lintJsWasmHydrateDumpSource(readFileSync(abs, "utf8"), { path: abs });
 }
 
-function walkJsCandidates(dir: string, depth: number, out: string[]): void {
-  if (out.length >= MAX_JS_FILES || depth > MAX_WALK_DEPTH) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+function walkJsCandidates(dir: string, depth: number, out: string[], notes: string[]): void {
+  if (out.length >= MAX_JS_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+    return;
+  }
+  if (depth > MAX_WALK_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${dir}`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
     return;
   }
   for (const entry of entries) {
-    if (out.length >= MAX_JS_FILES) return;
+    if (out.length >= MAX_JS_FILES) {
+      noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+      return;
+    }
     if (entry.isDirectory()) {
       if (SKIP_DIR_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkJsCandidates(join(dir, entry.name), depth + 1, out);
+      walkJsCandidates(join(dir, entry.name), depth + 1, out, notes);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!JS_EXT.test(entry.name) && !/\.html?$/i.test(entry.name)) continue;
     out.push(join(dir, entry.name));
   }
+}
+
+/**
+ * A walk cap or an unreadable directory means the inventory is incomplete, so an
+ * empty result must not be read as a clean scan.
+ */
+function buildWalkHonestyReport(root: string, notes: readonly string[]): JsWasmHydrateDumpReport {
+  return {
+    schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
+    path: root,
+    sha256Prefix: "",
+    findings: [
+      finding(
+        "js-wasm-walk-truncated",
+        "warning",
+        `JS←WASM hydrate-dump discovery did not lint every JS/TS candidate under ${root}; an empty result is not a clean scan`,
+        notes.join("; ").slice(0, 160),
+      ),
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    hasMemoryBufferRead: false,
+    hasHydrateCall: false,
+    hasParamLayoutDecode: false,
+    truncated: true,
+    oneLineAdvice: `WARNING: JS←WASM hydrate-dump discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or lint the remaining files directly before treating the artifact as clean.`,
+  };
 }
 
 export function discoverAndLintJsWasmHydrateDump(
@@ -293,10 +336,13 @@ export function discoverAndLintJsWasmHydrateDump(
   if (st.isFile()) {
     return [lintJsWasmHydrateDumpFile(abs)];
   }
+  const notes: string[] = [];
   const candidates: string[] = [];
-  walkJsCandidates(abs, 0, candidates);
+  walkJsCandidates(abs, 0, candidates, notes);
   // Hardened output is decoys by design; lint what it was built from.
-  return withoutKnownBlaOutputs(candidates).map((p) => lintJsWasmHydrateDumpFile(p));
+  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintJsWasmHydrateDumpFile(p));
+  if (notes.length > 0) return [...reports, buildWalkHonestyReport(abs, notes)];
+  return reports;
 }
 
 export function jsWasmHydrateDumpRefuseMessage(
