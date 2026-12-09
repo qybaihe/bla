@@ -8,7 +8,8 @@ export type ReleaseHygieneLeakKind =
   | "leaked-dotenv-secrets"
   | "leaked-private-key"
   | "leaked-debug-symbols"
-  | "release-hygiene-scan-truncated";
+  | "release-hygiene-scan-truncated"
+  | "release-hygiene-unreadable";
 
 export interface ReleaseHygieneFinding {
   readonly kind: ReleaseHygieneLeakKind;
@@ -57,17 +58,27 @@ const DOTENV_SCAN_MAX_BYTES = 256 * 1024;
 function readBoundedHead(
   filePath: string,
   maxBytes: number,
-): { readonly text: string; readonly truncated: boolean } {
+): { readonly text: string; readonly truncated: boolean; readonly unreadable: boolean } {
   let fd: number | undefined;
   try {
-    const size = statSync(filePath).size;
-    const toRead = Math.min(size, maxBytes);
+    const stats = statSync(filePath);
+    if (!stats.isFile()) {
+      // A directory, FIFO or device sitting at a .env / key path cannot be
+      // scanned for assignments, and reporting it as clean is the same fail-open
+      // as an unreadable file.
+      return { text: "", truncated: false, unreadable: true };
+    }
+    const toRead = Math.min(stats.size, maxBytes);
     const buf = Buffer.alloc(toRead);
     fd = openSync(filePath, "r");
     const n = readSync(fd, buf, 0, toRead, 0);
-    return { text: buf.subarray(0, n).toString("utf8"), truncated: size > maxBytes };
-  } catch {
-    return { text: "", truncated: false };
+    return { text: buf.subarray(0, n).toString("utf8"), truncated: stats.size > maxBytes, unreadable: false };
+  } catch (error) {
+    // "Could not read" is not "empty": a .env / key file that exists in the
+    // shipping tree but cannot be read must not be reported as clean. A missing
+    // path is a different case — there is nothing there to leak.
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return { text: "", truncated: false, unreadable: !missing };
   } finally {
     if (fd !== undefined) {
       try {
@@ -77,10 +88,6 @@ function readBoundedHead(
       }
     }
   }
-}
-
-function readBoundedHeadUtf8(filePath: string, maxBytes = 4096): string {
-  return readBoundedHead(filePath, maxBytes).text;
 }
 
 export function intensityEnforcesReleaseHygieneRefusal(
@@ -112,6 +119,8 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
   const ext = extname(lower);
   const normalizedSegments = abs.split(sep);
   const findings: ReleaseHygieneFinding[] = [];
+  /** Candidate files that exist but could not be read, so their contents are unknown. */
+  const unreadableFiles: string[] = [];
 
   if (SOLUTION_FILE_NAMES.has(lower)) {
     findings.push({
@@ -125,7 +134,8 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     (lower.startsWith(".env.") &&
       !DOTENV_TEMPLATE_SUFFIXES.some((sfx) => lower.endsWith(sfx)))
   ) {
-    const { text, truncated } = readBoundedHead(abs, DOTENV_SCAN_MAX_BYTES);
+    const { text, truncated, unreadable } = readBoundedHead(abs, DOTENV_SCAN_MAX_BYTES);
+    if (unreadable) unreadableFiles.push(name);
     if (/(?:^|\r?\n)\s*[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(text)) {
       findings.push({
         kind: "leaked-dotenv-secrets",
@@ -146,13 +156,14 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
       summary: `SSH private key file "${name}" is present in the target directory`,
     });
   } else if (ext === ".pem" || ext === ".key" || ext === ".p8") {
-    const head = readBoundedHeadUtf8(abs, 4096);
-    if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(head)) {
+    const head = readBoundedHead(abs, 4096);
+    if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(head.text)) {
       findings.push({
         kind: "leaked-private-key",
         summary: `PEM private key "${name}" is present in the target directory`,
       });
     }
+    if (head.unreadable) unreadableFiles.push(name);
   }
 
   if (
@@ -166,16 +177,32 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     });
   }
 
+  if (unreadableFiles.length > 0) {
+    findings.push({
+      kind: "release-hygiene-unreadable",
+      summary: `${unreadableFiles.join(", ")} exist(s) in the target directory but could not be read, so its contents were never scanned for leaked secrets`,
+    });
+  }
+
   const leakKinds = findings
-    .filter((f) => f.kind !== "release-hygiene-scan-truncated")
+    .filter(
+      (f) =>
+        f.kind !== "release-hygiene-scan-truncated" && f.kind !== "release-hygiene-unreadable",
+    )
     .map((f) => f.kind);
   const scanTruncated = findings.some((f) => f.kind === "release-hygiene-scan-truncated");
-  const shouldRefuseBankrupt = leakKinds.length > 0;
-  const oneLineAdvice = shouldRefuseBankrupt
+  const unreadable = findings.some((f) => f.kind === "release-hygiene-unreadable");
+  // An unreadable candidate is not evidence of a leak, but it is also not evidence
+  // of a clean tree: this gate exists to stop shipping populated .env / key files,
+  // so "could not read it" must not read as "there is nothing here".
+  const shouldRefuseBankrupt = leakKinds.length > 0 || unreadable;
+  const oneLineAdvice = leakKinds.length > 0
     ? `Remove leaked release-environment artifact "${name}" (${leakKinds.join(", ")}) from the shipping tree before hardening.`
-    : scanTruncated
-      ? `Dotenv file "${name}" exceeded the ${DOTENV_SCAN_MAX_BYTES}-byte scan window; inspect it by hand before release.`
-      : "No release-hygiene leaks detected.";
+    : unreadable
+      ? `"${name}" exists in the shipping tree but could not be read, so its contents were not scanned; inspect it by hand before release.`
+      : scanTruncated
+        ? `Dotenv file "${name}" exceeded the ${DOTENV_SCAN_MAX_BYTES}-byte scan window; inspect it by hand before release.`
+        : "No release-hygiene leaks detected.";
 
   return {
     path: abs,
