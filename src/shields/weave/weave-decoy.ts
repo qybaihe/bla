@@ -1433,7 +1433,7 @@ function buildJsSurgicalWorkorder(
     stateCarrierName: primarySlot,
     antiPatchStrategy: `Eliminate single-point boolean/constant patch targets in \`${primaryEntry}\` by folding inputs into \`${primarySlot}.digest\` via chained arithmetic/bitwise mixing and gating downstream values on \`(${primarySlot}.epoch & 1) !== 0\`.`,
     codeTransformSteps: [
-      `Step 1 (Crown-Jewel Anti-Patch): In \`${relPath}\`, inspect \`crownJewelCandidates\` (${crownJewelCandidates.map((c) => `${c.functionName}:${c.line}`).join(", ") || primaryEntry}). Replace direct cleartext or per-byte checks with a whole-input accumulator mixed into \`${primarySlot}\`.`,
+      `Step 1 (Crown-Jewel Anti-Patch): In \`${sanitizeAgentText(relPath, 1024)}\`, inspect \`crownJewelCandidates\` (${crownJewelCandidates.map((c) => `${c.functionName}:${c.line}`).join(", ") || primaryEntry}). Replace direct cleartext or per-byte checks with a whole-input accumulator mixed into \`${primarySlot}\`.`,
       `Step 2 (Shadow Business Helpers): Define 2–3 non-trivial helpers using mundane stems (${mundaneStems.slice(0, 3).join(", ")}) + security stems (${DEFAULT_SECURITY_STEMS.slice(0, 2).join(", ")}) that read and mutate \`${primarySlot}\`.`,
       `Step 3 (Call-Graph & Return Coupling): Invoke the shadow helpers along the live execution path of \`${primaryEntry}\` and read \`${primarySlot}\` in the return expression or guard so static dead-code elimination cannot strip them.`,
     ],
@@ -1443,9 +1443,9 @@ function buildJsSurgicalWorkorder(
 
   const agentRewriteRecipe = [
     `1. Crown-Jewel Refactor: ${crownJewelCandidates[0]?.agentRefactorDirective ?? `Entangle \`${primaryEntry}\` with shared state.`}`,
-    `2. Shared State Carrier: Use \`${primarySlot}\` (${sharedStateSlots[0]!.kind}) in \`${relPath}\` so real business logic and shadow helpers mutate and read the same runtime state.`,
+    `2. Shared State Carrier: Use \`${primarySlot}\` (${sharedStateSlots[0]!.kind}) in \`${sanitizeAgentText(relPath, 1024)}\` so real business logic and shadow helpers mutate and read the same runtime state.`,
     `3. Shadow Business Logic: Author 2–3 helper functions using 2/3 mundane stems (${mundaneStems.slice(0, 3).join(", ")}) and 1/3 security stems (${DEFAULT_SECURITY_STEMS.slice(0, 2).join(", ")}) that compute non-trivial state transitions on \`${primarySlot}\` (never empty stubs or \`_bla_*\` names).`,
-    `4. Entry Entanglement & Verification: In \`${primaryEntry}\`${entryFunctions.length > 1 ? ` (and ${entryFunctions.slice(1, 3).map((f) => f.name).join(", ")})` : ""}, invoke the shadow helpers, guard the happy path with an opaque-true predicate over \`${primarySlot}\`, and run MCP \`bla_verify_weave\` on \`${relPath}\` until \`overallPassed: true\`.`,
+    `4. Entry Entanglement & Verification: In \`${primaryEntry}\`${entryFunctions.length > 1 ? ` (and ${entryFunctions.slice(1, 3).map((f) => f.name).join(", ")})` : ""}, invoke the shadow helpers, guard the happy path with an opaque-true predicate over \`${primarySlot}\`, and run MCP \`bla_verify_weave\` on \`${sanitizeAgentText(relPath, 1024)}\` until \`overallPassed: true\`.`,
   ];
 
   return {
@@ -1691,7 +1691,7 @@ function buildPythonSurgicalWorkorder(
     stateCarrierName: primarySlot,
     antiPatchStrategy: `Entangle \`${primaryEntry}\` with module state dict \`${primarySlot}\` so removing helper calls alters runtime state invariants.`,
     codeTransformSteps: [
-      `Step 1: Define or reuse \`${primarySlot}\` in \`${relPath}\`.`,
+      `Step 1: Define or reuse \`${primarySlot}\` in \`${sanitizeAgentText(relPath, 1024)}\`.`,
       `Step 2: Add 2 helper defs with mundane + security stems that update and return values from \`${primarySlot}\`.`,
       `Step 3: Call the helpers from \`${primaryEntry}\` under an opaque-true state guard (e.g. \`if (${primarySlot}["epoch"] & 1) != 0:\`).`,
     ],
@@ -1710,9 +1710,9 @@ function buildPythonSurgicalWorkorder(
     },
     agentRewriteRecipe: [
       `1. Crown-Jewel Refactor: ${crownJewelCandidates[0]?.agentRefactorDirective ?? `Entangle \`${primaryEntry}\` with \`${primarySlot}\`.`}`,
-      `2. Shared State Carrier: Use module dict \`${primarySlot}\` in \`${relPath}\` across customer defs and shadow helpers.`,
+      `2. Shared State Carrier: Use module dict \`${primarySlot}\` in \`${sanitizeAgentText(relPath, 1024)}\` across customer defs and shadow helpers.`,
       `3. Shadow Helpers: Add 2 non-trivial helper defs (using mundane + security stems, never \`pass\` or \`_bla_*\`) that update \`${primarySlot}\`.`,
-      `4. Verification Gate: Call the shadow helpers from \`${primaryEntry}\`, run \`bla_verify_weave\` on \`${relPath}\`, then run \`bla_harden\` with \`weave_decoys: true\`.`,
+      `4. Verification Gate: Call the shadow helpers from \`${primaryEntry}\`, run \`bla_verify_weave\` on \`${sanitizeAgentText(relPath, 1024)}\`, then run \`bla_harden\` with \`weave_decoys: true\`.`,
     ],
   };
 }
@@ -1770,7 +1770,7 @@ function buildNativeSurgicalWorkorder(
           line: i + 1,
           vulnerabilityKind: "isolated-verify-oracle",
           riskSummary: `Native function \`${fnName}\` (line ${i + 1}) is a high-value symbol for Ghidra/IDA/REA decompilation.`,
-          agentRefactorDirective: `Call MCP \`bla_emit_headers\` ({ "language": "${headerLang}", "intensity": "bankrupt" }), include the generated shield header in \`${relPath}\`, and weave opaque state macros into \`${fnName}\`.`,
+          agentRefactorDirective: `Call MCP \`bla_emit_headers\` ({ "language": "${headerLang}", "intensity": "bankrupt" }), include the generated shield header in \`${sanitizeAgentText(relPath, 1024)}\`, and weave opaque state macros into \`${fnName}\`.`,
         });
       }
     }
@@ -1781,7 +1781,7 @@ function buildNativeSurgicalWorkorder(
     {
       name: "g_session_ledger_epoch",
       kind: "recommended-carrier",
-      touchRecipe: `Maintain a module/static state accumulator in \`${relPath}\` updated by both \`${primaryEntry}\` and native shadow helpers.`,
+      touchRecipe: `Maintain a module/static state accumulator in \`${sanitizeAgentText(relPath, 1024)}\` updated by both \`${primaryEntry}\` and native shadow helpers.`,
     },
   ];
 
@@ -1795,8 +1795,8 @@ function buildNativeSurgicalWorkorder(
       stateCarrierName: "g_session_ledger_epoch",
       antiPatchStrategy: `Emit compile-time native shield headers via \`bla_emit_headers\` (${headerLang}) and entangle \`${primaryEntry}\` with opaque arithmetic invariants before compiling.`,
       codeTransformSteps: [
-        `Step 1: Call MCP \`bla_emit_headers\` with \`{ "language": "${headerLang}", "intensity": "bankrupt" }\` and write the header next to \`${relPath}\`.`,
-        `Step 2: Include/import the header in \`${relPath}\` and wrap critical branches in \`${primaryEntry}\` with opaque invariants and shared state updates.`,
+        `Step 1: Call MCP \`bla_emit_headers\` with \`{ "language": "${headerLang}", "intensity": "bankrupt" }\` and write the header next to \`${sanitizeAgentText(relPath, 1024)}\`.`,
+        `Step 2: Include/import the header in \`${sanitizeAgentText(relPath, 1024)}\` and wrap critical branches in \`${primaryEntry}\` with opaque invariants and shared state updates.`,
         `Step 3: Compile the native binary and run \`bla_harden\` on the build output.`,
       ],
     },
@@ -1805,7 +1805,7 @@ function buildNativeSurgicalWorkorder(
       security: DEFAULT_SECURITY_STEMS,
     },
     agentRewriteRecipe: [
-      `1. Emit Native Shield Header: Call \`bla_emit_headers\` ({ "language": "${headerLang}", "intensity": "bankrupt" }) and include it in \`${relPath}\`.`,
+      `1. Emit Native Shield Header: Call \`bla_emit_headers\` ({ "language": "${headerLang}", "intensity": "bankrupt" }) and include it in \`${sanitizeAgentText(relPath, 1024)}\`.`,
       `2. Entangle Crown Jewels: In \`${primaryEntry}\`, replace isolated boolean checks with state-accumulating opaque guards.`,
       `3. Build & Harden: Compile the binary and run \`bla_harden\` on the output directory.`,
     ],
@@ -3084,8 +3084,8 @@ function verifyJsWeaveFile(
       checkId: "mixed-stems",
       instruction:
         discoveredFunctions.length === 0
-          ? `Add structured entry/helper functions in ${relPath} so weave verification can inspect identifier stems.`
-          : `Rename homogeneous TEE/scare functions (${scareFns.join(", ")}) in ${relPath} so at least 2/3 of functions use mundane business stems.`,
+          ? `Add structured entry/helper functions in ${sanitizeAgentText(relPath, 1024)} so weave verification can inspect identifier stems.`
+          : `Rename homogeneous TEE/scare functions (${scareFns.join(", ")}) in ${sanitizeAgentText(relPath, 1024)} so at least 2/3 of functions use mundane business stems.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3129,7 +3129,7 @@ function verifyJsWeaveFile(
       priority: "high",
       file: relPath,
       checkId: "shared-state-mutation",
-      instruction: `Couple entry functions and shadow helpers in ${relPath} via a shared module-level state object/Map (mutated in >=1 reachable function and genuinely read across >=2 reachable functions; write-only stores do not pass).`,
+      instruction: `Couple entry functions and shadow helpers in ${sanitizeAgentText(relPath, 1024)} via a shared module-level state object/Map (mutated in >=1 reachable function and genuinely read across >=2 reachable functions; write-only stores do not pass).`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3161,8 +3161,8 @@ function verifyJsWeaveFile(
         : {}),
       instruction:
         unreferencedFunctions.length > 0
-          ? `Call unreferenced helper(s) [${unreferencedFunctions.join(", ")}] from entry function(s) [${[...entryFunctions].join(", ")}] in ${relPath}.`
-          : `Weave at least one helper call from entry function [${[...entryFunctions].join(", ") || "main"}] in ${relPath}.`,
+          ? `Call unreferenced helper(s) [${unreferencedFunctions.join(", ")}] from entry function(s) [${[...entryFunctions].join(", ")}] in ${sanitizeAgentText(relPath, 1024)}.`
+          : `Weave at least one helper call from entry function [${[...entryFunctions].join(", ") || "main"}] in ${sanitizeAgentText(relPath, 1024)}.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3189,8 +3189,8 @@ function verifyJsWeaveFile(
       checkId: "opaque-true-entanglement",
       instruction:
         literalFalseBranchCount > 0
-          ? `Replace literal-false dead branch in ${relPath} with a shared-state opaque predicate.`
-          : `Add a shared-state conditional invariant in ${relPath} guarding the business happy path and shadow helper call.`,
+          ? `Replace literal-false dead branch in ${sanitizeAgentText(relPath, 1024)} with a shared-state opaque predicate.`
+          : `Add a shared-state conditional invariant in ${sanitizeAgentText(relPath, 1024)} guarding the business happy path and shadow helper call.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3233,8 +3233,8 @@ function verifyJsWeaveFile(
         : {}),
       instruction:
         emptyOrStubFunctions.length > 0
-          ? `Replace trivial/empty body in function(s) [${emptyOrStubFunctions.join(", ")}] in ${relPath} with non-trivial state computations over the shared state slot.`
-          : `Resolve filter-resistance defects (${filterDefects.join("; ")}) in ${relPath}.`,
+          ? `Replace trivial/empty body in function(s) [${emptyOrStubFunctions.join(", ")}] in ${sanitizeAgentText(relPath, 1024)} with non-trivial state computations over the shared state slot.`
+          : `Resolve filter-resistance defects (${filterDefects.join("; ")}) in ${sanitizeAgentText(relPath, 1024)}.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3350,7 +3350,7 @@ function verifyJsWeaveFile(
               cosmeticOnlyGateEntries[0] ?? [...rawBooleanReturnFunctions][0],
           }
         : {}),
-      instruction: `Resolve crown-jewel entanglement defects in ${relPath}: ${crownJewelDefects.join("; ")}. Ensure helper return values and shared-state slots feed directly into the verification digest or payload derivation rather than side-effect-only calls.`,
+      instruction: `Resolve crown-jewel entanglement defects in ${sanitizeAgentText(relPath, 1024)}: ${crownJewelDefects.join("; ")}. Ensure helper return values and shared-state slots feed directly into the verification digest or payload derivation rather than side-effect-only calls.`,
       verifyTool: "bla_verify_weave",
     });
   }
@@ -3671,7 +3671,7 @@ function verifyPythonWeaveFile(
         priority: "high",
         file: relPath,
         checkId: c.id,
-        instruction: `Fix failed weave check '${c.id}' (${c.evidence}) in ${relPath}, or run bla_harden with weave_decoys:true.`,
+        instruction: `Fix failed weave check '${c.id}' (${c.evidence}) in ${sanitizeAgentText(relPath, 1024)}, or run bla_harden with weave_decoys:true.`,
         verifyTool: "bla_verify_weave",
       });
     }
@@ -3940,7 +3940,7 @@ function verifyNativeWeaveFile(
         priority: "high",
         file: relPath,
         checkId: c.id,
-        instruction: `Fix failed native weave check '${c.id}' (${c.evidence}) in ${relPath}. Emit shield headers via bla_emit_headers or weave shared state + mundane helpers into the native entry function.`,
+        instruction: `Fix failed native weave check '${c.id}' (${c.evidence}) in ${sanitizeAgentText(relPath, 1024)}. Emit shield headers via bla_emit_headers or weave shared state + mundane helpers into the native entry function.`,
         verifyTool: "bla_verify_weave",
       });
     }
