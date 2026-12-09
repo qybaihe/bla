@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../core/types.js";
 import { SeededPrng, deriveSeedLabel } from "../core/prng.js";
+import { sanitizeTerminalText } from "../core/terminal-text.js";
 import { generateChaffPayloads } from "../shields/chaff/chaff-generator.js";
 import { generateHoneySourceMap } from "../shields/formats/sourcemap.js";
 import {
@@ -88,8 +89,11 @@ function shieldOrPassThrough(
   } catch (err) {
     if (ctx.failBuildOnError) throw err;
     const message = err instanceof Error ? err.message : String(err);
+    // The chunk name comes from the build tool and the message from the
+    // transform, so both are artifact-derived text: a crafted name must not
+    // rewrite the operator's terminal.
     console.warn(
-      `[bla-shield] skipped protection for ${ctx.fileName}: ${message}`,
+      `[bla-shield] skipped protection for ${sanitizeTerminalText(ctx.fileName)}: ${sanitizeTerminalText(message)}`,
     );
     ctx.onSkip?.(ctx.fileName);
     return null;
