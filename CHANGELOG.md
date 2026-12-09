@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.9.1] — 2026-12-09
+
+Fail-closed browser WASM sidecar loading, guarded and bounded file reads across manifests, lints, bind-scope, and sidecars, DEX parser memory/overflow hardening, and report/terminal sanitization honesty, integrating 15 verified community PRs (thanks @DeryFerd; 347 test files / 2,137 tests passing).
+
+### Security
+- **Browser WASM sidecar loader fail-closed (#501):** `generateSidecarWasmBrowserLoaderSnippet` throws at load when `WebAssembly` or `crypto.subtle` is unavailable (e.g. non-secure contexts) instead of returning early and leaving `WebAssembly.instantiate` / `compile` unpatched so stripped modules load unverified.
+- **Guarded attestation manifest read (#507):** `verifyManifestFile` reads the manifest through a single guarded descriptor (`lstat` + `O_NOFOLLOW`/`O_NONBLOCK`, 2 MiB cap, `dev`/`ino` and `mtime`/`ctime` re-checks), matching the pinned-key and artifact readers and refusing symlinks, FIFOs, and files swapped during the read.
+- **Bounded lint, contract, and sidecar reads (#502, #505, #506):** `bind-scope.json` (1 MiB) and its paired entry (8 MiB) fail closed with `oversized-contract` / `oversized-entry` instead of being read whole; the WASM xor-mask and seal known-plaintext lints read explicit `.wasm` files through a descriptor capped at their 32 MiB scan window; ASAR sidecars and self-seal sibling digests enforce `MAX_SIDECAR_ENTRY_BYTES` before reading.
+- **Config input containment (#498):** `loadBlaConfig` rejects a config-supplied `input` that is absolute or escapes the config directory (mirroring the `output` guard), so a cloned repository's config cannot point zero-argument `protect` / `defend` / `harden` at files outside the checkout; explicit positional targets remain operator-controlled.
+- **DEX string pool budget & sleb128 overflow (#497, #508):** `parseDexLayout` shares decoded `string_data` items across repeated `string_ids` offsets and bounds the aggregate pool at `2 × file size + 64 KiB`, stopping quadratic memory amplification from overlapping runs; `readSleb128` rejects five-byte encodings with a continuation bit or invalid sign-extension bits, matching `readUleb128`.
+- **Terminal invisible-mark sanitization (#492):** `sanitizeTerminalText` also replaces U+061C (Arabic Letter Mark), U+00AD (soft hyphen), U+180E (Mongolian vowel separator), and U+2060–U+2064 (word joiner / invisible operators) in rendered paths and messages.
+
+### Fixed
+- **Browser-bundle binding skip warning (#499):** `bla protect --self-seal` / `--sidecar-entangle` records a `protectionWarnings` entry when the target is classified as a browser bundle, so dropping a Node-only integrity binding is reported instead of silently succeeding.
+- **Sibling-glob walk-cutoff warning (#510):** `expandSiblingGlobsWithStatus` / `resolveSelfSealSiblingPathsWithStatus` report depth and file-cap cutoffs, and `bla protect` adds a `protectionWarnings` entry when the requested self-seal sibling set is incomplete.
+- **Verify-weave `filesVerified` honesty (#500):** `verifyWeaveTarget` counts only files the dispatch actually examined in `filesVerified` (excluding `.wasm` / `.pyc` / other binary candidates) and sets `truncated` when format-skipped candidates were not examined.
+- **Python `stringsEncoded` honesty (#504):** `protectPythonSource` counts only plain string literal runs the encoder actually rewrote, excluding runs abandoned next to f-string, raw, or bytes tokens.
+- **Packaging-gate SARIF rule severity (#494):** `buildPackagingGatesSarif` raises a rule's `defaultConfiguration.level` to the worst finding it carries (`note` → `error`) instead of keeping the first finding's level.
+- **Benchmark After-BLA status (#493):** `formatBenchmarkReport` derives each row's After column status from `after.examinationStatus` (`LIMITED` vs `COMPLETE`) instead of printing a hardcoded `LIMITED`.
+
 ## [3.9.0] — 2026-12-09
 
 Per-gate lint coverage reporting, stage-4 verdicts in defense attestation manifests, scan-cutoff and unreadable-target honesty across lints, audit, and restore previews, and parser, path, and allocation safety bounds, integrating 13 verified community PRs (thanks @DeryFerd; 340 test files / 2,121 tests passing).
