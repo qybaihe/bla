@@ -67,14 +67,15 @@ export interface SiblingGlobExpansion {
  * Expands glob patterns against files under `root` (bounded, symlink-safe
  * walk). Returns absolute paths sorted by the stable walk order.
  *
- * `onError` receives a read error or an `EMAXDEPTH` cutoff. The `maxFiles`
- * cutoff is not reported by `walkBounded`, so use
- * {@link expandSiblingGlobsWithStatus} when the caller needs to know.
+ * `onError` receives a read error or an `EMAXDEPTH` cutoff; `onTruncated`
+ * receives the `maxFiles` cutoff. Use {@link expandSiblingGlobsWithStatus} when
+ * the caller only needs a single `truncated` flag.
  */
 export function expandSiblingGlobs(
   root: string,
   patterns: readonly string[],
   onError?: (path: string, error: Error) => void,
+  onTruncated?: (path: string) => void,
 ): string[] {
   const rules = patterns.filter((pattern) => pattern.length > 0).map((pattern) => {
     const parts = pattern.split("/");
@@ -107,23 +108,23 @@ export function expandSiblingGlobs(
       return rules.some((rule) => rule.file.test(rel) && explicitlyAllows(prefixes, rule.explicitDirectories));
     },
     ...(onError !== undefined ? { onError } : {}),
+    ...(onTruncated !== undefined ? { onTruncated } : {}),
   });
 }
 
 /**
  * Like {@link expandSiblingGlobs}, but also reports whether the walk hit its
- * cutoff. The depth and read-error cases arrive through `onError`; the file cap
- * is inferred from the returned length because `walkBounded` stops there without
- * calling back.
+ * cutoff. Depth and read-error cutoffs arrive through `onError`, and the file
+ * cap arrives through `onTruncated` only when more matching entries remained.
  */
 export function expandSiblingGlobsWithStatus(
   root: string,
   patterns: readonly string[],
 ): SiblingGlobExpansion {
   let truncated = false;
-  const paths = expandSiblingGlobs(root, patterns, () => {
+  const markTruncated = (): void => {
     truncated = true;
-  });
-  if (!truncated && paths.length >= SIBLING_GLOB_MAX_FILES) truncated = true;
+  };
+  const paths = expandSiblingGlobs(root, patterns, markTruncated, markTruncated);
   return { paths, truncated };
 }

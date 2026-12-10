@@ -563,6 +563,9 @@ function walkJsGateCandidates(dir: string, notes: string[]): string[] {
           : `cannot read ${path}: ${error.message}`,
       );
     },
+    onTruncated: () => {
+      noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+    },
   });
 }
 
@@ -666,9 +669,6 @@ export function discoverAndLintLaneIndependence(
   // Hardened output is decoys by design; lint what it was built from.
   const notes: string[] = [];
   const candidates = withoutKnownBlaOutputs(walkJsGateCandidates(abs, notes));
-  if (candidates.length >= MAX_JS_FILES) {
-    noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
-  }
   const reports: Array<LaneIndependenceReport & { readonly path: string }> = [];
   for (const p of candidates) {
     try {
