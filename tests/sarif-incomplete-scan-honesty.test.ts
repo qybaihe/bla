@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildSarifReport } from "../src/core/sarif.js";
+import { auditTarget } from "../src/engine/auditor.js";
 import type { AuditReport } from "../src/core/types.js";
 import type { ReleaseExposureReport } from "../src/core/release-exposure.js";
 
@@ -72,5 +76,35 @@ describe("SARIF incomplete-scan honesty", () => {
     const result = log.runs[0].results.find((r) => r.ruleId === "BLA-RELEASE-INCOMPLETE");
     expect(result).toBeDefined();
     expect(result?.level).toBe("warning");
+  });
+
+  it("emits a warning when parsing failed instead of exporting an empty result set", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-sarif-failed-parse-"));
+    try {
+      const target = join(dir, "broken.js");
+      writeFileSync(target, "function {{{{{ const = ;\n", "utf8");
+      const audit = auditTarget(target);
+      expect(audit.reaSimulation.parseStatus).toBe("failed");
+      expect(audit.exposedItems).toHaveLength(0);
+
+      const log = buildSarifReport(audit);
+      const result = log.runs[0].results.find((r) => r.ruleId === "BLA-AUDIT-INCOMPLETE");
+      expect(result).toBeDefined();
+      expect(result?.message.text).toContain("failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not claim the walk was bounded when only the parse was partial", () => {
+    const log = buildSarifReport(
+      baseAudit({
+        walkSkipped: { directories: 0, files: 0, bytes: 0 },
+        reaSimulation: { parseStatus: "partial" } as AuditReport["reaSimulation"],
+      }),
+    );
+    const result = log.runs[0].results.find((r) => r.ruleId === "BLA-AUDIT-INCOMPLETE");
+    expect(result?.message.text).not.toContain("walk bounded");
+    expect(result?.message.text).toContain("partial");
   });
 });

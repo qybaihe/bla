@@ -162,16 +162,19 @@ export function buildSarifReport(
   }
 
   // Honesty: a consumer reads an empty `results` array as "no findings". An
-  // audit that bounded its walk, could not read nested artifacts, or only
-  // partially parsed the target must not be projected as clean. Emit a
-  // run-visible warning so the incomplete coverage survives into the SARIF.
+  // audit that bounded its walk, could not read nested artifacts, or did not
+  // parse the target cleanly must not be projected as clean. Emit a run-visible
+  // warning so the incomplete coverage survives into the SARIF.
+  const walkBoundedOut =
+    audit.walkSkipped !== undefined &&
+    (audit.walkSkipped.directories > 0 ||
+      audit.walkSkipped.files > 0 ||
+      audit.walkSkipped.bytes > 0);
+  const parseStatus = audit.reaSimulation?.parseStatus;
   const auditIncomplete =
-    (audit.walkSkipped !== undefined &&
-      (audit.walkSkipped.directories > 0 ||
-        audit.walkSkipped.files > 0 ||
-        audit.walkSkipped.bytes > 0)) ||
+    walkBoundedOut ||
     (audit.unreadableFiles !== undefined && audit.unreadableFiles.length > 0) ||
-    audit.reaSimulation?.parseStatus === "partial";
+    (parseStatus !== undefined && parseStatus !== "complete");
 
   if (auditIncomplete) {
     const ruleId = "BLA-AUDIT-INCOMPLETE";
@@ -186,7 +189,7 @@ export function buildSarifReport(
       });
     }
     const reasons: string[] = [];
-    if (audit.walkSkipped !== undefined) {
+    if (walkBoundedOut && audit.walkSkipped !== undefined) {
       reasons.push(
         `walk bounded (${audit.walkSkipped.directories} dir(s), ${audit.walkSkipped.files} file(s), ${audit.walkSkipped.bytes} byte(s) skipped)`,
       );
@@ -194,8 +197,8 @@ export function buildSarifReport(
     if (audit.unreadableFiles !== undefined && audit.unreadableFiles.length > 0) {
       reasons.push(`${audit.unreadableFiles.length} nested artifact(s) unreadable`);
     }
-    if (audit.reaSimulation?.parseStatus === "partial") {
-      reasons.push("REA parse status: partial");
+    if (parseStatus !== undefined && parseStatus !== "complete") {
+      reasons.push(`REA parse status: ${parseStatus}`);
     }
     results.push({
       ruleId,
@@ -225,7 +228,7 @@ export function buildSarifReport(
         defaultConfiguration: { level: "warning" },
       });
     }
-    const reasons = releaseExposure.limitations.map((l) => l.reason);
+    const reasons = (releaseExposure.limitations ?? []).map((l) => l.reason);
     results.push({
       ruleId,
       level: "warning",
