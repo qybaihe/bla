@@ -3605,7 +3605,14 @@ export function transformJavaScriptWithBlaShield(
   const digestDeltaExpr = `((${corpusDigestVarName} ^ ${deceptionSuite.cognitiveArmor.expectedDigest}) & -2)`;
   if (selfSealEnabled && selfSealBindingName) {
     mirageLines.push(
-      `const ${seedVarName} = ((${opaqueSeedBase} ^ ((${selfSealBindingName} >>> 0) !== 0 ? 0 : 0x9e3779b9) ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) | (${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest} ? 1 : 0));`,
+      // Bit 0 of the folded self-seal binding is a tamper parity bit: the
+      // preamble keeps the low byte `0x00` on an intact run and sets bit 0 when
+      // a soft-mode tamper is detected. Consuming only `!== 0` ignored it, so a
+      // tampered sibling left the opaque seed unchanged. Fold the parity bit in
+      // at bit 16 so the trailing `| corpusParity` (which forces bit 0) cannot
+      // overwrite it. Intact runs keep the parity bit clear, so their seed — and
+      // every golden value — is unchanged.
+      `const ${seedVarName} = ((${opaqueSeedBase} ^ ((${selfSealBindingName} >>> 0) !== 0 ? 0 : 0x9e3779b9) ^ (((${selfSealBindingName} >>> 0) & 1) << 16) ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) | (${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest} ? 1 : 0));`,
     );
   } else {
     mirageLines.push(
