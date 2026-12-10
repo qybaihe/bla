@@ -36,6 +36,70 @@ describe("bla protect exit code on partial protection", () => {
     }
   });
 
+  it("exits 2 when a requested self-seal binding is dropped for a browser bundle", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-protect-browser-warn-"));
+    const input = join(dir, "app.js");
+    const output = join(dir, "app.protected.js");
+    writeFileSync(
+      join(dir, "index.html"),
+      '<!doctype html><html><body><script src="app.js"></script></body></html>\n',
+      "utf8",
+    );
+    writeFileSync(input, "export function boot() { return 1; }\nboot();\n", "utf8");
+    try {
+      const direct = protectTarget({
+        inputPath: input,
+        outputPath: output,
+        intensity: "balanced",
+        selfSeal: true,
+      });
+      expect(direct.protectionWarnings?.some((w) => /browser bundle/i.test(w))).toBe(true);
+
+      const origLog = console.log;
+      console.log = () => {};
+      let exit: number;
+      try {
+        exit = await runCli(["protect", input, "--output", output, "--self-seal", "--json"]);
+      } finally {
+        console.log = origLog;
+      }
+      expect(exit).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exits 2 when the emitted EVM runtime exceeds the EIP-170 deployment limit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-protect-evm-warn-"));
+    const input = join(dir, "vault.evm");
+    const output = join(dir, "vault.protected.evm");
+    writeFileSync(input, Buffer.from([0x60, 0x00]));
+    try {
+      const direct = protectTarget({ inputPath: input, outputPath: output, intensity: "maximum" });
+      expect(direct.protectionWarnings?.some((w) => /EIP-170/.test(w))).toBe(true);
+
+      const origLog = console.log;
+      console.log = () => {};
+      let exit: number;
+      try {
+        exit = await runCli([
+          "protect",
+          input,
+          "--output",
+          output,
+          "--intensity",
+          "maximum",
+          "--json",
+        ]);
+      } finally {
+        console.log = origLog;
+      }
+      expect(exit).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("still exits 0 when nothing was left unprotected", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-protect-clean-"));
     const input = join(dir, "panel.html");
