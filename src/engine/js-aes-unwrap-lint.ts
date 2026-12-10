@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -67,7 +67,7 @@ const SKIP_DIR_NAMES = new Set([
 
 const MAX_WALK_DEPTH = 6;
 const MAX_JS_FILES = 48;
-const MAX_SCAN_CHARS = 800_000;
+export const MAX_SCAN_CHARS = 800_000;
 
 const CREATE_CIPHER_IV =
   /\bcreate(?:Decipher|Cipher)iv\b|\.create(?:Decipher|Cipher)iv\s*\(|\bsubtle\.(?:decrypt|encrypt|unwrapKey|wrapKey)\s*\(/;
@@ -262,12 +262,37 @@ export function lintJsAesUnwrapSource(
   };
 }
 
+/**
+ * Read at most the scan window instead of materialising the whole file. The
+ * character window is applied by {@link lintJsAesUnwrapSource}, so read enough
+ * bytes to always exceed it (UTF-8 is at most 4 bytes per code point) and let
+ * that function set `truncated` — a multi-GB bundle named by an explicit path
+ * would otherwise be loaded whole before the window applied.
+ */
+export function readJsAesScanPrefix(abs: string): string {
+  const limit = MAX_SCAN_CHARS * 4 + 4;
+  const fd = openSync(abs, "r");
+  try {
+    const length = Math.min(fstatSync(fd).size, limit);
+    const buf = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buf, offset, length - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return (offset === length ? buf : buf.subarray(0, offset)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function lintJsAesUnwrapFile(filePath: string): JsAesUnwrapReport {
   const abs = resolve(filePath);
   if (!existsSync(abs)) {
     throw new Error(`js-aes-unwrap target not found: ${abs}`);
   }
-  return lintJsAesUnwrapSource(readFileSync(abs, "utf8"), { path: abs });
+  return lintJsAesUnwrapSource(readJsAesScanPrefix(abs), { path: abs });
 }
 
 function walkJsCandidates(dir: string, depth: number, out: string[]): void {
