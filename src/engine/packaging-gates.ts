@@ -301,11 +301,10 @@ const BUILD_INPUT_EXT_RE = /\.(?:[cm]?[jt]sx?|html?)$/i;
  */
 function foldBuildInputTwins(
   findings: readonly PackagingGateFinding[],
-  absDir: string,
   counts: Record<PackagingGateId, number>,
 ): PackagingGateFinding[] {
   const shipped = (f: PackagingGateFinding): boolean =>
-    isInsideBuildOutput(f.relativePath, absDir, BLA_BUILD_OUTPUT_DIR_NAMES);
+    isInsideBuildOutput(f.relativePath, BLA_BUILD_OUTPUT_DIR_NAMES);
   const keyOf = (f: PackagingGateFinding): string =>
     JSON.stringify([
       f.gate,
@@ -839,7 +838,7 @@ export function scanPackagingGates(
     return new Set((raw ?? f.evidence ?? []).map((e) => e.id));
   };
 
-  const listedFindings = foldBuildInputTwins(findings, absDir, counts);
+  const listedFindings = foldBuildInputTwins(findings, counts);
   const enrichedFindings: PackagingGateFinding[] = listedFindings.map((f) => {
     const meta = buildGateRemediationMeta(f.gate, f.relativePath, evidenceIdsOf(f));
     return {

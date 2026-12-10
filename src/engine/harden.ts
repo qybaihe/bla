@@ -1526,6 +1526,7 @@ export function hardenProject(
   const buildDirNames: readonly string[] = parentRoot === absDir
     ? [...BLA_BUILD_OUTPUT_DIR_NAMES, basename(absDir)]
     : BLA_BUILD_OUTPUT_DIR_NAMES;
+  const rootIsBuildOutput = hardenRootIsBuildOutput(absDir, parentRoot);
   const buildPaths = [...BLA_BUILD_OUTPUT_DIR_NAMES.map((name) => join(absDir, name)),
     ...(configuredRoot === undefined ? [] : [configuredRoot])];
   for (const buildPath of buildPaths) lstatUnlinkedPath(buildPath);
@@ -1544,12 +1545,27 @@ export function hardenProject(
   const executeApply = (): HardenProjectReport =>
     executeHardenApply({
       absDir, stateDirectory, stagingRoot, rawOptions, projectConfig, configuredRoot, buildDirNames, buildRoots,
+      rootIsBuildOutput,
     });
   return dryRun
     ? executeApply()
     : withApplyTransaction(stateDirectory, executeApply, {
         clearStaleLock: rawOptions.clearStaleLock === true,
       });
+}
+
+/**
+ * Whether the harden root is itself a build-output directory the caller pointed
+ * at (`bla harden dist`). The directory name alone is not evidence: a project
+ * folder can be called `dist` too, and `apply` must not replace that project's
+ * sources. A build directory is produced by the project above it, so require the
+ * parent to be that project — a package manifest, or a configured build root
+ * naming this directory.
+ */
+function hardenRootIsBuildOutput(absDir: string, parentConfiguredRoot: string | undefined): boolean {
+  if (!(BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(absDir))) return false;
+  if (parentConfiguredRoot === absDir) return true;
+  return existsSync(join(dirname(absDir), "package.json"));
 }
 
 function executeHardenApply(params: {
@@ -1561,8 +1577,9 @@ function executeHardenApply(params: {
   readonly configuredRoot: string | undefined;
   readonly buildDirNames: readonly string[];
   readonly buildRoots: readonly string[];
+  readonly rootIsBuildOutput: boolean;
 }): HardenProjectReport {
-  const { absDir, stateDirectory, stagingRoot, rawOptions, projectConfig, configuredRoot, buildDirNames, buildRoots } = params;
+  const { absDir, stateDirectory, stagingRoot, rawOptions, projectConfig, configuredRoot, buildDirNames, buildRoots, rootIsBuildOutput } = params;
   const dryRun = rawOptions.dryRun === true;
   const relOfProject = (path: string): string => relative(absDir, path).split(sep).join("/");
   const coreOptions: HardenProjectOptions = { ...rawOptions, outputDirectory: stagingRoot };
@@ -1599,7 +1616,7 @@ function executeHardenApply(params: {
     });
     const outside = promotable.artifacts
       .map((a) => a.relativePath.split(sep).join("/"))
-      .filter((rel) => !isInsideBuildOutput(rel, absDir, buildDirNames, buildRoots));
+      .filter((rel) => !isInsideBuildOutput(rel, buildDirNames, { buildRoots, rootIsBuildOutput }));
     const incomplete = "Apply requires a complete discovery. Raise maxArtifacts or harden a narrower build directory.";
     const unreadable = "Apply could not read the full build tree. Resolve the discovery read errors and try again.";
     if (!dryRun && (promotable.truncated || promotable.readErrors.length > 0)) {
@@ -1726,6 +1743,7 @@ function executeHardenApply(params: {
       runId: report.runId,
       buildDirNames,
       buildRoots,
+      rootIsBuildOutput,
       candidates: collectApplyCandidates({
         projectDirectory: absDir,
         outputRoot: report.outputDirectory,
@@ -1918,8 +1936,13 @@ function withNextSteps(
   } else if (report.overallSuccess) {
     const configured = configuredBuildRoot(absDir, loadProjectConfigFor(absDir));
     const buildRoots = configured ? [relative(absDir, configured).split(sep).join("/")] : [];
+    const parentConfiguredRoot = configuredBuildRoot(dirname(absDir), loadProjectConfigFor(dirname(absDir)));
+    const rootIsBuildOutput = hardenRootIsBuildOutput(absDir, parentConfiguredRoot);
     const allInBuildOutput = report.artifacts.every((a) =>
-      isInsideBuildOutput(a.relativePath.split(sep).join("/"), absDir, BLA_BUILD_OUTPUT_DIR_NAMES, buildRoots),
+      isInsideBuildOutput(a.relativePath.split(sep).join("/"), BLA_BUILD_OUTPUT_DIR_NAMES, {
+        buildRoots,
+        rootIsBuildOutput,
+      }),
     );
     steps.push(
       `Not shipped yet: ${report.outputDirectory} is a partial mirror holding only the ${report.hardenedCount} hardened file(s). The build output is unchanged and still unprotected, and the mirror cannot run on its own (untouched assets are not copied into it).`,
@@ -2485,7 +2508,7 @@ function hardenProjectCore(
         const unwovenAreBuildOutput =
           unwovenSourceFiles.length > 0 &&
           unwovenSourceFiles.every((rel) =>
-            isInsideBuildOutput(rel.split(sep).join("/"), absDir, BLA_BUILD_OUTPUT_DIR_NAMES),
+            isInsideBuildOutput(rel.split(sep).join("/"), BLA_BUILD_OUTPUT_DIR_NAMES),
           );
         const weaveVerified =
           weaveVerify.files.length > 0 &&
