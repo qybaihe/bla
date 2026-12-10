@@ -302,6 +302,7 @@ export interface IntegrityCoverageFileReport extends CoverageEvaluation {
  */
 export function discoverAndLintIntegrityCoverage(
   directory: string,
+  options: { readonly onUnreadableDirectory?: (path: string) => void } = {},
 ): IntegrityCoverageFileReport[] {
   const abs = resolve(directory);
   const out: IntegrityCoverageFileReport[] = [];
@@ -314,6 +315,9 @@ export function discoverAndLintIntegrityCoverage(
     try {
       entries = readdirSync(dir);
     } catch {
+      // A directory that cannot be listed is a hole in the inventory, not an
+      // empty directory. Report it so a caller can say the scan was partial.
+      options.onUnreadableDirectory?.(dir);
       continue;
     }
     for (const name of entries) {
@@ -323,6 +327,7 @@ export function discoverAndLintIntegrityCoverage(
       try {
         st = lstatSync(full);
       } catch {
+        options.onUnreadableDirectory?.(full);
         continue;
       }
       if (st.isDirectory()) {
