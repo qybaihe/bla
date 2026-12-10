@@ -1516,8 +1516,17 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         else console.log(formatProtectionResult(finalRes));
         // `protectionSkipped` means the engine recorded that a shield did not do
         // its work (e.g. an XML plist whose root is not a <dict>). Reporting
-        // success here lets `bla protect ... && publish` ship that artifact.
-        return finalRes.protectionSkipped !== undefined ? 2 : 0;
+        // success here lets `bla protect ... && publish` ship that artifact, so
+        // every honesty signal the report carries has to reach the exit code:
+        // inline <script> bodies that shipped unprotected, and warnings that say
+        // the output cannot be used as asked (an un-deployable EIP-170 runtime, a
+        // Node-only integrity binding dropped for a browser bundle, a self-seal
+        // sibling glob that stopped at its walk limit).
+        const partialProtection =
+          finalRes.protectionSkipped !== undefined ||
+          finalRes.metrics.inlineScriptsFailed > 0 ||
+          (finalRes.protectionWarnings?.length ?? 0) > 0;
+        return partialProtection ? 2 : 0;
       }
 
       case "verify": {
