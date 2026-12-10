@@ -12,7 +12,7 @@
 
 **The open-source Counter-REA Blue Defense MCP & CLI that protects your own software releases against AI reverse-engineering agents (`morluto/rea`, autonomous decompilers, and LLM recon pipelines) — benchmarked across 16 showcase benchmark targets.**
 
-[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.9.1-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents) [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569) [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md) [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage) [![Counter-REA](https://img.shields.io/badge/Counter--REA-Empirically_Verified-1d4ed8?style=for-the-badge)](#empirical-results-vs-real-rea) [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
+[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.10.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents) [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569) [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md) [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage) [![Counter-REA](https://img.shields.io/badge/Counter--REA-Empirically_Verified-1d4ed8?style=for-the-badge)](#empirical-results-vs-real-rea) [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 <p align="center">
   <a href="https://trendshift.io/repositories/323569" target="_blank" rel="noopener noreferrer">
@@ -74,16 +74,16 @@ Point BLA at any project or release directory. It auto-discovers build outputs (
 
 ```bash
 # 1. Preview the files BLA would process (writes nothing)
-npx -y bla-agents@3.9.1 harden . --dry-run
+npx -y bla-agents@3.10.0 harden . --dry-run
 
 # 2. Write hardened files to a partial mirror in .bla-hardened/ — nothing ships yet
-npx -y bla-agents@3.9.1 harden .
+npx -y bla-agents@3.10.0 harden .
 
 # 3. Ship it: replace recognized build output with the hardened files
-npx -y bla-agents@3.9.1 harden . --apply
+npx -y bla-agents@3.10.0 harden . --apply
 
 # Undo: put the original build output back
-npx -y bla-agents@3.9.1 harden . --restore
+npx -y bla-agents@3.10.0 harden . --restore
 ```
 
 The default profile is `bankrupt`. `harden` targets what your build produced and leaves the toolchain alone. `--apply` only overwrites recognized build-output files (never source) and keeps the originals outside the project. Review `overallSuccess`, failed artifacts, `outputSize`, exclusions, plaintext survivors, integrity coverage, and `nextSteps`, then run your project's own tests against the promoted build before releasing.
@@ -92,8 +92,8 @@ The default profile is `bankrupt`. `harden` targets what your build produced and
 Register BLA once with your coding agent, then verify the MCP handshake:
 
 ```bash
-npx -y bla-agents@3.9.1 setup
-npx -y bla-agents@3.9.1 doctor --verify-handshake
+npx -y bla-agents@3.10.0 setup
+npx -y bla-agents@3.10.0 doctor --verify-handshake
 ```
 
 Then simply prompt your coding agent:
