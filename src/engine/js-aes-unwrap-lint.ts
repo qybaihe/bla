@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -271,9 +271,13 @@ export function lintJsAesUnwrapSource(
  */
 export function readJsAesScanPrefix(abs: string): string {
   const limit = MAX_SCAN_CHARS * 4 + 4;
-  const fd = openSync(abs, "r");
+  const fd = openSync(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    const length = Math.min(fstatSync(fd).size, limit);
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      throw new Error(`js-aes-unwrap target is not a regular file: ${abs}`);
+    }
+    const length = Math.min(stats.size, limit);
     const buf = Buffer.allocUnsafe(length);
     let offset = 0;
     while (offset < length) {
@@ -289,8 +293,12 @@ export function readJsAesScanPrefix(abs: string): string {
 
 export function lintJsAesUnwrapFile(filePath: string): JsAesUnwrapReport {
   const abs = resolve(filePath);
-  if (!existsSync(abs)) {
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
     throw new Error(`js-aes-unwrap target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`js-aes-unwrap target is not a regular file: ${abs}`);
   }
   return lintJsAesUnwrapSource(readJsAesScanPrefix(abs), { path: abs });
 }
