@@ -69,10 +69,6 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
   };
 
   const visit = (dir: string, depth: number): void => {
-    if (out.length >= maxFiles) {
-      reportFileCap(dir);
-      return;
-    }
     if (depth > maxDepth) return;
     let entries;
     try {
@@ -85,10 +81,6 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
       entries = entries.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     }
     for (const entry of entries) {
-      if (out.length >= maxFiles) {
-        reportFileCap(dir);
-        return;
-      }
       if (entry.isDirectory()) {
         if (skipDirs?.has(entry.name)) continue;
         if (skipHiddenDirs && entry.name.startsWith(".")) continue;
@@ -102,6 +94,13 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
             }),
           );
           continue;
+        }
+        // Report the file cap only when it actually cuts off a subtree or an
+        // acceptable file: a tree holding exactly `maxFiles` accepted files
+        // followed only by skipped entries is a complete walk, not a cutoff.
+        if (out.length >= maxFiles) {
+          reportFileCap(dir);
+          return;
         }
         visit(fullDir, depth + 1);
         continue;
@@ -121,6 +120,10 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
         if (size > maxFileBytes) continue;
       }
       if (accept !== undefined && !accept(full, entry.name)) continue;
+      if (out.length >= maxFiles) {
+        reportFileCap(dir);
+        return;
+      }
       out.push(full);
     }
   };

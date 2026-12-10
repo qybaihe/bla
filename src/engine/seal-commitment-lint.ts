@@ -396,12 +396,15 @@ function walkSealCandidates(dir: string): {
     maxFiles: MAX_SEAL_FILES,
     skipDirs: SKIP_DIR_NAMES,
     skipHiddenDirs: true,
-    // A directory the walk cannot enter, or one past the depth budget, hides
-    // every seal sidecar below it. `walkBounded` treats that as an absent
-    // directory, so without this collector the gate answers "no seal findings"
-    // for a subtree it never linted.
+    // A directory the walk cannot enter, one past the depth budget, or a tree
+    // with more seal sidecars than `MAX_SEAL_FILES` hides every sidecar beyond
+    // the cutoff. Without these collectors the gate answers "no seal findings"
+    // for a subtree it never finished linting.
     onError: (gapPath) => {
       gaps.push(gapPath);
+    },
+    onTruncated: (gapPath) => {
+      gaps.push(`${gapPath} (file cap ${MAX_SEAL_FILES})`);
     },
     accept: (_full, name) => looksLikeSealFileName(name),
   });
@@ -417,7 +420,7 @@ function buildWalkGapReport(dir: string, gaps: readonly string[]): SealCommitmen
       finding(
         "seal-walk-truncated",
         "warning",
-        `Seal-sidecar discovery did not finish: ${gaps.length} director${gaps.length === 1 ? "y" : "ies"} could not be entered, so a plaintext or reversible seal below that point would go unreported`,
+        `Seal-sidecar discovery did not finish (${gaps.length} cut-off(s): unreadable, over depth, or past the ${MAX_SEAL_FILES}-file cap), so a plaintext or reversible seal beyond that point would go unreported`,
         gaps.slice(0, 4).join(", "),
       ),
     ],
