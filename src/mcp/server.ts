@@ -73,6 +73,7 @@ import {
   lintPlaintextSecretsFile,
 } from "../engine/plaintext-secret-lint.js";
 import {
+  buildIntegrityCoverageGapReport,
   discoverAndLintIntegrityCoverage,
   evaluateCoverageMatrix,
   INTEGRITY_COVERAGE_SCHEMA,
@@ -3191,18 +3192,31 @@ export async function handleMcpRequest(
         } else if (name === "bla_lint_integrity_coverage") {
           const target = String(args.path ?? "");
           const allow = args.allow_single_point_integrity === true;
-          const reports = discoverAndLintIntegrityCoverage(target);
+          const unreadable: string[] = [];
+          const reports = discoverAndLintIntegrityCoverage(target, {
+            onUnreadableDirectory: (path) => {
+              if (unreadable.length < 32) unreadable.push(path);
+            },
+          });
+          if (unreadable.length > 0) {
+            reports.push(buildIntegrityCoverageGapReport(target, unreadable));
+          }
           const anyRefuse = reports.some((r) => r.shouldRefuseBankrupt);
           payload = {
             schema: INTEGRITY_COVERAGE_SCHEMA,
             path: target,
             reports,
             shouldRefuseBankrupt: allow ? false : anyRefuse,
+            ...(unreadable.length > 0
+              ? { truncated: true, unreadableDirectories: unreadable }
+              : {}),
             oneLineAdvice: anyRefuse
               ? "ERROR: Integrity coverage matrix failed — fix interleaved checkers or allow_single_point_integrity (lab only)."
-              : reports.length === 0
-                ? "No integrity-coverage.json found (not an error — emit via harden --self-seal)."
-                : "Integrity coverage matrix OK.",
+              : unreadable.length > 0
+                ? `WARNING: Integrity coverage discovery could not list ${unreadable.length} path(s); the scan is incomplete, not clean.`
+                : reports.length === 0
+                  ? "No integrity-coverage.json found (not an error — emit via harden --self-seal)."
+                  : "Integrity coverage matrix OK.",
           };
           refused = allow ? false : anyRefuse;
         } else if (name === "bla_run_lookup") {
