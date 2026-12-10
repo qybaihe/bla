@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.0] — 2026-12-10
+
+`--fail-under` CI gating and partial-protection exit codes for `bla protect`, bounded lane-independence and plaintext-secret file reads, sanitized bundler skip warnings, and modeled-estimate showcase copy, integrating 5 verified community PRs (thanks @DeryFerd; 351 test files / 2,151 tests passing).
+
+### Added
+- **`--fail-under` gating for `bla protect` (#513):** `bla protect` now enforces `--fail-under <n>` against `afterAudit.exposureScore` (exit 2 when the score exceeds `n`; inclusive threshold matching `bla audit`), so a CI pipeline can gate the protected artifact in one command instead of running `bla audit` a second time.
+
+### Security
+- **Bounded lane-independence and plaintext-secret file reads (#511):** `lintLaneIndependenceFile` and `lintPlaintextSecretsFile` (backing `bla lint`, `bla lint-lanes`, MCP `bla_lint_lanes` / `bla_lint_plaintext_secrets`, and harden's pre-flight lane scan) stat the target before reading, refuse non-regular files without opening them, and return a `lane-input-oversized` / `plaintext-input-oversized` warning report (`truncated: true`) for files past 8 MiB instead of materializing the whole file before the character scan window applies.
+- **Bundler skip-warning terminal sanitization (#514):** the Vite/Rollup, Webpack, and esbuild plugins pass chunk names, transform error messages, and the build-end unshielded-chunk summary through `sanitizeTerminalText` before `console.warn`, so a crafted file name or parser message cannot rewrite the operator's terminal during a build.
+
+### Fixed
+- **`bla protect` partial-protection exit code (#512):** `bla protect` now exits 2 when `metrics.inlineScriptsFailed > 0` (inline `<script>` bodies that shipped unprotected) or `protectionWarnings` is non-empty (an EVM runtime past the EIP-170 deployment cap, a requested Node integrity binding dropped for a browser bundle, or a self-seal sibling glob cut off at its walk limit), alongside the existing `protectionSkipped` check.
+
+### Documentation
+- **Showcase benchmark modeled-estimate copy (#515):** the showcase page's meta, Open Graph, Twitter, JSON-LD, and runtime i18n descriptions describe token amplification as modeled internal estimates (not metered agent bills) and describe fixture checks as per-fixture execution, query, or structural checks rather than a blanket "100% runtime equivalence" claim.
+
 ## [3.9.1] — 2026-12-09
 
 Fail-closed browser WASM sidecar loading, guarded and bounded file reads across manifests, lints, bind-scope, and sidecars, DEX parser memory/overflow hardening, and report/terminal sanitization honesty, integrating 15 verified community PRs (thanks @DeryFerd; 347 test files / 2,137 tests passing).
