@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.1] — 2026-12-10
+
+SARIF incomplete-scan honesty, Python `str` octal-escape fidelity and f-string recursion bounds, `harden --apply` build-directory layout checks, fail-closed empty coverage-matrix verification, JS shield seed-identifier collision avoidance, and bounded lint/walk cut-off reporting, integrating 12 verified community PRs (thanks @DeryFerd; 363 test files / 2,200 tests passing).
+
+### Security
+- **Bounded `js-aes-unwrap` file reads (#530):** `lintJsAesUnwrapFile` reads only the 800,000-character scan window (worst-case UTF-8 byte bound) through a non-blocking descriptor and refuses non-regular files, instead of materialising an arbitrarily large bundle named by an explicit CLI or MCP path before the window applied.
+- **Python f-string scanner recursion bound (#518):** the PEP 701 f-string / format-spec scanners in `python-ast-weave.ts` enforce a nesting bound and refuse pathological nesting with `InvalidPythonSourceError` instead of crashing the harden run with an uncaught `RangeError: Maximum call stack size exceeded`.
+- **Python sibling sidecar list bound (#523):** the verifier bounds the `_sc_sidecars_<8hex>` JSON list read out of repository-controlled Python siblings before scanning it for a sidecar binding.
+- **Empty coverage matrix fails sidecar verification (#528):** `bla verify` no longer passes sidecar verification (or keeps its `defenseScore` sidecar credit) from an `integrity-coverage.json` whose `expectedSha256` pins nothing.
+
+### Fixed
+- **SARIF incomplete-scan honesty (#516):** `buildSarifReport` emits `BLA-AUDIT-INCOMPLETE` and `BLA-RELEASE-INCOMPLETE` warnings when an audit bounded its walk, could not read nested artifacts, or did not parse cleanly (`partial`, `failed`, or `recovered`), or when the release source-map scan was partial, instead of exporting an empty `results: []` that code-scanning consumers read as clean.
+- **Python `str` octal escape fidelity (#517):** `decodePlainPythonStringLiteral` keeps three-digit octal escapes above `0o377` (`"\400"`–`"\777"`, U+0100–U+01FF) at their full code point when XOR-encoding customer strings, instead of truncating them to one byte and silently altering the hardened module's runtime strings.
+- **`harden --apply` build-output admission (#527):** a project directory named `dist`, `build`, `out`, `target`, `bin`, or similar is no longer admitted as build output by folder name alone; pointing `apply` directly at a build directory now requires the parent to be the producing project (a Node, Python, Rust, Go, or C/C++ manifest, a BLA config, or a configured `input` build root).
+- **Electron fuse sentinel count truncation (#522):** `inspectElectronFusesBuffer` adds `sentinelCountTruncated`, set when the sentinel scan stopped at its 128-entry cap with more sentinels remaining, while treating a buffer with exactly 128 sentinels as a complete count.
+- **Walk file-cap cut-off reporting (#525):** `walkBounded` adds `onTruncated` (fired only when additional walkable or acceptable entries actually remained), wired into seal-sidecar discovery, sibling-glob expansion, and lane-independence discovery so file-cap cut-offs are reported without flagging exact-cap trees.
+- **Integrity-coverage unreadable directories (#526):** `discoverAndLintIntegrityCoverage` accepts `onUnreadableDirectory`, and both `bla lint` (`coverage`) and MCP `bla_lint_integrity_coverage` surface directories the discoverer could not list as an incomplete inventory rather than a clean scan.
+- **JS shield seed identifier collisions (#529):** the injected `runtimeSeed*` and `runtimeEpoch*` bindings are drawn clear of every identifier in the customer program across all scopes, preventing duplicate-declaration `SyntaxError`s and shadowed seed reads in sources that already use those names.
+
+### Tests
+- **BEAM and UF2 fail-closed contracts (#524):** adds regression suites for the Erlang BEAM and UF2 firmware parsers covering missing containers, truncated forms, out-of-bounds chunk sizes, non-whole block counts, malformed trailing blocks, and byte-exact preservation of original UF2 blocks.
+
+### Documentation
+- **`harden --apply` direct build-directory requirement (#527):** `docs/cli-and-mcp.md` documents the parent-project check applied when `apply` targets a build directory directly.
+
 ## [3.10.0] — 2026-12-10
 
 `--fail-under` CI gating and partial-protection exit codes for `bla protect`, bounded lane-independence and plaintext-secret file reads, sanitized bundler skip warnings, and modeled-estimate showcase copy, integrating 5 verified community PRs (thanks @DeryFerd; 351 test files / 2,151 tests passing).
