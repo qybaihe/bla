@@ -33,6 +33,22 @@ export class InvalidPythonSourceError extends Error {
   }
 }
 
+/**
+ * Bound on f-string / format-spec nesting. PEP 701 makes a replacement field a
+ * real expression that may itself contain string literals and format specs, so
+ * the scanner recurses; a hostile literal nested thousands deep would otherwise
+ * exhaust the V8 stack with a RangeError that is not
+ * {@link InvalidPythonSourceError}, crashing a harden run instead of refusing
+ * the file. CPython's own limit is far below this.
+ */
+const MAX_FSTRING_NESTING_DEPTH = 100;
+
+function fstringTooDeep(): InvalidPythonSourceError {
+  return new InvalidPythonSourceError(
+    `f-string nesting exceeds ${MAX_FSTRING_NESTING_DEPTH} levels`,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Lexical layer
 // ---------------------------------------------------------------------------
@@ -269,7 +285,9 @@ function scanStringLiteral(
   start: number,
   prefixLen: number,
   prefixLower: string,
+  nest = 0,
 ): number {
+  if (nest > MAX_FSTRING_NESTING_DEPTH) throw fstringTooDeep();
   const quoteAt = start + prefixLen;
   const quote = source.charCodeAt(quoteAt);
   const triple =
@@ -283,6 +301,7 @@ function scanStringLiteral(
       quote,
       triple,
       prefixLower.includes("r"),
+      nest,
     );
   }
   const n = source.length;
@@ -308,7 +327,9 @@ function scanInterpolatedBody(
   quote: number,
   triple: boolean,
   raw: boolean,
+  nest: number,
 ): number {
+  if (nest > MAX_FSTRING_NESTING_DEPTH) throw fstringTooDeep();
   const n = source.length;
   let i = bodyStart;
   while (i < n) {
@@ -338,7 +359,7 @@ function scanInterpolatedBody(
         i += 2; // `{{` is a literal brace
         continue;
       }
-      i = scanReplacementField(source, i + 1, quote, triple, raw);
+      i = scanReplacementField(source, i + 1, quote, triple, raw, nest + 1);
       continue;
     }
     i += 1; // ordinary character, `}}` or a stray `}`
@@ -356,7 +377,9 @@ function scanReplacementField(
   quote: number,
   triple: boolean,
   raw: boolean,
+  nest: number,
 ): number {
+  if (nest > MAX_FSTRING_NESTING_DEPTH) throw fstringTooDeep();
   const n = source.length;
   let depth = 0;
   let i = fieldStart;
@@ -386,7 +409,7 @@ function scanReplacementField(
       continue;
     }
     if (isQuoteCode(c)) {
-      i = scanStringLiteral(source, i, 0, "");
+      i = scanStringLiteral(source, i, 0, "", nest + 1);
       continue;
     }
     if (isIdentStartCode(c)) {
@@ -395,7 +418,7 @@ function scanReplacementField(
       if (j - i <= 2 && isQuoteCode(source.charCodeAt(j))) {
         const prefix = source.slice(i, j).toLowerCase();
         if (STRING_PREFIXES.has(prefix)) {
-          i = scanStringLiteral(source, i, j - i, prefix);
+          i = scanStringLiteral(source, i, j - i, prefix, nest + 1);
           continue;
         }
       }
@@ -413,7 +436,7 @@ function scanReplacementField(
     }
     if (depth === 0 && c === CH_COLON) {
       // At the top level of a field a colon always starts the format spec.
-      return scanFormatSpec(source, i + 1, quote, triple, raw);
+      return scanFormatSpec(source, i + 1, quote, triple, raw, nest);
     }
     i += 1; // whitespace, line breaks, continuations, operators
   }
@@ -427,14 +450,16 @@ function scanFormatSpec(
   quote: number,
   triple: boolean,
   raw: boolean,
+  nest: number,
 ): number {
+  if (nest > MAX_FSTRING_NESTING_DEPTH) throw fstringTooDeep();
   const n = source.length;
   let i = specStart;
   while (i < n) {
     const c = source.charCodeAt(i);
     if (c === CH_RBRACE) return i + 1;
     if (c === CH_LBRACE) {
-      i = scanReplacementField(source, i + 1, quote, triple, raw);
+      i = scanReplacementField(source, i + 1, quote, triple, raw, nest + 1);
       continue;
     }
     if (closesAt(source, i, quote, triple)) throw unclosedField();
