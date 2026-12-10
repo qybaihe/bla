@@ -19,7 +19,7 @@ import {
 } from "../engine/harden.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, listAppliedFiles, resolveApplyStateDirectory } from "../engine/harden-apply.js";
 import {
-  lintLaneIndependence,
+  lintLaneIndependenceFile,
   type LaneIndependenceReport,
 } from "../engine/lane-independence-lint.js";
 import {
@@ -2149,8 +2149,7 @@ function runLintLanes(args: Record<string, unknown>): LaneIndependenceReport {
   if (!existsSync(abs)) {
     throw new Error(`lint-lanes target not found: ${abs}`);
   }
-  const source = readFileSync(abs, "utf8");
-  return lintLaneIndependence(source);
+  return lintLaneIndependenceFile(abs);
 }
 
 function runLintSeal(args: Record<string, unknown>): SealCommitmentReport {

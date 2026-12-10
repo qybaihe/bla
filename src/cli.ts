@@ -26,7 +26,7 @@ import {
 import { loadApplyState, resolveApplyStateDirectory, type HardenApplyReport } from "./engine/harden-apply.js";
 import { sha256File } from "./engine/run-evidence.js";
 import { registerBlaOutput } from "./core/output-registry.js";
-import { lintLaneIndependence } from "./engine/lane-independence-lint.js";
+import { lintLaneIndependenceFile } from "./engine/lane-independence-lint.js";
 import { lintSealCommitmentFile } from "./engine/seal-commitment-lint.js";
 import { lintWasmParamCarrierFile } from "./engine/wasm-param-carrier-lint.js";
 import { lintPanelDeriveAbiFile } from "./engine/panel-derive-abi-lint.js";
@@ -1214,8 +1214,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           console.error("Error: Missing <file> path for `bla lint-lanes <file>`.");
           return 1;
         }
-        const source = readFileSync(resolve(target), "utf8");
-        const report = lintLaneIndependence(source);
+        const report = lintLaneIndependenceFile(resolve(target));
         if (parsed.json) {
           console.log(JSON.stringify(report, null, 2));
         } else {

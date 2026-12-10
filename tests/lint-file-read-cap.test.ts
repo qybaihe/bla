@@ -3,8 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { lintLaneIndependenceFile } from "../src/engine/lane-independence-lint.js";
-import { lintPlaintextSecretsFile } from "../src/engine/plaintext-secret-lint.js";
+import { runCli } from "../src/cli.js";
+import {
+  discoverAndLintLaneIndependence,
+  lintLaneIndependenceFile,
+} from "../src/engine/lane-independence-lint.js";
+import {
+  discoverAndLintPlaintextSecrets,
+  lintPlaintextSecretsFile,
+} from "../src/engine/plaintext-secret-lint.js";
+import { handleMcpRequest } from "../src/mcp/server.js";
 
 /** Far past any sane read ceiling; sparse on disk, never materialised in memory. */
 const OVERSIZED_BYTES = 64 * 1024 * 1024;
@@ -65,6 +73,69 @@ describe("lint file read ceilings", () => {
       expect(plaintext.findings.map((finding) => finding.id)).not.toContain(
         "plaintext-input-oversized",
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds files reached through directory discovery too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-lint-walk-cap-"));
+    sparseFile(dir, "gate.js", OVERSIZED_BYTES);
+    try {
+      const lanes = discoverAndLintLaneIndependence(dir);
+      expect(lanes.flatMap((r) => r.findings.map((f) => f.id))).toContain("lane-input-oversized");
+      const plaintext = discoverAndLintPlaintextSecrets(dir, { scanAllFiles: true });
+      expect(plaintext.flatMap((r) => r.findings.map((f) => f.id))).toContain(
+        "plaintext-input-oversized",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds bla lint-lanes and MCP bla_lint_lanes through the same wrapper", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-lint-cli-cap-"));
+    const big = sparseFile(dir, "gate.js", OVERSIZED_BYTES);
+    try {
+      const lines: string[] = [];
+      const origLog = console.log;
+      console.log = (...args: unknown[]) => {
+        lines.push(args.map(String).join(" "));
+      };
+      let exit: number;
+      try {
+        exit = await runCli(["lint-lanes", big, "--json"]);
+      } finally {
+        console.log = origLog;
+      }
+      expect(exit).toBe(0);
+      const cliReport = JSON.parse(lines.join("\n")) as {
+        truncated: boolean;
+        findings: ReadonlyArray<{ id: string }>;
+      };
+      expect(cliReport.truncated).toBe(true);
+      expect(cliReport.findings.map((f) => f.id)).toContain("lane-input-oversized");
+
+      const res = await handleMcpRequest({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "bla_lint_lanes", arguments: { path: big } },
+      });
+      expect(res?.error).toBeUndefined();
+      const mcpReport = (res!.result as { structuredContent: { findings: ReadonlyArray<{ id: string }> } })
+        .structuredContent;
+      expect(mcpReport.findings.map((f) => f.id)).toContain("lane-input-oversized");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a non-regular file without opening it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-lint-nonregular-"));
+    try {
+      expect(() => lintLaneIndependenceFile(dir)).toThrow(/not a regular file/);
+      expect(() => lintPlaintextSecretsFile(dir)).toThrow(/not a regular file/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -50,7 +50,7 @@ import {
 import {
   formatSupportsLaneIndependenceLint,
   laneIndependenceRefuseMessage,
-  lintLaneIndependence,
+  lintLaneIndependenceFile,
   type LaneIndependenceReport,
 } from "./lane-independence-lint.js";
 import {
@@ -2289,7 +2289,7 @@ function hardenProjectCore(
     for (const artifact of discovered) {
       if (!formatSupportsLaneIndependenceLint(artifact.format)) continue;
       try {
-        const laneReport = lintLaneIndependence(readFileSync(artifact.path, "utf8"));
+        const laneReport = lintLaneIndependenceFile(artifact.path);
         if (laneReport.looksLaneIndependent) {
           blockingLanes.push({
             path: artifact.path,
