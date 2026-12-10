@@ -443,12 +443,11 @@ export function verifyTarget(
     baselineSource,
   });
 
-  let targetBytes: Buffer | undefined;
-  try {
-    targetBytes = readFileSync(absTarget);
-  } catch {
-    targetBytes = undefined;
-  }
+  // An unreadable target must not look like a readable target that simply lacks
+  // a binding: that silently turned "could not read the file" into "no
+  // integrity preambles found". Capture the failure so it can be reported.
+  const targetRead = tryReadTargetBytes(absTarget);
+  const targetBytes = targetRead.bytes;
 
   const autoDetect = options.autoDetectBindings === true;
   const sealRequired = options.selfSealEnabled === true;
@@ -740,6 +739,16 @@ export function verifyTarget(
   });
 
   const agentActions: VerificationAgentAction[] = [];
+  if (targetRead.unreadable) {
+    agentActions.push({
+      id: "verify-target-unreadable",
+      priority: "high",
+      reason: `The verifier could not read ${absTarget}, so its structural checks ran without the target bytes.`,
+      instruction: "Confirm the target is a readable regular file, then re-run `bla verify`.",
+      recommendedMcpTool: "bla_verify",
+      recommendedArgs: { target_path: absTarget },
+    });
+  }
   if (
     beforeAudit &&
     beforeAudit.protectionStatus === "BLA_PROTECTED" &&
@@ -852,4 +861,19 @@ export function verifyTarget(
       clientProtected: afterAudit.protectionStatus === "BLA_PROTECTED",
     }),
   };
+}
+
+/**
+ * Read the verify target for the structural binding checks. The failure is
+ * reported (`unreadable: true`) instead of being folded into "no bytes", so a
+ * file the verifier could not open is never presented as one lacking a binding.
+ */
+export function tryReadTargetBytes(
+  targetPath: string,
+): { bytes?: Buffer; unreadable: boolean } {
+  try {
+    return { bytes: readFileSync(targetPath), unreadable: false };
+  } catch {
+    return { unreadable: true };
+  }
 }
