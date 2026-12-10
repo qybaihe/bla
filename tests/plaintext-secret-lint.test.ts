@@ -212,3 +212,78 @@ describe("plaintext-secret lint (Direction-2)", () => {
     }
   });
 });
+
+describe("plaintext-secret lint (escaped and split literals)", () => {
+  // A truncated bundle or an inline script falls back to the tolerant scanner,
+  // where `\uXXXX` / `\xNN` / octal escapes are still JavaScript. Leaving them
+  // raw keeps the secret out of the classifier's reach.
+  it("flags a secret written with an escape only the cooked form reveals", () => {
+    const joined = "FLAG{bla_demo_value}";
+    expect(classifySensitiveLiteral(joined)).toBe("plaintext-flag-literal");
+
+    const report = lintPlaintextSecretsSource(
+      'const flag = "\\u0046LAG{bla_demo_value}";\nfunction broken() {\n',
+      { path: "truncated.js" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain(joined);
+    expect(report.shouldRefuseBankrupt).toBe(true);
+  });
+
+  it("cooks a hex escape the same way", () => {
+    const joined = "7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e6c";
+    expect(classifySensitiveLiteral(joined)).not.toBeNull();
+
+    const report = lintPlaintextSecretsSource(
+      'const token = "7f3a9c2e1b8d4f6a\\x30e5c9b7d3a1f8e6c";\nfunction broken() {\n',
+      { path: "truncated.js" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain(joined);
+  });
+
+  it("does not double-unescape an escaped backslash into a finding", () => {
+    // `"\\u0046LAG{…}"` is the *text* \u0046LAG{…}; only the first literal is
+    // the flag, so exactly one finding may carry the cooked value.
+    const report = lintPlaintextSecretsSource(
+      [
+        'const flag = "\\u0046LAG{bla_demo_value}";',
+        'const text = "\\\\u0046LAG{bla_demo_value}";',
+        "function broken() {",
+      ].join("\n"),
+      { path: "double.js" },
+    );
+    expect(report.findings.filter((f) => f.literal === "FLAG{bla_demo_value}")).toHaveLength(1);
+  });
+
+  it("flags a secret split across a concatenation", () => {
+    const flag = "FLAG{bla_demo_value}";
+    const token = "kQmZxvBnLtRyUwEaHpGdCsJf";
+    expect(classifySensitiveLiteral(flag)).not.toBeNull();
+    expect(classifySensitiveLiteral(token)).not.toBeNull();
+    expect(classifySensitiveLiteral("kQmZxv")).toBeNull();
+    expect(classifySensitiveLiteral("BnLtRy")).toBeNull();
+
+    const report = lintPlaintextSecretsSource(
+      [
+        'const flag = "FLAG{" + "bla_demo_value}";',
+        'const token = "kQmZxv" + "BnLtRy" + "UwEaHp" + "GdCsJf";',
+      ].join("\n"),
+      { path: "split.js" },
+    );
+    const literals = report.findings.map((f) => f.literal);
+    expect(literals).toContain(flag);
+    expect(literals).toContain(token);
+    expect(report.shouldRefuseBankrupt).toBe(true);
+  });
+
+  it("does not join ordinary concatenated prose into a finding", () => {
+    const report = lintPlaintextSecretsSource(
+      [
+        'const label = "chapter" + "-" + "one";',
+        'const path = "./dist" + "/" + "app.js";',
+        'const message = "Unexpected token while parsing" + " the configuration file";',
+      ].join("\n"),
+      { path: "prose.js" },
+    );
+    expect(report.findings).toEqual([]);
+  });
+});
