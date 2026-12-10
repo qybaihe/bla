@@ -134,7 +134,7 @@ Options:
   --allow-wasm-xor-mask-sidecar  Allow bankrupt despite WASM XOR-mask-beside-blob packs (round-6); OFF by default
   --allow-wasm-seal-xor-known-plaintext  Allow bankrupt despite seal.revision XOR known-plaintext packs (round-7); OFF by default
   --lang <c|rust|go>          Target language for emit-headers (default: c)
-  --fail-under <n>            Exit 2 when the score fails the gate: defense score < n (defend/verify) or audit exposure score > n (audit)
+  --fail-under <n>            Exit 2 when the score fails the gate: defense score < n (defend/verify) or exposure score > n (audit/protect)
   --client <id>               Agent client ID for setup/uninstall (repeatable: claude_code, cursor, codex, etc.)
   --all-detected              Configure all detected coding agents on this machine
   --all-clients               Configure all 10 supported coding agents (including undetected)
@@ -1526,7 +1526,14 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           finalRes.protectionSkipped !== undefined ||
           finalRes.metrics.inlineScriptsFailed > 0 ||
           (finalRes.protectionWarnings?.length ?? 0) > 0;
-        return partialProtection ? 2 : 0;
+        if (partialProtection) return 2;
+        // CI gating parity with audit/verify/defend: exposureScore is 0 (fully
+        // shielded) to 100 (completely exposed), so the threshold is inclusive
+        // and a score above it fails the command.
+        if (parsed.failUnder !== undefined && finalRes.afterAudit.exposureScore > parsed.failUnder) {
+          return 2;
+        }
+        return 0;
       }
 
       case "verify": {
