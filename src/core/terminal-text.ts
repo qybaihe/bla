@@ -18,9 +18,13 @@ export function sanitizeTerminalText(text: string): string {
   // Letter Mark) is the bidi formatting character LRM/RLM are; leaving it out
   // let a crafted name still reorder a line on terminals that honour it.
   // U+200D (zero-width joiner) is deliberately kept: it is structural in emoji
-  // sequences and does not reorder text on its own.
+  // sequences and does not reorder text on its own. Combining diacritical marks
+  // (U+0300-036F and the other combining blocks below), variation selectors
+  // (U+FE00-FE0F) and the invisible operators (U+206A-206F) carry no escape byte
+  // either, but they still let a crafted artifact name overprint or invisibly
+  // alter a rendered name, so they are replaced too.
   return text.replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g,
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u0300-\u036f\u0483-\u0489\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u061c\u064b-\u065f\u0670\u06d6-\u06ed\u180e\u1ab0-\u1aff\u1dc0-\u1dff\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u20d0-\u20ff\ufeff\ufe00-\ufe0f\ufe20-\ufe2f]/g,
     "?",
   );
 }
