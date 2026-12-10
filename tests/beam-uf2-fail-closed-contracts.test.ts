@@ -96,7 +96,12 @@ describe("UF2 firmware parser fail-closed contracts", () => {
     expect(() => protectUf2FirmwareBuffer(twoBlocks)).toThrow(/UF2/i);
   });
 
-  it("still protects a single valid block", () => {
-    expect(() => protectUf2FirmwareBuffer(uf2Block())).not.toThrow();
+  it("still protects a single valid block while preserving its bytes", () => {
+    const original = uf2Block();
+    const result = protectUf2FirmwareBuffer(original, { intensity: "balanced", seed: "uf2-contract" });
+    expect(result.originalBlocksPreserved).toBe(1);
+    expect(result.blocksInjected).toBeGreaterThan(0);
+    expect(result.buffer.subarray(0, UF2_BLOCK_BYTES).equals(original)).toBe(true);
+    expect(inspectUf2Firmware(result.buffer).validMagic).toBe(true);
   });
 });
