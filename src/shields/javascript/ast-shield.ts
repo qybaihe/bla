@@ -150,6 +150,25 @@ const ELECTRON_PRIVILEGE_NAMES = new Set([
   "supportFetchAPI",
 ]);
 
+/**
+ * Draw a `hint`-shaped identifier that no source binding, global, or reference
+ * already uses. The runtime seed is declared at program scope, so a customer
+ * identifier of the same shape would be redeclared (SyntaxError) or shadowed
+ * (predicate evaluation changes) — the hazard the local `Math` alias already
+ * avoids with its own collision loop.
+ */
+export function pickUnusedIdentifier(
+  prng: SeededPrng,
+  hint: string,
+  isTaken: (name: string) => boolean,
+): string {
+  let name = prng.identifier({ style: "camel", hint, entropy: 4 });
+  for (let attempt = 0; attempt < 256 && isTaken(name); attempt++) {
+    name = prng.identifier({ style: "camel", hint, entropy: 4 });
+  }
+  return name;
+}
+
 function extractMemberChain(node: t.Node | null | undefined): string[] {
   const parts: string[] = [];
   let cur: t.Node | null | undefined = node;
@@ -2316,7 +2335,21 @@ export function transformJavaScriptWithBlaShield(
     },
   });
 
-  const seedVarName = prng.identifier({ style: "camel", hint: "runtimeSeed", entropy: 4 });
+  const seedNameTaken = (name: string): boolean => {
+  let taken = false;
+  traverse(ast, {
+    Program(programPath) {
+      taken =
+        programPath.scope.hasBinding(name) ||
+        programPath.scope.hasGlobal(name) ||
+        programPath.scope.hasReference(name);
+      programPath.stop();
+    },
+  });
+  return taken;
+};
+
+const seedVarName = pickUnusedIdentifier(prng, "runtimeSeed", seedNameTaken);
   // Code inside a function can run while the module-level seed does not exist
   // *yet* (an exported function declaration called through an import cycle
   // before the module body ran) or *at all* (`new Function("return " + fn)()`,
@@ -2327,7 +2360,7 @@ export function transformJavaScriptWithBlaShield(
   const hoistedSeedName =
     effectiveCarrier === "script"
       ? seedVarName
-      : prng.identifier({ style: "camel", hint: "runtimeEpoch", entropy: 4 });
+      : pickUnusedIdentifier(prng, "runtimeEpoch", (name) => name === seedVarName || seedNameTaken(name));
   // Deterministic opaque-predicate seed + 8-bit data-flow mask key:
   // Draw ~24 bits of PRNG entropy in bits 8..31, reserve bits 1..7 for a non-zero
   // build-time key byte (`expectedSeedLowByte`, odd and != 1), and reserve bit 0
