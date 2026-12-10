@@ -33,4 +33,11 @@ describe("electron fuse sentinel count honesty", () => {
     expect(result.sentinelCount).toBe(128);
     expect(result.sentinelCountTruncated).toBe(true);
   });
+
+  it("treats exactly 128 sentinels as a complete count", () => {
+    const result = inspectElectronFusesBuffer(bufferWithSentinels(128));
+    expect(result.sentinelCount).toBe(128);
+    expect(result.sentinelCountTruncated).toBe(false);
+    expect(result.exceedsReaSentinelLimit).toBe(true);
+  });
 });
