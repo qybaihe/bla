@@ -1554,18 +1554,32 @@ export function hardenProject(
       });
 }
 
+const PARENT_PROJECT_MANIFEST_NAMES: readonly string[] = [
+  "package.json",
+  "pyproject.toml",
+  "setup.py",
+  "setup.cfg",
+  "Cargo.toml",
+  "go.mod",
+  "CMakeLists.txt",
+  "Makefile",
+  ".blarc",
+  "bla.config.json",
+];
+
 /**
  * Whether the harden root is itself a build-output directory the caller pointed
  * at (`bla harden dist`). The directory name alone is not evidence: a project
  * folder can be called `dist` too, and `apply` must not replace that project's
  * sources. A build directory is produced by the project above it, so require the
- * parent to be that project — a package manifest, or a configured build root
- * naming this directory.
+ * parent to be that project — a project manifest (Node, Python, Rust, Go, C/C++,
+ * or BLA config), or a configured build root naming this directory.
  */
 function hardenRootIsBuildOutput(absDir: string, parentConfiguredRoot: string | undefined): boolean {
   if (!(BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(absDir))) return false;
   if (parentConfiguredRoot === absDir) return true;
-  return existsSync(join(dirname(absDir), "package.json"));
+  const parentDir = dirname(absDir);
+  return PARENT_PROJECT_MANIFEST_NAMES.some((name) => existsSync(join(parentDir, name)));
 }
 
 function executeHardenApply(params: {

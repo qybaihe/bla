@@ -70,4 +70,29 @@ describe("apply build-output admission when the harden root carries a build-dire
     expect(report.apply?.status).toBe("planned");
     expect(report.apply?.applied).toContain("src/licensing-core.js");
   });
+
+  it.each([
+    ["pyproject.toml", "dist", '[project]\nname = "demo"\nversion = "1.0.0"\n'],
+    ["Cargo.toml", "target", '[package]\nname = "demo"\nversion = "1.0.0"\n'],
+  ])("still promotes %s build output in %s/", (manifestName, buildName, manifestText) => {
+    const parent = workspace();
+    writeFileSync(join(parent, manifestName), manifestText, "utf8");
+    const root = join(parent, buildName);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, "licensing-core.py"),
+      'def verify_license(key):\n    return key == "ENT-2026-SECRET-AB12CD34"\n',
+      "utf8",
+    );
+
+    const report = hardenProject({
+      directory: root,
+      apply: true,
+      dryRun: true,
+      maxArtifacts: 20,
+    });
+
+    expect(report.apply?.status).toBe("planned");
+    expect(report.apply?.applied).toContain("licensing-core.py");
+  });
 });
