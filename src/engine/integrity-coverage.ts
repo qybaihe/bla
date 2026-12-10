@@ -293,6 +293,32 @@ export interface IntegrityCoverageFileReport extends CoverageEvaluation {
   readonly path: string;
   readonly matrix: CoverageMatrix | null;
   readonly parseError?: string;
+  /** True when part of the directory tree could not be listed, so the inventory is incomplete. */
+  readonly truncated?: boolean;
+}
+
+/** Non-blocking warning report for a tree whose matrix inventory has holes. */
+export function buildIntegrityCoverageGapReport(
+  rootPath: string,
+  gaps: readonly string[],
+): IntegrityCoverageFileReport {
+  return {
+    schema: INTEGRITY_COVERAGE_SCHEMA,
+    ok: true,
+    shouldRefuseBankrupt: false,
+    reasons: [],
+    uncoveredNodes: [],
+    uncoveredCheckers: [],
+    missingHashNodes: [],
+    invalidHashNodes: [],
+    checkerCount: 0,
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: integrity-coverage discovery could not list ${gaps.length} path(s) ` +
+      `(${gaps.slice(0, 3).join(", ")}); the inventory is incomplete, not a clean scan.`,
+    path: rootPath,
+    matrix: null,
+  };
 }
 
 /**

@@ -70,6 +70,7 @@ import {
   type PlaintextSecretReport,
 } from "./plaintext-secret-lint.js";
 import {
+  buildIntegrityCoverageGapReport,
   discoverAndLintIntegrityCoverage,
   integrityCoverageRefuseMessage,
   type IntegrityCoverageFileReport,
@@ -529,6 +530,12 @@ function buildGateRemediationMeta(
         sourceRefactorRecipe: `Call MCP \`bla_encrypt_strings\` on \`${rel}\` with your project seed to XOR-mask the cleartext literals listed in \`evidence\`, then re-run \`bla_lint\`. It replaces whole string literals and \`\`…\`\` templates without \`\${}\`; a secret inside an interpolated template, a regular expression or an HTML attribute must be moved into a plain string literal (or out of the shipped file) by hand first. This gate is lint-only: \`bla_harden\` does not refuse on it. At \`maximum\`/\`bankrupt\` it splits string and template text of 3–256 characters itself, and a secret-looking value of up to 4,096 characters wherever it is written (string, template, object key, regular expression); whatever it could not reach (HTML attributes, tagged templates, class member names, TypeScript object keys and \`as const\` values, longer values) is listed in \`artifacts[].plaintextSurvivors\`.`,
       };
     case "integrity-coverage":
+      if (evidenceIds.has("integrity-coverage-discovery-incomplete")) {
+        return {
+          owner: "agent-source-refactor",
+          sourceRefactorRecipe: `Make the unreadable paths under \`${rel}\` listable (or pass them in \`exclude\`) and re-run the lint so the integrity-coverage inventory is complete; no failing matrix was detected.`,
+        };
+      }
       return {
         owner: "mcp-tool-call",
         recommendedMcpTool: "bla_harden",
@@ -589,7 +596,16 @@ export function scanPackagingGates(
       scanAllFiles: options.plaintextSecretScanAll === true,
     }),
   );
-  const integrityCoverage = keep(discoverAndLintIntegrityCoverage(absDir));
+  const integrityCoverageGaps: string[] = [];
+  const integrityCoverageReports = discoverAndLintIntegrityCoverage(absDir, {
+    onUnreadableDirectory: (path) => {
+      if (integrityCoverageGaps.length < 32) integrityCoverageGaps.push(path);
+    },
+  });
+  if (integrityCoverageGaps.length > 0) {
+    integrityCoverageReports.push(buildIntegrityCoverageGapReport(absDir, integrityCoverageGaps));
+  }
+  const integrityCoverage = keep(integrityCoverageReports);
   const bindScope = keep(discoverAndLintBindScope(absDir));
   const releaseHygiene = keep(discoverAndLintReleaseHygiene(absDir));
 
@@ -772,7 +788,7 @@ export function scanPackagingGates(
     });
   }
   for (const r of integrityCoverage) {
-    if (r.ok && !r.shouldRefuseBankrupt) continue;
+    if (r.ok && !r.shouldRefuseBankrupt && !r.truncated) continue;
     counts["integrity-coverage"] += 1;
     findings.push({
       gate: "integrity-coverage",
@@ -783,11 +799,21 @@ export function scanPackagingGates(
         ? integrityCoverageRefuseMessage(r, r.path)
         : undefined,
       oneLineAdvice: r.oneLineAdvice,
-      findingCount: r.reasons.length,
-      ...(() => {
-        const evidence = summarizeEvidence(r.reasons);
-        return evidence !== undefined ? { evidence } : {};
-      })(),
+      findingCount: r.truncated ? Math.max(1, r.reasons.length) : r.reasons.length,
+      ...(r.truncated
+        ? {
+            evidence: [
+              {
+                id: "integrity-coverage-discovery-incomplete",
+                severity: "warning" as const,
+                detail: sanitizeTerminalText(r.oneLineAdvice).slice(0, 160),
+              },
+            ],
+          }
+        : (() => {
+            const evidence = summarizeEvidence(r.reasons);
+            return evidence !== undefined ? { evidence } : {};
+          })()),
     });
   }
   for (const r of bindScope) {
