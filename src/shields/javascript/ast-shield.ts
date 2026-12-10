@@ -166,6 +166,10 @@ export function pickUnusedIdentifier(
   for (let attempt = 0; attempt < 256 && isTaken(name); attempt++) {
     name = prng.identifier({ style: "camel", hint, entropy: 4 });
   }
+  const base = name;
+  for (let suffix = 2; isTaken(name); suffix++) {
+    name = `${base}_${suffix}`;
+  }
   return name;
 }
 
@@ -2335,21 +2339,17 @@ export function transformJavaScriptWithBlaShield(
     },
   });
 
-  const seedNameTaken = (name: string): boolean => {
-  let taken = false;
-  traverse(ast, {
-    Program(programPath) {
-      taken =
-        programPath.scope.hasBinding(name) ||
-        programPath.scope.hasGlobal(name) ||
-        programPath.scope.hasReference(name);
-      programPath.stop();
-    },
+  // The seed is declared at program scope and read inside customer functions,
+  // so both a program-level redeclaration and a nested binding/parameter with
+  // the same name would break or shadow it. Collect every identifier in the
+  // customer AST once instead of re-traversing the program on each redraw.
+  const customerIdentifiers = new Set<string>();
+  t.traverseFast(ast, (node) => {
+    if (t.isIdentifier(node) || t.isJSXIdentifier(node)) customerIdentifiers.add(node.name);
   });
-  return taken;
-};
+  const seedNameTaken = (name: string): boolean => customerIdentifiers.has(name);
 
-const seedVarName = pickUnusedIdentifier(prng, "runtimeSeed", seedNameTaken);
+  const seedVarName = pickUnusedIdentifier(prng, "runtimeSeed", seedNameTaken);
   // Code inside a function can run while the module-level seed does not exist
   // *yet* (an exported function declaration called through an import cycle
   // before the module body ran) or *at all* (`new Function("return " + fn)()`,
@@ -2360,7 +2360,11 @@ const seedVarName = pickUnusedIdentifier(prng, "runtimeSeed", seedNameTaken);
   const hoistedSeedName =
     effectiveCarrier === "script"
       ? seedVarName
-      : pickUnusedIdentifier(prng, "runtimeEpoch", (name) => name === seedVarName || seedNameTaken(name));
+      : pickUnusedIdentifier(
+          prng,
+          "runtimeEpoch",
+          (name) => name === seedVarName || seedNameTaken(name),
+        );
   // Deterministic opaque-predicate seed + 8-bit data-flow mask key:
   // Draw ~24 bits of PRNG entropy in bits 8..31, reserve bits 1..7 for a non-zero
   // build-time key byte (`expectedSeedLowByte`, odd and != 1), and reserve bit 0
