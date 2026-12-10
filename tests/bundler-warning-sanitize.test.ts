@@ -49,4 +49,25 @@ describe("bundler skip warning sanitization", () => {
     }
     expect(warnings[0]).toContain("[bla-shield] skipped protection for chunk-abc.js");
   });
+
+  it("sanitizes file names in the build-end skip summary too", () => {
+    const plugin = blaRollupPlugin({ seed: "sanitize-summary" });
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      const output = { format: "es" };
+      plugin.renderChunk("function ( {", { fileName: "broken\u001b[31m\u200b.js" }, output);
+      plugin.generateBundle.call({ emitFile: () => "map" }, output, {});
+    } finally {
+      console.warn = origWarn;
+    }
+    const summary = warnings.find((w) => w.includes("UNPROTECTED"));
+    expect(summary).toBeDefined();
+    expect(summary).toContain("broken?[31m?.js");
+    expect(summary).not.toContain("\u001b");
+    expect(summary).not.toContain("\u200b");
+  });
 });

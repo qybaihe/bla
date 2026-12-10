@@ -116,7 +116,7 @@ function createSkipTracker(pluginName: string) {
       if (skipped.size === 0) return;
       console.warn(
         `[bla-shield] ${pluginName}: ${skipped.size} chunk(s) shipped UNPROTECTED ` +
-        `(transform failed, failBuildOnError is false): ${[...skipped].join(", ")}. ` +
+        `(transform failed, failBuildOnError is false): ${[...skipped].map(sanitizeTerminalText).join(", ")}. ` +
         "Fix the parse/transform errors or set failBuildOnError: true."
       );
       skipped.clear();
