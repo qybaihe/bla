@@ -28,7 +28,8 @@ export type LaneIndependenceFindingId =
   | "split-segment-lane-compare"
   | "lane-scan-truncated"
   | "lane-table-scan-truncated"
-  | "lane-walk-truncated";
+  | "lane-walk-truncated"
+  | "lane-input-oversized";
 
 export type LaneIndependenceSeverity = "error" | "warning";
 
@@ -45,6 +46,14 @@ export interface LaneIndependenceFinding {
  * hiding it (same contract as `plaintext-scan-truncated`).
  */
 export const MAX_SCAN_CHARS = 400_000;
+
+/**
+ * Bytes admitted for a single lint target. The character window bounds what the
+ * matcher inspects, not what the process allocates, so a file past this ceiling
+ * is refused before the read and reported instead of materialised whole (the
+ * same contract as `bind-scope.json`'s `oversized-contract`).
+ */
+export const MAX_LANE_INPUT_BYTES = 8 * 1024 * 1024;
 
 export interface LaneIndependenceReport {
   readonly schema: typeof LANE_INDEPENDENCE_SCHEMA;
@@ -589,13 +598,51 @@ function buildWalkHonestyReport(
   };
 }
 
+/**
+ * A file past the read ceiling was never inspected. The gate cannot clear it,
+ * so it says so rather than reading the whole file to lint a 400k window.
+ */
+function buildOversizedInputReport(
+  file: string,
+  bytes: number,
+): LaneIndependenceReport & { readonly path: string } {
+  return {
+    schema: LANE_INDEPENDENCE_SCHEMA,
+    path: file,
+    findings: [
+      {
+        id: "lane-input-oversized",
+        severity: "warning",
+        summary:
+          `Lane-independence lint did not inspect ${file}: it is ${bytes} bytes, past the ` +
+          `${MAX_LANE_INPUT_BYTES}-byte read ceiling, so no lane was examined.`,
+        evidence: `${bytes} bytes > ${MAX_LANE_INPUT_BYTES} bytes`,
+      },
+    ],
+    looksLaneIndependent: false,
+    scannedChars: 0,
+    sourceChars: bytes,
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: lane-independence lint did not inspect this file (${bytes} bytes is past the ` +
+      `${MAX_LANE_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
+  };
+}
+
 /** File wrapper matching other packaging lints. */
 export function lintLaneIndependenceFile(filePath: string): LaneIndependenceReport & {
   readonly path: string;
 } {
   const abs = resolve(filePath);
-  if (!existsSync(abs)) {
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
     throw new Error(`lane-independence target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`lane-independence target is not a regular file: ${abs}`);
+  }
+  if (stats.size > MAX_LANE_INPUT_BYTES) {
+    return buildOversizedInputReport(abs, stats.size);
   }
   const report = lintLaneIndependence(readFileSync(abs, "utf8"));
   return { ...report, path: abs };
