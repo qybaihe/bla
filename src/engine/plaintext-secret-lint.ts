@@ -36,7 +36,8 @@ export type PlaintextSecretFindingId =
   | "plaintext-b64-or-hex"
   | "plaintext-derive-keyname"
   | "plaintext-scan-truncated"
-  | "plaintext-walk-truncated";
+  | "plaintext-walk-truncated"
+  | "plaintext-input-oversized";
 
 export type PlaintextSecretSeverity = "warning" | "error";
 
@@ -81,6 +82,12 @@ const SKIP_DIR_NAMES = new Set([
 const MAX_WALK_DEPTH = 6;
 const MAX_FILES = 48;
 const MAX_SCAN_CHARS = 800_000;
+/**
+ * Bytes admitted for a single lint target. The character window bounds what the
+ * scanner inspects, not what the process allocates, so a file past this ceiling
+ * is refused before the read and reported instead of materialised whole.
+ */
+export const MAX_PLAINTEXT_INPUT_BYTES = 8 * 1024 * 1024;
 /**
  * How deep `${ ... }` may nest before the tolerant scanner stops descending.
  * The Babel path is iterative because bundled code nests far deeper than the JS
@@ -706,6 +713,7 @@ function severityFor(id: PlaintextSecretFindingId): PlaintextSecretSeverity {
     case "plaintext-url-endpoint":
     case "plaintext-scan-truncated":
     case "plaintext-walk-truncated":
+    case "plaintext-input-oversized":
       return "warning";
     default:
       return "error";
@@ -793,11 +801,49 @@ export function lintPlaintextSecretsSource(
   };
 }
 
+/**
+ * A file past the read ceiling was never inspected. The gate cannot clear it,
+ * so it says so rather than reading the whole file to scan an 800k window.
+ */
+function buildOversizedInputReport(file: string, bytes: number): PlaintextSecretReport {
+  return {
+    schema: PLAINTEXT_SECRET_SCHEMA,
+    path: file,
+    sha256Prefix: "",
+    findings: [
+      {
+        id: "plaintext-input-oversized",
+        severity: severityFor("plaintext-input-oversized"),
+        summary:
+          `Plaintext-secret lint did not inspect ${file}: it is ${bytes} bytes, past the ` +
+          `${MAX_PLAINTEXT_INPUT_BYTES}-byte read ceiling, so no literal was examined.`,
+        evidence: `${bytes} bytes > ${MAX_PLAINTEXT_INPUT_BYTES} bytes`,
+        literal: "",
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      `WARNING: plaintext-secret lint did not inspect this file (${bytes} bytes is past the ` +
+      `${MAX_PLAINTEXT_INPUT_BYTES}-byte read ceiling); scan it directly before treating the artifact as clean.`,
+  };
+}
+
 export function lintPlaintextSecretsFile(
   filePath: string,
   options: { readonly allowPlaintextString?: boolean } = {},
 ): PlaintextSecretReport {
   const abs = resolve(filePath);
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
+    throw new Error(`plaintext-secret target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`plaintext-secret target is not a regular file: ${abs}`);
+  }
+  if (stats.size > MAX_PLAINTEXT_INPUT_BYTES) {
+    return buildOversizedInputReport(abs, stats.size);
+  }
   const source = readFileSync(abs, "utf8");
   return lintPlaintextSecretsSource(source, {
     path: abs,
