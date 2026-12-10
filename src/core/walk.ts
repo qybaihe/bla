@@ -29,6 +29,14 @@ export interface BoundedWalkOptions {
    * so scans that must stay honest about incomplete inventories should pass a collector.
    */
   readonly onError?: (path: string, error: Error) => void;
+  /**
+   * Called once when the walk stops because it reached `maxFiles`, so a caller
+   * that must stay honest about an incomplete inventory can say the file list is
+   * a lower bound. Reported only through this callback so existing callers keep
+   * their current behaviour; `out.length === maxFiles` is not by itself proof of
+   * a cutoff (the tree may hold exactly that many files).
+   */
+  readonly onTruncated?: (path: string) => void;
 }
 
 /**
@@ -50,10 +58,22 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
     maxFileBytes,
     accept,
     onError,
+    onTruncated,
   } = options;
 
+  let reportedTruncation = false;
+  const reportFileCap = (dir: string): void => {
+    if (reportedTruncation) return;
+    reportedTruncation = true;
+    onTruncated?.(dir);
+  };
+
   const visit = (dir: string, depth: number): void => {
-    if (out.length >= maxFiles || depth > maxDepth) return;
+    if (out.length >= maxFiles) {
+      reportFileCap(dir);
+      return;
+    }
+    if (depth > maxDepth) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -65,7 +85,10 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
       entries = entries.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     }
     for (const entry of entries) {
-      if (out.length >= maxFiles) return;
+      if (out.length >= maxFiles) {
+        reportFileCap(dir);
+        return;
+      }
       if (entry.isDirectory()) {
         if (skipDirs?.has(entry.name)) continue;
         if (skipHiddenDirs && entry.name.startsWith(".")) continue;
