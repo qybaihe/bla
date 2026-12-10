@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,5 +32,24 @@ describe("verify sidecar proof from an integrity-coverage matrix", () => {
     const check = report.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
     expect(check?.passed).toBe(false);
     expect(report.overallPassed).toBe(false);
+  });
+
+  it("still accepts a matrix that pins the target", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-valid-pins-"));
+    tempDirs.push(dir);
+    const target = join(dir, "license.cjs");
+    const source = 'module.exports = { check: (key) => key === "ENT-2026-SECRET-AB12CD34" };\n';
+    writeFileSync(target, source, "utf8");
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "license.cjs": createHash("sha256").update(source).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    const report = verifyTarget(target, undefined, { autoDetectBindings: true });
+    expect(report.checks.some((c) => c.id === "sidecar-sibling-digest-integrity")).toBe(false);
   });
 });
