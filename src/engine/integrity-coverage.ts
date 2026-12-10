@@ -314,29 +314,44 @@ export function buildIntegrityCoverageGapReport(
     checkerCount: 0,
     truncated: true,
     oneLineAdvice:
-      `WARNING: integrity-coverage discovery could not list ${gaps.length} path(s) ` +
-      `(${gaps.slice(0, 3).join(", ")}); the inventory is incomplete, not a clean scan.`,
+      `WARNING: integrity-coverage discovery is incomplete (${gaps.length} gap(s)): ` +
+      `${gaps.slice(0, 3).join(", ")}; the inventory is not a clean scan.`,
     path: rootPath,
     matrix: null,
   };
 }
+/** Matrices and directory levels the discovery walk will inspect. */
+const MAX_DISCOVERY_MATRICES = 32;
+const MAX_DISCOVERY_DEPTH = 5;
 
 /**
  * Discover integrity-coverage.json artifacts under a project tree and evaluate
  * each. Missing matrices are not findings — only present-but-failing matrices
  * refuse bankrupt (migration-safe).
+ *
+ * A directory that cannot be listed reaches `onUnreadableDirectory`; a walk
+ * that stopped at its file or depth cap reaches `onTruncated`. Both mean the
+ * inventory is incomplete, so a caller can say so instead of reporting a clean
+ * gate (AGENTS.md: a truncated scan must stay visible).
  */
 export function discoverAndLintIntegrityCoverage(
   directory: string,
-  options: { readonly onUnreadableDirectory?: (path: string) => void } = {},
+  options: {
+    readonly onUnreadableDirectory?: (path: string) => void;
+    readonly onTruncated?: (reason: string) => void;
+  } = {},
 ): IntegrityCoverageFileReport[] {
   const abs = resolve(directory);
   const out: IntegrityCoverageFileReport[] = [];
   const stack: { dir: string; depth: number }[] = [{ dir: abs, depth: 0 }];
   let files = 0;
-  while (stack.length && files < 32) {
+  while (stack.length && files < MAX_DISCOVERY_MATRICES) {
     const { dir, depth } = stack.pop()!;
-    if (depth > 5) continue;
+    if (depth > MAX_DISCOVERY_DEPTH) {
+      options.onTruncated?.(`depth limit (${MAX_DISCOVERY_DEPTH}) stopped the walk at ${dir}`);
+      continue;
+    }
+
     let entries: string[] = [];
     try {
       entries = readdirSync(dir);
@@ -404,6 +419,11 @@ export function discoverAndLintIntegrityCoverage(
         });
       }
     }
+  }
+  if (stack.length > 0 && files >= MAX_DISCOVERY_MATRICES) {
+    options.onTruncated?.(
+      `file limit (${MAX_DISCOVERY_MATRICES}) stopped the walk; ${stack.length} director(ies) were not inspected`,
+    );
   }
   return out;
 }

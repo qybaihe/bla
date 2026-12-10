@@ -600,6 +600,9 @@ export function scanPackagingGates(
     onUnreadableDirectory: (path) => {
       if (integrityCoverageGaps.length < 32) integrityCoverageGaps.push(path);
     },
+    onTruncated: (reason) => {
+      if (integrityCoverageGaps.length < 32) integrityCoverageGaps.push(reason);
+    },
   });
   if (integrityCoverageGaps.length > 0) {
     integrityCoverageReports.push(buildIntegrityCoverageGapReport(absDir, integrityCoverageGaps));
