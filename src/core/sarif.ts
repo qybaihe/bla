@@ -161,6 +161,88 @@ export function buildSarifReport(
     }
   }
 
+  // Honesty: a consumer reads an empty `results` array as "no findings". An
+  // audit that bounded its walk, could not read nested artifacts, or only
+  // partially parsed the target must not be projected as clean. Emit a
+  // run-visible warning so the incomplete coverage survives into the SARIF.
+  const auditIncomplete =
+    (audit.walkSkipped !== undefined &&
+      (audit.walkSkipped.directories > 0 ||
+        audit.walkSkipped.files > 0 ||
+        audit.walkSkipped.bytes > 0)) ||
+    (audit.unreadableFiles !== undefined && audit.unreadableFiles.length > 0) ||
+    audit.reaSimulation?.parseStatus === "partial";
+
+  if (auditIncomplete) {
+    const ruleId = "BLA-AUDIT-INCOMPLETE";
+    if (!rulesMap.has(ruleId)) {
+      rulesMap.set(ruleId, {
+        id: ruleId,
+        name: "IncompleteAudit",
+        shortDescription: {
+          text: "The audit did not examine the whole target, so its result set is not a clean verdict.",
+        },
+        defaultConfiguration: { level: "warning" },
+      });
+    }
+    const reasons: string[] = [];
+    if (audit.walkSkipped !== undefined) {
+      reasons.push(
+        `walk bounded (${audit.walkSkipped.directories} dir(s), ${audit.walkSkipped.files} file(s), ${audit.walkSkipped.bytes} byte(s) skipped)`,
+      );
+    }
+    if (audit.unreadableFiles !== undefined && audit.unreadableFiles.length > 0) {
+      reasons.push(`${audit.unreadableFiles.length} nested artifact(s) unreadable`);
+    }
+    if (audit.reaSimulation?.parseStatus === "partial") {
+      reasons.push("REA parse status: partial");
+    }
+    results.push({
+      ruleId,
+      level: "warning",
+      message: {
+        text: `Audit incomplete: ${sanitizeTerminalText(reasons.join("; "))}. Treat an empty finding list as not-fully-reviewed, not clean.`,
+      },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: sarifArtifactUri(audit.targetPath) },
+          },
+        },
+      ],
+    });
+  }
+
+  if (releaseExposure?.status === "partial") {
+    const ruleId = "BLA-RELEASE-INCOMPLETE";
+    if (!rulesMap.has(ruleId)) {
+      rulesMap.set(ruleId, {
+        id: ruleId,
+        name: "IncompleteReleaseExposure",
+        shortDescription: {
+          text: "The release source-map exposure scan did not finish, so its result set is not a clean verdict.",
+        },
+        defaultConfiguration: { level: "warning" },
+      });
+    }
+    const reasons = releaseExposure.limitations.map((l) => l.reason);
+    results.push({
+      ruleId,
+      level: "warning",
+      message: {
+        text: `Release exposure scan incomplete${reasons.length > 0 ? `: ${sanitizeTerminalText(reasons.join("; "))}` : "."} ` +
+          `${releaseExposure.filesInspected} file(s) inspected.`,
+      },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: sarifArtifactUri(audit.targetPath) },
+          },
+        },
+      ],
+    });
+  }
+
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
