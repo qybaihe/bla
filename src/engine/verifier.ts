@@ -270,6 +270,18 @@ function verifyBoundSidecarsOffline(
         pins.push(pin.toLowerCase());
         pinsByFile.set(relNode, pins);
       }
+      // A matrix that pins nothing justifies nothing: the artifact's own
+      // preamble is the only remaining evidence. Passing here would report
+      // sidecar verification (and keep its defenseScore credit) for a tree
+      // whose binding was stripped and whose matrix was emptied.
+      if (pinsByFile.size === 0) {
+        return {
+          applicable: true,
+          ok: false,
+          reason:
+            "integrity-coverage.json pins no files, so no sibling digest was verified; regenerate the matrix with a self-seal/sidecar-entangle run, or remove it so the artifact's own preamble is checked",
+        };
+      }
       for (const [relNode, pins] of pinsByFile) {
         const actual = sha256Hex(readBoundedSibling(coverage.dir, relNode));
         const badPin = pins.find((pin) => pin !== actual);
