@@ -160,6 +160,10 @@ describe("version and public-claim drift", () => {
     expect(read("website/index.html")).toContain(
       `${count} supported software`,
     );
+    // website/README.md carried a stale count ("all 19 supported artifact
+    // types") on a page that documents four defense pillars, not 19 formats.
+    expect(read("website/README.md")).toContain(`${count} supported artifact formats`);
+    expect(read("website/README.md")).not.toMatch(/all \d+ supported artifact types/);
   });
 
   it("keeps the documented MCP tool count and catalogue in step with the registry", () => {
