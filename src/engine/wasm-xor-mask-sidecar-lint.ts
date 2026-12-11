@@ -25,7 +25,8 @@ export const WASM_XOR_MASK_SIDECAR_SCHEMA = "bla-wasm-xor-mask-sidecar-lint/v1" 
 
 export type WasmXorMaskSidecarFindingId =
   | "wasm-xor-mask-sidecar"
-  | "wasm-xor-mask-entitlement-pack";
+  | "wasm-xor-mask-entitlement-pack"
+  | "wasm-xor-mask-discovery-truncated";
 
 export type WasmXorMaskSidecarSeverity = "warning" | "error";
 
@@ -406,25 +407,94 @@ export function wasmXorMaskSidecarRefuseMessage(
   return `BLA refused bankrupt/maximum protect of ${p}: WASM XOR-mask sidecar entitlement pack (${ids || "exposed"}). Pass allowWasmXorMaskSidecar / --allow-wasm-xor-mask-sidecar / allow_wasm_xor_mask_sidecar to override. Prefer key-dependent unmask and one-way commitments (red/blue round-6).`;
 }
 
-function walkWasmFiles(root: string): string[] {
-  return walkBounded(root, {
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+/**
+ * Discovery must stay honest about its own bounds. A file-count cap, a depth
+ * cap, an oversized module or an unreadable directory each mean the inventory
+ * is incomplete, and an empty finding list must not read as a clean scan.
+ */
+function walkWasmFiles(root: string, notes: string[]): string[] {
+  const walked = walkBounded(root, {
     maxDepth: MAX_WALK_DEPTH,
-    maxFiles: MAX_WASM_FILES,
+    maxFiles: MAX_WASM_FILES + 1,
     skipDirs: SKIP_DIR_NAMES,
-    maxFileBytes: MAX_SCAN_BYTES,
-    accept: (_full, name) => /\.wasm$/i.test(name),
+    skipHiddenDirs: true,
+    sortEntries: true,
+    onError: (path, error) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      noteOnce(
+        notes,
+        code === "EMAXDEPTH"
+          ? `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${path}`
+          : `cannot read ${path}: ${error.message}`,
+      );
+    },
+    accept: (full, name) => {
+      if (name.startsWith(".") || SKIP_DIR_NAMES.has(name)) return false;
+      if (!/\.wasm$/i.test(name)) return false;
+      try {
+        if (statSync(full).size > MAX_SCAN_BYTES) {
+          noteOnce(notes, `${name} is larger than ${MAX_SCAN_BYTES} bytes and was not linted`);
+          return false;
+        }
+      } catch (error) {
+        noteOnce(notes, `cannot stat ${full}: ${(error as Error).message}`);
+        return false;
+      }
+      return true;
+    },
   });
+  if (walked.length > MAX_WASM_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_WASM_FILES})`);
+    return walked.slice(0, MAX_WASM_FILES);
+  }
+  return walked;
+}
+
+function buildDiscoveryGapReport(
+  root: string,
+  notes: readonly string[],
+): WasmXorMaskSidecarReport {
+  return {
+    schema: WASM_XOR_MASK_SIDECAR_SCHEMA,
+    path: root,
+    sha256Prefix: "",
+    findings: [
+      {
+        id: "wasm-xor-mask-discovery-truncated",
+        severity: "warning",
+        summary:
+          `WASM XOR-mask sidecar discovery did not lint every .wasm candidate under ${root}; ` +
+          "the inventory is incomplete, so an empty result is not a clean scan.",
+        evidence: notes.join("; ").slice(0, 400),
+        offset: 0,
+        blobLen: 0,
+        maskLen: 0,
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      `WARNING: WASM XOR-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); ` +
+      "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
+  };
 }
 
 export function discoverAndLintWasmXorMaskSidecars(directory: string): WasmXorMaskSidecarReport[] {
   const abs = resolve(directory);
   const files: string[] = [];
+  const notes: string[] = [];
   if (existsSync(abs) && statSync(abs).isFile() && /\.wasm$/i.test(abs)) files.push(abs);
   else if (existsSync(abs) && statSync(abs).isDirectory()) {
     // Hardened output is decoys by design; lint what it was built from.
-    files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs)));
+    files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs, notes)));
   }
-  return files.map((f) => lintWasmXorMaskSidecarFile(f));
+  const reports = files.map((f) => lintWasmXorMaskSidecarFile(f));
+  if (notes.length > 0) reports.push(buildDiscoveryGapReport(abs, notes));
+  return reports;
 }
 
 /**
