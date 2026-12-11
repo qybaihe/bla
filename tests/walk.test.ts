@@ -116,5 +116,8 @@ describe("walkBounded read-error surfacing", () => {
     });
     expect(report.discoveryReadErrors?.some((e) => e.includes("EMAXDEPTH"))).toBe(true);
     expect(report.apply?.status).toBe("refused");
+    // The incomplete inventory has to reach the caller's action list too.
+    expect(report.nextSteps?.join("\n")).toMatch(/Discovery could not read/);
+    expect(report.nextSteps?.join("\n")).toMatch(/inventory may be incomplete/);
   });
 });
