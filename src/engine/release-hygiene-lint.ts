@@ -164,6 +164,15 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
       });
     }
     if (head.unreadable) unreadableFiles.push(name);
+    // The key header can sit past the head window (long comment block, PEM
+    // chain, or padding). Without this the file reads as clean, which is the
+    // same silent-truncation failure the .env branch above already refuses.
+    if (head.truncated) {
+      findings.push({
+        kind: "release-hygiene-scan-truncated",
+        summary: `Key file "${name}" is larger than 4096 bytes, so only its first 4096 bytes were scanned for a private-key header; a header past that window would go unreported`,
+      });
+    }
   }
 
   if (
@@ -201,7 +210,7 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     : unreadable
       ? `"${name}" exists in the shipping tree but could not be read, so its contents were not scanned; inspect it by hand before release.`
       : scanTruncated
-        ? `Dotenv file "${name}" exceeded the ${DOTENV_SCAN_MAX_BYTES}-byte scan window; inspect it by hand before release.`
+        ? `"${name}" was larger than the scan window, so only part of it was inspected; review it by hand before release.`
         : "No release-hygiene leaks detected.";
 
   return {
