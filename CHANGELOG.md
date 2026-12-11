@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.2] — 2026-12-11
+
+Claude Code plugin manifest validation fix, exclude-glob wildcard complexity cap, escaped and split literal detection in the plaintext-secret lint, bounded hydrate-dump and panel-derive file reads, honest WASM XOR-mask and integrity-coverage discovery cut-offs, and an odd per-entry additive mixer for encrypted string tables, integrating 7 verified community PRs (thanks @Jackzigen and @DeryFerd; 366 test files / 2,227 tests passing).
+
+### Security
+- **Exclude-glob segment wildcard cap (#533):** `globToRegExp` refuses a glob that chains more than three `*` wildcards inside one path segment (reported as a clean CLI error or MCP `isError` result), closing exponential regex backtracking from project-supplied `.blarc` / `--exclude` patterns while keeping common `*-*-*.min.js` shapes working.
+- **Escaped and split plaintext secrets (#534):** the plaintext-secret lint cooks `\uXXXX`, `\u{…}`, `\xNN`, octal and line-continuation escapes in the tolerant fallback scanner and joins literal-only `+` concatenations in the AST walker (bounded and O(N) over deep bundle chains), so secrets split across literals or hidden behind escapes are flagged instead of slipping past the classifier.
+- **Odd per-entry string-table mixer (#538):** `deriveDecoderMix` keeps the per-entry additive term `a` odd in `[19, 251]` (coprime to 256), so two encrypted string-table rows one keystream-length apart no longer share an identical byte-0 XOR pad every 64 rows.
+
+### Fixed
+- **Claude Code plugin manifest skill path (#532, fixes #531):** `.claude-plugin/plugin.json` declares `./.agents/skills/blind-llm-agents` (matching `marketplace.json` and `.codex-plugin/plugin.json`), so `claude plugin install bla@bla` passes Claude Code's manifest validation; a drift test pins `./`-rooted skill paths across all three manifests.
+- **Bounded `js-wasm-hydrate-dump` and `panel-derive` file reads (#535):** `lintJsWasmHydrateDumpFile` and `lintPanelDeriveAbiFile` check the 8 MiB read ceiling before reading and report an oversized target (`truncated: true`, surfaced in unified `bla lint` `findings` and `coverage`) instead of materialising a multi-GB bundle; non-regular targets are refused cleanly.
+- **WASM XOR-mask discovery cut-off reporting (#536):** `discoverAndLintWasmXorMaskSidecars` reports file-cap, depth-cap, oversized-module and unreadable-directory cut-offs (`wasm-xor-mask-discovery-truncated`, warning) instead of returning an empty finding list for an incomplete inventory, while excluding BLA's own registered hardened outputs.
+- **Integrity-coverage discovery cut-off reporting (#537):** `discoverAndLintIntegrityCoverage` reports file-cap and depth-cap cut-offs through `onTruncated` (surfaced in `bla lint` `coverage` and `findings` alongside unreadable directories), while skipping dependency, virtualenv, and `.bla-hardened/` tooling directories so ordinary source trees without matrices are not flagged.
+
 ## [3.10.1] — 2026-12-10
 
 SARIF incomplete-scan honesty, Python `str` octal-escape fidelity and f-string recursion bounds, `harden --apply` build-directory layout checks, fail-closed empty coverage-matrix verification, JS shield seed-identifier collision avoidance, and bounded lint/walk cut-off reporting, integrating 12 verified community PRs (thanks @DeryFerd; 363 test files / 2,200 tests passing).
