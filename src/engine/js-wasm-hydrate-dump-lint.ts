@@ -26,7 +26,8 @@ export type JsWasmHydrateDumpFindingId =
   | "js-wasm-memory-buffer-read"
   | "js-wasm-hydrate-call"
   | "js-wasm-param-layout-decode"
-  | "js-wasm-hydrate-param-dump";
+  | "js-wasm-hydrate-param-dump"
+  | "js-wasm-hydrate-dump-input-oversized";
 
 export type JsWasmHydrateDumpSeverity = "warning" | "error";
 
@@ -68,6 +69,12 @@ const SKIP_DIR_NAMES = new Set([
 
 const MAX_WALK_DEPTH = 6;
 const MAX_JS_FILES = 48;
+/**
+ * A file past this ceiling is not read at all: the gate must never materialise a
+ * multi-GB bundle just to lint an 800k-character window.
+ */
+const MAX_HYDRATE_DUMP_INPUT_BYTES = 8 * 1024 * 1024;
+
 const MAX_SCAN_CHARS = 800_000;
 
 /** Host reads WASM linear memory into a JS typed array / Buffer. */
@@ -253,10 +260,48 @@ export function lintJsWasmHydrateDumpSource(
   };
 }
 
+/**
+ * A file past the read ceiling was never inspected. The gate cannot clear it,
+ * so it says so instead of reading the whole file to lint its window.
+ */
+function buildOversizedInputReport(abs: string, bytes: number): JsWasmHydrateDumpReport {
+  return {
+    schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
+    path: abs,
+    sha256Prefix: "000000000000",
+    findings: [
+      {
+        id: "js-wasm-hydrate-dump-input-oversized",
+        severity: "warning",
+        summary:
+          `JS←WASM hydrate lint did not inspect ${abs}: it is ${bytes} bytes, past the ` +
+          `${MAX_HYDRATE_DUMP_INPUT_BYTES}-byte read ceiling, so no hydrate sink was examined.`,
+        evidence: `${bytes} bytes > ${MAX_HYDRATE_DUMP_INPUT_BYTES} bytes`,
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    hasMemoryBufferRead: false,
+    hasHydrateCall: false,
+    hasParamLayoutDecode: false,
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: js-wasm-hydrate-dump lint did not inspect this file (${bytes} bytes is past the ` +
+      `${MAX_HYDRATE_DUMP_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
+  };
+}
+
 export function lintJsWasmHydrateDumpFile(filePath: string): JsWasmHydrateDumpReport {
   const abs = resolve(filePath);
-  if (!existsSync(abs)) {
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
     throw new Error(`js-wasm-hydrate-dump target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`js-wasm-hydrate-dump target is not a regular file: ${abs}`);
+  }
+  if (stats.size > MAX_HYDRATE_DUMP_INPUT_BYTES) {
+    return buildOversizedInputReport(abs, stats.size);
   }
   return lintJsWasmHydrateDumpSource(readFileSync(abs, "utf8"), { path: abs });
 }

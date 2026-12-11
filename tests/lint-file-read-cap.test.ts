@@ -12,6 +12,14 @@ import {
   discoverAndLintPlaintextSecrets,
   lintPlaintextSecretsFile,
 } from "../src/engine/plaintext-secret-lint.js";
+import {
+  discoverAndLintJsWasmHydrateDump,
+  lintJsWasmHydrateDumpFile,
+} from "../src/engine/js-wasm-hydrate-dump-lint.js";
+import {
+  discoverAndLintPanelDerive,
+  lintPanelDeriveAbiFile,
+} from "../src/engine/panel-derive-abi-lint.js";
 import { handleMcpRequest } from "../src/mcp/server.js";
 
 /** Far past any sane read ceiling; sparse on disk, never materialised in memory. */
@@ -136,6 +144,53 @@ describe("lint file read ceilings", () => {
     try {
       expect(() => lintLaneIndependenceFile(dir)).toThrow(/not a regular file/);
       expect(() => lintPlaintextSecretsFile(dir)).toThrow(/not a regular file/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an oversized hydrate-dump target instead of reading it whole", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-hydrate-cap-"));
+    const big = sparseFile(dir, "hydrate.js", OVERSIZED_BYTES);
+    try {
+      const report = lintJsWasmHydrateDumpFile(big);
+      expect(report.findings.map((finding) => finding.id)).toContain(
+        "js-wasm-hydrate-dump-input-oversized",
+      );
+      expect(report.truncated).toBe(true);
+      expect(report.looksExposed).toBe(false);
+      expect(report.oneLineAdvice).toMatch(/did not inspect/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an oversized panel-derive target instead of reading it whole", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-panel-cap-"));
+    const big = sparseFile(dir, "panel.js", OVERSIZED_BYTES);
+    try {
+      const report = lintPanelDeriveAbiFile(big);
+      expect(report.findings.map((finding) => finding.id)).toContain(
+        "panel-derive-input-oversized",
+      );
+      expect(report.truncated).toBe(true);
+      expect(report.looksExposed).toBe(false);
+      expect(report.oneLineAdvice).toMatch(/did not inspect/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds hydrate-dump and panel-derive files reached through discovery too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-hydrate-panel-walk-cap-"));
+    sparseFile(dir, "gate.js", OVERSIZED_BYTES);
+    try {
+      expect(
+        discoverAndLintJsWasmHydrateDump(dir).flatMap((r) => r.findings.map((f) => f.id)),
+      ).toContain("js-wasm-hydrate-dump-input-oversized");
+      expect(
+        discoverAndLintPanelDerive(dir).flatMap((r) => r.findings.map((f) => f.id)),
+      ).toContain("panel-derive-input-oversized");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

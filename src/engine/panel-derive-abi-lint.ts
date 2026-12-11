@@ -32,7 +32,8 @@ export type PanelDeriveFindingId =
   | "stable-panel-derive-global"
   | "stable-local-derive"
   | "classic-fnv-prime-literal"
-  | "panel-token-sha-oracle";
+  | "panel-token-sha-oracle"
+  | "panel-derive-input-oversized";
 
 export type PanelDeriveSeverity = "warning" | "error";
 
@@ -244,10 +245,53 @@ export function lintPanelDeriveAbiSource(
   };
 }
 
+/**
+ * A file past this ceiling is not read at all: the gate must never materialise a
+ * multi-GB bundle just to lint a 500k-character window.
+ */
+const MAX_PANEL_INPUT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A file past the read ceiling was never inspected. The gate cannot clear it,
+ * so it says so instead of reading the whole file to lint its window.
+ */
+function buildOversizedInputReport(abs: string, bytes: number): PanelDeriveAbiReport {
+  return {
+    schema: PANEL_DERIVE_ABI_SCHEMA,
+    path: abs,
+    findings: [
+      {
+        id: "panel-derive-input-oversized",
+        severity: "warning",
+        summary:
+          `Panel-derive lint did not inspect ${abs}: it is ${bytes} bytes, past the ` +
+          `${MAX_PANEL_INPUT_BYTES}-byte read ceiling, so no derive oracle was examined.`,
+        evidence: `${bytes} bytes > ${MAX_PANEL_INPUT_BYTES} bytes`,
+      },
+    ],
+    looksExposed: false,
+    shouldRewriteOrRefuse: false,
+    shouldRefuseBankrupt: false,
+    oneLineAdvice:
+      `WARNING: panel-derive-abi lint did not inspect this file (${bytes} bytes is past the ` +
+      `${MAX_PANEL_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
+    stableSymbols: [],
+    localDeriveSymbols: [],
+    truncated: true,
+  };
+}
+
 export function lintPanelDeriveAbiFile(filePath: string): PanelDeriveAbiReport {
   const abs = resolve(filePath);
-  if (!existsSync(abs)) {
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
     throw new Error(`panel-derive-abi target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`panel-derive-abi target is not a regular file: ${abs}`);
+  }
+  if (stats.size > MAX_PANEL_INPUT_BYTES) {
+    return buildOversizedInputReport(abs, stats.size);
   }
   return lintPanelDeriveAbiSource(readFileSync(abs, "utf8"), { path: abs });
 }
