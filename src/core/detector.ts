@@ -207,11 +207,22 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   let header = Buffer.alloc(Math.min(MANAGED_HEADER_SCAN_BYTES, stats.size));
   let managedClrMetadata = false;
   if (header.length > 0) {
-    const fd = openSync(targetPath, "r");
+    let fd: number;
+    try {
+      fd = openSync(targetPath, "r");
+    } catch {
+      // The file passed the stat but cannot be opened (EACCES/EPERM, or it was
+      // removed in between). Report it as unclassified: discovery callers run
+      // this inside their walk and must not have one unreadable artifact abort
+      // the whole inventory.
+      return "unknown";
+    }
     try {
       const bytesRead = readSync(fd, header, 0, header.length, 0);
       header = header.subarray(0, bytesRead);
       managedClrMetadata = hasManagedClrMetadataInFile(fd, stats.size, header);
+    } catch {
+      return "unknown";
     } finally {
       closeSync(fd);
     }
