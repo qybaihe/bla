@@ -241,6 +241,12 @@ export interface ExtractedLiteral {
   readonly line?: number;
   /** Set when the value is a run inside a regular-expression literal. */
   readonly inRegex?: true;
+  /**
+   * Verbatim source slice the tolerant scanner read, before escape cooking. The
+   * "literal is no longer in the source" suppression compares this, because a
+   * cooked value (`\u0046LAG{…}` -> `FLAG{…}`) never appears verbatim.
+   */
+  readonly raw?: string;
 }
 
 interface LiteralExtraction {
@@ -253,16 +259,109 @@ interface LiteralExtraction {
   readonly exact: boolean;
 }
 
-/** Undo the handful of escapes the hand scanner can meet; mirrors the legacy behaviour. */
+/** The single-character escapes the hand scanner carried before escape cooking. */
+const SIMPLE_ESCAPES: Readonly<Record<string, string | undefined>> = {
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  "'": "'",
+  '"': '"',
+  "`": "`",
+  "\\": "\\",
+};
+
+/**
+ * Undo the escapes the hand scanner can meet, in one pass so an escaped
+ * backslash cannot be re-cooked by a later rule. `\uXXXX`, `\u{…}`, `\xNN` and
+ * octal escapes produce the character JavaScript produces; an unknown escape
+ * stays verbatim.
+ */
 function unescapeCommon(inner: string): string {
-  return inner
-    .replace(/\\n/g, "\n")
-    .replace(/\\r/g, "\r")
-    .replace(/\\t/g, "\t")
-    .replace(/\\'/g, "'")
-    .replace(/\\"/g, '"')
-    .replace(/\\`/g, "`")
-    .replace(/\\\\/g, "\\");
+  let out = "";
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const next = inner[i + 1];
+    if (next === undefined) {
+      out += ch;
+      break;
+    }
+    const simple = SIMPLE_ESCAPES[next];
+    if (simple !== undefined) {
+      out += simple;
+      i += 1;
+      continue;
+    }
+    if (next === "x" || next === "u") {
+      if (next === "u" && inner[i + 2] === "{") {
+        const close = inner.indexOf("}", i + 3);
+        const body = close < 0 ? "" : inner.slice(i + 3, close);
+        const cp = /^[0-9a-fA-F]{1,6}$/.test(body) ? parseInt(body, 16) : NaN;
+        if (Number.isFinite(cp) && cp <= 0x10ffff) {
+          out += String.fromCodePoint(cp);
+          i = close;
+          continue;
+        }
+      } else {
+        const len = next === "x" ? 2 : 4;
+        const hex = inner.slice(i + 2, i + 2 + len);
+        if (hex.length === len && /^[0-9a-fA-F]+$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 1 + len;
+          continue;
+        }
+      }
+      out += ch + next;
+      i += 1;
+      continue;
+    }
+    if (next >= "0" && next <= "7") {
+      let oct = next;
+      while (oct.length < 3 && inner[i + 1 + oct.length] !== undefined) {
+        const digit = inner[i + 1 + oct.length]!;
+        if (digit < "0" || digit > "7") break;
+        oct += digit;
+      }
+      out += String.fromCharCode(parseInt(oct, 8) & 0xff);
+      i += oct.length;
+      continue;
+    }
+    out += ch + next;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * The value `"FLAG" + "{" + …` actually carries at runtime. Returns null unless
+ * every operand of the `+` chain is a literal, so an expression operand cannot
+ * invent a joined value that the shipped file does not contain.
+ */
+function joinLiteralConcatenation(node: Record<string, unknown>): string | null {
+  const parts: string[] = [];
+  const collect = (current: unknown): boolean => {
+    if (typeof current !== "object" || current === null) return false;
+    const rec = current as Record<string, unknown>;
+    if (rec.type === "StringLiteral" && typeof rec.value === "string") {
+      parts.push(rec.value);
+      return true;
+    }
+    if (rec.type === "TemplateElement") {
+      const cooked = (rec.value as { cooked?: unknown } | undefined)?.cooked;
+      if (typeof cooked !== "string") return false;
+      parts.push(cooked);
+      return true;
+    }
+    if (rec.type === "BinaryExpression" && rec.operator === "+") {
+      return collect(rec.left) && collect(rec.right);
+    }
+    return false;
+  };
+  if (!collect(node) || parts.length < 2) return null;
+  return parts.join("");
 }
 
 const AST_PARSE_ATTEMPTS: ReadonlyArray<ReadonlyArray<"typescript" | "jsx">> = [
@@ -323,6 +422,13 @@ function extractLiteralsFromJsAst(source: string): ExtractedLiteral[] | null {
       case "StringLiteral":
         push(rec.value, rec);
         break;
+      case "BinaryExpression": {
+        if (rec.operator === "+") {
+          const joined = joinLiteralConcatenation(rec);
+          if (joined !== null) push(joined, rec);
+        }
+        break;
+      }
       case "DirectiveLiteral":
         // Babel keeps a directive's text raw; cook it like the scanner would.
         if (typeof rec.value === "string") push(unescapeCommon(rec.value), rec);
@@ -429,7 +535,8 @@ function scanStringLiterals(
           j += 1;
         }
         if (closed) {
-          out.push({ value: unescapeCommon(source.slice(i + 1, j)), line: startLine });
+          const inner = source.slice(i + 1, j);
+          out.push({ value: unescapeCommon(inner), raw: inner, line: startLine });
           i = j + 1;
           lastSignificant = c;
           tail = "";
@@ -501,7 +608,7 @@ function scanStringLiterals(
     let chunk = "";
     let chunkLine = line;
     const flush = (): void => {
-      if (chunk.length > 0) out.push({ value: unescapeCommon(chunk), line: chunkLine });
+      if (chunk.length > 0) out.push({ value: unescapeCommon(chunk), raw: chunk, line: chunkLine });
       chunk = "";
     };
     while (i < n) {
@@ -571,6 +678,7 @@ function extractLiteralsFromHtml(source: string): ExtractedLiteral[] {
     for (const lit of scriptLiterals) {
       out.push({
         value: lit.value,
+        ...(lit.raw !== undefined ? { raw: lit.raw } : {}),
         ...(lit.line !== undefined ? { line: bodyLine + lit.line - 1 } : {}),
       });
     }
@@ -578,7 +686,7 @@ function extractLiteralsFromHtml(source: string): ExtractedLiteral[] {
   markup += source.slice(cursor);
   for (const match of markup.matchAll(HTML_ATTRIBUTE_VALUE_RE)) {
     const value = match[1] ?? match[2] ?? "";
-    out.push({ value, line: lineOfOffset(markup, match.index ?? 0) });
+    out.push({ value, raw: value, line: lineOfOffset(markup, match.index ?? 0) });
   }
   return out;
 }
@@ -624,23 +732,29 @@ function escapeForSourceSearch(literal: string): string {
 /**
  * True when a literal already lives inside the XOR encrypt-strings table
  * (opaque payload / index calls) — do not re-flag.
+ *
+ * `raw` is the verbatim source slice the tolerant scanner read. A cooked value
+ * (`\u0046LAG{…}` -> `FLAG{…}`) never appears verbatim, so suppression must
+ * compare the raw spelling too, or cooking an escape would hide the secret.
  */
-export function looksAlreadyEncrypted(source: string, literal: string): boolean {
+export function looksAlreadyEncrypted(source: string, literal: string, raw?: string): boolean {
+  const presentInSource =
+    source.includes(literal) ||
+    source.includes(escapeForSourceSearch(literal)) ||
+    (raw !== undefined && raw.length > 0 && source.includes(raw));
   if (source.includes("_blaS(") && source.includes("_blaT")) {
     // After encrypt, cleartext literal should be absent from source.
-    if (!source.includes(JSON.stringify(literal)) && !source.includes(`'${literal}'`) && !source.includes(`"${literal}"`)) {
+    if (
+      !presentInSource &&
+      !source.includes(JSON.stringify(literal)) &&
+      !source.includes(`'${literal}'`) &&
+      !source.includes(`"${literal}"`)
+    ) {
       return true;
     }
   }
   // Combinatorial AST leaves chunks but not the full literal as one piece ≥8.
-  // The literal was unescaped on extraction, so also accept its escaped
-  // spelling — otherwise a secret written with one escape sequence would be
-  // treated as "absent from source" and silently skipped.
-  if (
-    literal.length >= 8 &&
-    !source.includes(literal) &&
-    !source.includes(escapeForSourceSearch(literal))
-  ) {
+  if (literal.length >= 8 && !presentInSource) {
     return true;
   }
   return false;
@@ -752,10 +866,10 @@ export function lintPlaintextSecretsSource(
       literal: "",
     });
   }
-  for (const { value: lit, line, inRegex } of extraction.literals) {
+  for (const { value: lit, raw, line, inRegex } of extraction.literals) {
     // A parsed literal is verbatim cleartext in the file; the "no longer in the
     // source" suppression only makes sense for the tolerant scanner's guesses.
-    if (!extraction.exact && looksAlreadyEncrypted(truncated, lit)) continue;
+    if (!extraction.exact && looksAlreadyEncrypted(truncated, lit, raw)) continue;
     const id = classifySensitiveLiteral(lit);
     if (!id) continue;
     const key = `${id}:${lit}`;
