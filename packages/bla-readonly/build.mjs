@@ -32,4 +32,6 @@ if (/\b(?:createPrivateKey|generateKeyPairSync|cryptoSign|signManifestPayload|re
 }
 mkdirSync(new URL('dist/', import.meta.url), { recursive: true });
 writeFileSync(outputFiles[0].path, outputFiles[0].contents);
-chmodSync(outputFiles[0].path, 0o755);
+// Windows has no executable bit and npm writes the .cmd shim, so the correct
+// behaviour there is to do nothing (same rule as scripts/make-executable.mjs).
+if (process.platform !== 'win32') chmodSync(outputFiles[0].path, 0o755);
