@@ -1920,6 +1920,12 @@ const HIGH_RISK_FILENAME_RE =
 export function sanitizeAgentText(value: string, maxChars = 240): string {
   return value
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    // Invisible marks carry no visible width but reorder or hide the rendered
+    // line (bidi overrides/isolates, zero-width space/non-joiner, LRM/RLM/ALM,
+    // soft hyphen, BOM, Mongolian vowel separator), so a crafted name could
+    // bury a directive in the sentence you are reading. Same set the terminal
+    // formatter strips; U+200D is kept because it is structural in emoji.
+    .replace(/[\u00ad\u061c\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxChars);
