@@ -97,6 +97,42 @@ describe("bla lint SARIF 2.1.0 output", () => {
     expect(rule?.defaultConfiguration.level).toBe("error");
   });
 
+  it("keeps a non-refusing gate warning at warning level instead of demoting it to note", () => {
+    // A cut-off report never refuses, but it is not informational either: a
+    // code-scanning reader must still see it.
+    const reporting = (relativePath: string): PackagingGateFinding => ({
+      gate: "js-aes-unwrap",
+      path: relativePath,
+      relativePath,
+      shouldRefuseBankrupt: false,
+      oneLineAdvice: "advice",
+      findingCount: 1,
+      evidence: [{ id: "js-aes-walk-truncated", severity: "warning", detail: "60 files" }],
+    });
+    const report = {
+      schema: "bla-packaging-gates/v1",
+      directory: ".",
+      intensity: "bankrupt",
+      findings: [reporting("a.js")],
+      blocking: [],
+      remediationPlan: [],
+      shouldRefuseBankrupt: false,
+      gateCounts: { "js-aes-unwrap": 1 },
+      coverage: [],
+      oneLineAdvice: "advice",
+      honestyNote: "",
+      details: {} as PackagingGatesReport["details"],
+    } as unknown as PackagingGatesReport;
+
+    const sarif = buildPackagingGatesSarif(report);
+
+    expect(sarif.runs[0].results[0]!.level).toBe("warning");
+    const rule = sarif.runs[0].tool.driver.rules.find(
+      (r) => r.id === "BLA-LINT-JS-AES-UNWRAP",
+    );
+    expect(rule?.defaultConfiguration.level).toBe("warning");
+  });
+
   it("emits SARIF from `bla lint --sarif`", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-lint-sarif-cli-"));
     try {

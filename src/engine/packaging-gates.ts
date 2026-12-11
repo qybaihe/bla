@@ -1218,16 +1218,20 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
 
   for (const f of report.findings) {
     const ruleId = `BLA-LINT-${f.gate.toUpperCase().replace(/[^A-Z0-9]+/g, "-")}`;
+    // A non-refusing finding is not automatically informational: cut-off and
+    // oversized-input warnings must stay visible to a code-scanning reader.
     const level: "error" | "warning" | "note" = f.shouldRefuseBankrupt
       ? "error"
-      : "note";
+      : (f.evidence ?? []).some((e) => e.severity === "warning")
+        ? "warning"
+        : "note";
     const existingRule = rulesMap.get(ruleId);
     if (!existingRule) {
       rulesMap.set(ruleId, {
         id: ruleId,
         name: `PackagingGate_${f.gate}`,
         shortDescription: {
-          text: `BLA packaging gate '${f.gate}' (${f.shouldRefuseBankrupt ? "bankrupt refusal" : "informational"})`,
+          text: `BLA packaging gate '${f.gate}' (${f.shouldRefuseBankrupt ? "bankrupt refusal" : level === "warning" ? "warning" : "informational"})`,
         },
         defaultConfiguration: { level },
       });
