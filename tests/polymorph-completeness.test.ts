@@ -20,6 +20,13 @@ it("cannot pass an equality gate based on only the inspected prefix", () => {
   expect(result.truncated).toBe(true); expect(result.reproducible).toBe(false); expect(result.status).toBe("error");
   expect(result.pairedFileCount).toBe(1);
 });
+it("cannot certify two trees with nothing comparable in common", () => {
+  const { a, b } = fixture();
+  const result = comparePolymorphArtifacts({ dirA: a, dirB: b, expect: "same" });
+  expect(result.pairedFileCount).toBe(0);
+  expect(result.reproducible).toBe(false);
+  expect(result.status).toBe("fail");
+});
 it("surfaces depth cutoffs instead of declaring two unseen subtrees reproducible", () => {
   const { a, b } = fixture();
   for (const dir of [a,b]) { const deep = join(dir, ...Array.from({length:9}, (_,i) => `d${i}`)); mkdirSync(deep, {recursive:true}); writeFileSync(join(deep, "entry.js"), "export const x = 1;"); }

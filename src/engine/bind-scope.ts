@@ -461,6 +461,23 @@ function adviceFor(reasons: readonly BindScopeRefuseReason[]): string {
   return `ERROR: bind-scope refused (${reasons.join(", ")}).`;
 }
 
+/**
+ * Whether an entry actually runs the generated bind-scope check.
+ *
+ * The marker string alone is not evidence: a stray comment or a string literal
+ * containing {@link BIND_SCOPE_RUNTIME_MARKER} satisfied the substring test and
+ * the report then claimed a runtime check that never ran. The emitted snippet is
+ * a known shape (see {@link buildBindScopeRuntimeSnippet}), and
+ * `injectRuntimeIntoEntry` already recognises exactly that shape for
+ * replacement, so the lint requires the IIFE opener and its `})();` closer.
+ */
+function entryRunsBindScopeCheck(source: string): boolean {
+  const opener = "(function " + BIND_SCOPE_RUNTIME_MARKER + "(){";
+  const start = source.indexOf(opener);
+  if (start < 0) return false;
+  return source.indexOf("})();", start + opener.length) >= 0;
+}
+
 export function lintBindScopeFile(
   contractPath: string,
   entryPath?: string,
@@ -503,7 +520,7 @@ export function lintBindScopeFile(
       reasons.push("oversized-entry");
     } else {
       const src = readFileSync(entryPath, "utf8");
-      runtimeCheckPresent = src.includes(BIND_SCOPE_RUNTIME_MARKER);
+      runtimeCheckPresent = entryRunsBindScopeCheck(src);
       if (!runtimeCheckPresent) {
         reasons.push("missing-runtime-check");
       }
@@ -675,18 +692,18 @@ export function applyBindScope(
     writeFileAtomicSync(entryOut, rewritten, "utf8");
   }
 
+  const runtimeCheckInRewrite = entryRunsBindScopeCheck(rewritten);
+
   // Dry-run synthesizes lint against the in-memory rewrite (no disk read).
   const finalLint: BindScopeLintReport = options.dryRun
     ? {
         schema: BIND_SCOPE_SCHEMA,
         path: contractPath,
-        ok: rewritten.includes(BIND_SCOPE_RUNTIME_MARKER),
-        shouldRefuseBankrupt: !rewritten.includes(BIND_SCOPE_RUNTIME_MARKER),
-        reasons: rewritten.includes(BIND_SCOPE_RUNTIME_MARKER)
-          ? []
-          : ["missing-runtime-check"],
+        ok: runtimeCheckInRewrite,
+        shouldRefuseBankrupt: !runtimeCheckInRewrite,
+        reasons: runtimeCheckInRewrite ? [] : ["missing-runtime-check"],
         contract: validated.contract,
-        runtimeCheckPresent: rewritten.includes(BIND_SCOPE_RUNTIME_MARKER),
+        runtimeCheckPresent: runtimeCheckInRewrite,
         oneLineAdvice: "Dry-run: bind-scope would write public contract + runtime check.",
         honestyNote: HONESTY,
       }
@@ -699,7 +716,7 @@ export function applyBindScope(
     contractPath,
     entryPath: entryOut,
     written: !options.dryRun,
-    runtimeInjected: rewritten.includes(BIND_SCOPE_RUNTIME_MARKER),
+    runtimeInjected: runtimeCheckInRewrite,
     lint: finalLint,
     honestyNote: HONESTY,
   };

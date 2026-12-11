@@ -12,7 +12,7 @@ Official website and interactive Counter-REA defense labs for **[BLA: Blind LLM 
   - **Instant Bilingual Switcher (`English` / `简体中文`)** & **Dark / Light Theme Switcher**.
 - `/get-started/` ([`get-started/index.html`](./get-started/index.html)): Step-by-step agent registration, stage-by-stage natural-language prompts, CLI reference, and Vite/Webpack/Rollup/esbuild bundler integration.
 - `/showcase/` ([`showcase/index.html`](./showcase/index.html)): 16-target Counter-REA benchmark suite and deep-dive case studies (Notion Electron IPC, DX-Ball Sound-Pan, Native ELF64 / SQLite3 / Safetensors).
-- `/guides/` ([`guides/index.html`](./guides/index.html)): Format-by-format defense workflows across all 19 supported artifact types.
+- `/guides/` ([`guides/index.html`](./guides/index.html)): Defense architecture behind BLA's 26 supported artifact formats — resource-budget guards, evidence decoys, the one-command workflow, and runtime/integrity binding.
 - `/faq/` ([`faq/index.html`](./faq/index.html)): Frequently asked questions and troubleshooting (`bla doctor`, `bla update`).
 - `/enterprise/` ([`enterprise/index.html`](./enterprise/index.html)): Enterprise hardening engagement — assess, custom harden, verify; public contact `qybaihe@gmail.com`; pricing confirmed by email.
 

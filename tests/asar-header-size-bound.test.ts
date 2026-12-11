@@ -33,4 +33,14 @@ describe("asar header JSON size ceiling", () => {
 
     expect(unpackAsarBuffer(packed).map((f) => f.relativePath)).toContain("index.js");
   });
+
+  it("refuses to pack an archive whose own header would exceed the ceiling", () => {
+    // The reader rejects a header above the ceiling, so the writer must not emit
+    // one: a single large path segment is enough to cross it.
+    const hugeName = "a".repeat(MAX_HEADER_JSON + 16);
+
+    expect(() =>
+      packAsarBuffer([{ relativePath: hugeName, content: Buffer.from("x") }]),
+    ).toThrow(/header JSON/i);
+  });
 });

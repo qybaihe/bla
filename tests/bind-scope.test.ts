@@ -127,6 +127,34 @@ describe("bind-scope (Direction-4 honest code lock)", () => {
     expect(gates.shouldRefuseBankrupt).toBe(true);
   });
 
+  it("refuses a marker that is only text, and accepts the generated check", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-bind-spoof-"));
+    const contract = join(dir, "bind-scope.json");
+    const entry = join(dir, "license.cjs");
+    writeFileSync(
+      contract,
+      JSON.stringify(buildBindScopeContract({ domains: ["a.example"] }), null, 2),
+    );
+
+    // The marker inside a comment is not a runtime check.
+    writeFileSync(entry, `// ${BIND_SCOPE_RUNTIME_MARKER}: nothing executes here\n${ENTRY}`);
+    const commented = lintBindScopeFile(contract, entry);
+    expect(commented.runtimeCheckPresent).toBe(false);
+    expect(commented.reasons).toContain("missing-runtime-check");
+    expect(commented.shouldRefuseBankrupt).toBe(true);
+
+    // Neither is the marker inside a string literal.
+    writeFileSync(entry, `const NOTE = "${BIND_SCOPE_RUNTIME_MARKER}";\n${ENTRY}`);
+    expect(lintBindScopeFile(contract, entry).runtimeCheckPresent).toBe(false);
+
+    // The generated snippet still satisfies the gate (apply and dry-run agree).
+    writeFileSync(entry, ENTRY);
+    const applied = applyBindScope({ directory: dir, domains: ["a.example"], dryRun: true });
+    expect(applied.runtimeInjected).toBe(true);
+    expect(applied.lint.runtimeCheckPresent).toBe(true);
+    expect(applied.lint.ok).toBe(true);
+  });
+
   it("MCP bla_bind_scope dry_run writes nothing; apply then lint passes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-bind-mcp-"));
     writeFileSync(join(dir, "license.cjs"), ENTRY);
