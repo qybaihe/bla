@@ -28,15 +28,17 @@ describe("release-hygiene PEM scan window", () => {
     const kinds = report.findings.map((f) => f.kind);
 
     expect(kinds).toContain("release-hygiene-scan-truncated");
+    expect(report.shouldRefuseBankrupt).toBe(false);
   });
 
-  it("still reports a private key inside the head window", () => {
+  it("still reports a private key inside the head window without a truncation finding", () => {
     const dir = tempDir();
     const file = join(dir, "server.pem");
     writeFileSync(file, "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n", "utf8");
 
     const report = lintReleaseHygieneFile(file);
     expect(report.findings.map((f) => f.kind)).toContain("leaked-private-key");
+    expect(report.findings.map((f) => f.kind)).not.toContain("release-hygiene-scan-truncated");
     expect(report.shouldRefuseBankrupt).toBe(true);
   });
 });
