@@ -396,7 +396,16 @@ export function comparePolymorphArtifacts(
 
   const baseDrift = aggregateDrift(files);
   const driftScore = Math.min(1, baseDrift * 0.85 + unpairedPenalty * 0.15);
-  const reproducible = !truncated && driftScore < sameThreshold && onlyInA.length === 0 && onlyInB.length === 0;
+  // An equality gate over zero compared files certifies nothing: `aggregateDrift([])`
+  // is 0, which is indistinguishable from a real byte-identical pair. Require at
+  // least one paired file before either build may be called reproducible.
+  const comparable = files.length > 0;
+  const reproducible =
+    comparable &&
+    !truncated &&
+    driftScore < sameThreshold &&
+    onlyInA.length === 0 &&
+    onlyInB.length === 0;
   const polymorphic = !truncated && driftScore >= differentThreshold;
 
   let status: PolymorphReport["status"] = "ok";
