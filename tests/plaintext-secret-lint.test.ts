@@ -286,4 +286,51 @@ describe("plaintext-secret lint (escaped and split literals)", () => {
     );
     expect(report.findings).toEqual([]);
   });
+
+  it("keeps long generated `+` chains linear and still flags a split secret beside them", () => {
+    const chunks = Array.from({ length: 2000 }, (_, i) => JSON.stringify(`chunk_${i}_`));
+    const source = [
+      `const bundle = ${chunks.join(" + ")};`,
+      `const mixed = (${chunks.slice(0, 200).join(" + ")}) + dynamic + "tail";`,
+      'const flag = "FLAG{" + "deep_bundle_value}";',
+    ].join("\n");
+    const started = Date.now();
+    const report = lintPlaintextSecretsSource(source, { path: "bundle.js" });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(report.findings.map((f) => f.literal)).toContain("FLAG{deep_bundle_value}");
+  }, 5000);
+
+  it("cooks octal escapes with JavaScript's 0-3 / 4-7 digit rule", () => {
+    // \106 (first digit 0-3) is three digits = "F"; \700 (first digit 4-7) is
+    // two digits + "0" = "80", not "\u00c0" via & 0xff.
+    const jsValue = Function('return "7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e\\700"')() as string;
+    expect(jsValue).toBe("7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e80");
+    const report = lintPlaintextSecretsSource(
+      [
+        'const flag = "\\106LAG{bla_octal_value}";',
+        'const digest = "7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e\\700";',
+        "function broken() {",
+      ].join("\n"),
+      { path: "octal.js" },
+    );
+    const literals = report.findings.map((f) => f.literal);
+    expect(literals).toContain("FLAG{bla_octal_value}");
+    expect(literals).toContain("7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e80");
+  });
+
+  it("cooks line continuations instead of leaving a backslash inside the value", () => {
+    const lfToken = "kQmZxvBnLtRyUwEaHpGdCsJf";
+    const crlfToken = "ZpQwErTyUiOpAsDfGhJkLmNb";
+    const report = lintPlaintextSecretsSource(
+      [
+        'const a = "kQmZxvBnLtRy\\\nUwEaHpGdCsJf";',
+        'const b = "ZpQwErTyUiOp\\\r\nAsDfGhJkLmNb";',
+        "function broken() {",
+      ].join("\n"),
+      { path: "continuation.js" },
+    );
+    const literals = report.findings.map((f) => f.literal);
+    expect(literals).toContain(lfToken);
+    expect(literals).toContain(crlfToken);
+  });
 });

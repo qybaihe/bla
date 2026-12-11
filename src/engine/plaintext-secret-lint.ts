@@ -264,6 +264,9 @@ const SIMPLE_ESCAPES: Readonly<Record<string, string | undefined>> = {
   n: "\n",
   r: "\r",
   t: "\t",
+  b: "\b",
+  f: "\f",
+  v: "\v",
   "'": "'",
   '"': '"',
   "`": "`",
@@ -272,9 +275,9 @@ const SIMPLE_ESCAPES: Readonly<Record<string, string | undefined>> = {
 
 /**
  * Undo the escapes the hand scanner can meet, in one pass so an escaped
- * backslash cannot be re-cooked by a later rule. `\uXXXX`, `\u{…}`, `\xNN` and
- * octal escapes produce the character JavaScript produces; an unknown escape
- * stays verbatim.
+ * backslash cannot be re-cooked by a later rule. `\uXXXX`, `\u{…}`, `\xNN`,
+ * octal escapes and line continuations produce the characters JavaScript
+ * produces; an unknown escape stays verbatim.
  */
 function unescapeCommon(inner: string): string {
   let out = "";
@@ -288,6 +291,11 @@ function unescapeCommon(inner: string): string {
     if (next === undefined) {
       out += ch;
       break;
+    }
+    if (next === "\n" || next === "\r" || next === "\u2028" || next === "\u2029") {
+      // Line continuation: a backslash-newline pair inside a literal cooks to "".
+      i += next === "\r" && inner[i + 2] === "\n" ? 2 : 1;
+      continue;
     }
     const simple = SIMPLE_ESCAPES[next];
     if (simple !== undefined) {
@@ -319,13 +327,16 @@ function unescapeCommon(inner: string): string {
       continue;
     }
     if (next >= "0" && next <= "7") {
+      // LegacyOctalEscapeSequence takes three digits only when the first is
+      // 0-3; with 4-7 it stops at two (`"\400"` is `"\40" + "0"`, not `"\0"`).
+      const maxDigits = next <= "3" ? 3 : 2;
       let oct = next;
-      while (oct.length < 3 && inner[i + 1 + oct.length] !== undefined) {
-        const digit = inner[i + 1 + oct.length]!;
-        if (digit < "0" || digit > "7") break;
+      while (oct.length < maxDigits) {
+        const digit = inner[i + 1 + oct.length];
+        if (digit === undefined || digit < "0" || digit > "7") break;
         oct += digit;
       }
-      out += String.fromCharCode(parseInt(oct, 8) & 0xff);
+      out += String.fromCharCode(parseInt(oct, 8));
       i += oct.length;
       continue;
     }
@@ -336,32 +347,131 @@ function unescapeCommon(inner: string): string {
 }
 
 /**
- * The value `"FLAG" + "{" + …` actually carries at runtime. Returns null unless
- * every operand of the `+` chain is a literal, so an expression operand cannot
- * invent a joined value that the shipped file does not contain.
+ * Generated bundles concatenate thousands of string chunks; cap one joined
+ * literal well past any secret `bla_encrypt_strings` encodes (4,096 chars) and
+ * keep the collector iterative so a left-leaning chain cannot overflow the stack.
  */
-function joinLiteralConcatenation(node: Record<string, unknown>): string | null {
-  const parts: string[] = [];
-  const collect = (current: unknown): boolean => {
-    if (typeof current !== "object" || current === null) return false;
-    const rec = current as Record<string, unknown>;
-    if (rec.type === "StringLiteral" && typeof rec.value === "string") {
-      parts.push(rec.value);
-      return true;
+const MAX_CONCAT_CHARS = 8192;
+const MAX_CONCAT_OPERANDS = 2048;
+
+interface ConcatBounds {
+  readonly chars: number;
+  readonly operands: number;
+}
+
+function literalOperandText(node: Record<string, unknown>): string | null {
+  if (node.type === "StringLiteral" && typeof node.value === "string") return node.value;
+  if (node.type === "TemplateElement") {
+    const cooked = (node.value as { cooked?: unknown } | undefined)?.cooked;
+    return typeof cooked === "string" ? cooked : null;
+  }
+  if (
+    node.type === "TemplateLiteral" &&
+    Array.isArray(node.expressions) &&
+    node.expressions.length === 0 &&
+    Array.isArray(node.quasis)
+  ) {
+    let text = "";
+    for (const quasi of node.quasis) {
+      const cooked = (quasi as { value?: { cooked?: unknown } } | null)?.value?.cooked;
+      if (typeof cooked !== "string") return null;
+      text += cooked;
     }
-    if (rec.type === "TemplateElement") {
-      const cooked = (rec.value as { cooked?: unknown } | undefined)?.cooked;
-      if (typeof cooked !== "string") return false;
-      parts.push(cooked);
-      return true;
+    return text;
+  }
+  return null;
+}
+
+/**
+ * Size of a literal-only `+` subtree, or null when an operand is an expression
+ * or the subtree exceeds the join budget. Memoized bottom-up so each `+` node
+ * in the file is measured once, even inside a mixed expression chain.
+ */
+function concatSubtreeBounds(
+  root: Record<string, unknown>,
+  memo: Map<object, ConcatBounds | null>,
+): ConcatBounds | null {
+  const local = new Map<object, ConcatBounds | null>();
+  const read = (child: unknown): ConcatBounds | null | undefined => {
+    if (typeof child !== "object" || child === null) return null;
+    return local.has(child) ? local.get(child) : memo.get(child) ?? null;
+  };
+  const frames: Array<{ node: Record<string, unknown>; expanded: boolean }> = [
+    { node: root, expanded: false },
+  ];
+  while (frames.length > 0) {
+    const frame = frames.pop()!;
+    const current = frame.node;
+    if (memo.has(current)) {
+      local.set(current, memo.get(current)!);
+      continue;
+    }
+    const text = literalOperandText(current);
+    if (text !== null) {
+      local.set(current, { chars: text.length, operands: 1 });
+      continue;
+    }
+    if (current.type !== "BinaryExpression" || current.operator !== "+") {
+      local.set(current, null);
+      continue;
+    }
+    if (!frame.expanded) {
+      frames.push({ node: current, expanded: true });
+      if (typeof current.right === "object" && current.right !== null) {
+        frames.push({ node: current.right as Record<string, unknown>, expanded: false });
+      }
+      if (typeof current.left === "object" && current.left !== null) {
+        frames.push({ node: current.left as Record<string, unknown>, expanded: false });
+      }
+      continue;
+    }
+    const left = read(current.left);
+    const right = read(current.right);
+    const chars = (left?.chars ?? 0) + (right?.chars ?? 0);
+    const operands = (left?.operands ?? 0) + (right?.operands ?? 0);
+    const bounds =
+      left != null && right != null && chars <= MAX_CONCAT_CHARS && operands <= MAX_CONCAT_OPERANDS
+        ? { chars, operands }
+        : null;
+    local.set(current, bounds);
+    memo.set(current, bounds);
+  }
+  return local.get(root) ?? memo.get(root) ?? null;
+}
+
+/**
+ * The value `"FLAG" + "{" + …` actually carries at runtime. Returns null unless
+ * every operand of the `+` chain is a literal within the join budget, so an
+ * expression operand cannot invent a joined value that the shipped file does
+ * not contain. Consumed `+` nodes are recorded in `joinedNodes` so the outer
+ * walk joins each literal-only subtree only at its highest `+` node (O(N) over
+ * the file, not O(N^2) over every suffix of a left-leaning chain).
+ */
+function joinLiteralConcatenation(
+  node: Record<string, unknown>,
+  memo: Map<object, ConcatBounds | null>,
+  joinedNodes: Set<object>,
+): string | null {
+  if (concatSubtreeBounds(node, memo) === null) return null;
+  const parts: string[] = [];
+  const pending: unknown[] = [node];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (typeof current !== "object" || current === null) return null;
+    const rec = current as Record<string, unknown>;
+    const text = literalOperandText(rec);
+    if (text !== null) {
+      parts.push(text);
+      continue;
     }
     if (rec.type === "BinaryExpression" && rec.operator === "+") {
-      return collect(rec.left) && collect(rec.right);
+      joinedNodes.add(rec);
+      pending.push(rec.right, rec.left);
+      continue;
     }
-    return false;
-  };
-  if (!collect(node) || parts.length < 2) return null;
-  return parts.join("");
+    return null;
+  }
+  return parts.length < 2 ? null : parts.join("");
 }
 
 const AST_PARSE_ATTEMPTS: ReadonlyArray<ReadonlyArray<"typescript" | "jsx">> = [
@@ -409,6 +519,8 @@ function extractLiteralsFromJsAst(source: string): ExtractedLiteral[] | null {
     });
   };
   // Iterative walk: bundled code nests far deeper than the JS stack allows.
+  const concatMemo = new Map<object, ConcatBounds | null>();
+  const joinedConcatNodes = new Set<object>();
   const stack: unknown[] = [program];
   while (stack.length > 0) {
     const node = stack.pop();
@@ -423,8 +535,8 @@ function extractLiteralsFromJsAst(source: string): ExtractedLiteral[] | null {
         push(rec.value, rec);
         break;
       case "BinaryExpression": {
-        if (rec.operator === "+") {
-          const joined = joinLiteralConcatenation(rec);
+        if (rec.operator === "+" && !joinedConcatNodes.has(rec)) {
+          const joined = joinLiteralConcatenation(rec, concatMemo, joinedConcatNodes);
           if (joined !== null) push(joined, rec);
         }
         break;
@@ -523,11 +635,17 @@ function scanStringLiterals(
         while (j < n) {
           const d = source[j]!;
           if (d === "\\") {
-            j += 2;
+            if (source[j + 1] === "\r" && source[j + 2] === "\n") {
+              line += 1;
+              j += 3;
+            } else {
+              if (source[j + 1] === "\n" || source[j + 1] === "\r") line += 1;
+              j += 2;
+            }
             continue;
           }
           // An unescaped newline means this quote was prose (don't), not a string.
-          if (d === "\n") break;
+          if (d === "\n" || d === "\r") break;
           if (d === c) {
             closed = true;
             break;
