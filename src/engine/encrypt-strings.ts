@@ -196,9 +196,13 @@ export function xorDecodeBytes(bytes: readonly number[], keystream: Buffer): str
 }
 
 /**
- * Derive a per-entry keystream slice from the master keystream so two table
- * rows never share an identical byte-0 XOR pad (eliminating many-time-pad
- * cross-row plaintext recovery when a benign SQL/URL row is known).
+ * Derive a per-entry keystream slice from the master keystream so a table row
+ * does not repeat the byte-0 XOR pad of a row one keystream-length earlier
+ * (eliminating many-time-pad cross-row plaintext recovery when a benign SQL/URL
+ * row is known). Both keystream lookups repeat with the keystream length, so only
+ * the additive `i * a` term separates such rows: an odd `a` keeps it non-zero for
+ * every distance below 256 rows, so a pad can only repeat across that 256-row
+ * wrap.
  */
 export function deriveEntryKeystream(
   keystream: Buffer,

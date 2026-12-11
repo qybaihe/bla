@@ -68,7 +68,10 @@ export function deriveDecoderMix(prng: SeededPrng): DecoderMix {
   const mix = prng.derive("string.encrypt.mix");
   const s1 = mix.nextInt(5, 124) * 2 + 1; // odd in [11, 249]
   const s2 = mix.nextInt(1, 48) * 2 + 1; // odd in [3, 97]
-  const a = mix.nextInt(17, 251);
+  // The row index only stays distinct through `i * a` modulo 256, so `a` must be
+  // odd: with an even `a` two rows 64 apart share the byte-0 pad (the keystream
+  // lookups are already periodic in the keystream length).
+  const a = mix.nextInt(9, 125) * 2 + 1; // odd in [19, 251]
   const b = mix.nextInt(5, 97);
   const variant = mix.nextInt(0, DECODER_VARIANT_COUNT - 1);
   return { s1, s2, a, b, variant };
