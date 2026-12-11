@@ -612,13 +612,23 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     argErrors.push("--max-artifacts / --offset are only supported by the harden command");
   }
 
-  // `defend` and `protect` write their output; neither implements a preview.
-  // Accepting `--dry-run` there made a "preview" write a real artifact, which is
-  // the destructive direction this parser refuses elsewhere (protect + manifest,
-  // --max-artifacts outside harden).
-  if (dryRun && (command === "defend" || command === "protect")) {
+  // `defend`, `protect`, `init` and `emit-headers -o` all write; none of them
+  // implements a preview. Accepting `--dry-run` there made a "preview" write a
+  // real artifact, which is the destructive direction this parser refuses
+  // elsewhere (protect + manifest, --max-artifacts outside harden).
+  if (
+    dryRun &&
+    (command === "defend" ||
+      command === "protect" ||
+      command === "init" ||
+      (command === "emit-headers" && output !== undefined))
+  ) {
     argErrors.push(
-      `--dry-run is not implemented for '${command}' and would still write its output; use 'bla harden --dry-run' for a zero-write preview`,
+      command === "defend" || command === "protect"
+        ? `--dry-run is not implemented for '${command}' and would still write its output; use 'bla harden --dry-run' for a zero-write preview`
+        : command === "emit-headers"
+          ? "--dry-run is not implemented for 'emit-headers' and would still write its output; omit -o/--output to preview it on stdout"
+          : `--dry-run is not implemented for '${command}' and would still write its output`,
     );
   }
 
