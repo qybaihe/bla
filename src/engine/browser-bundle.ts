@@ -66,16 +66,30 @@ function referencePath(ref: string): string | undefined {
   }
 }
 
+export interface BrowserBundleClassification {
+  /** Absolute artifact path → why it is a browser bundle. Artifacts that run in Node are absent. */
+  readonly verdicts: ReadonlyMap<string, string>;
+  /** HTML pages the evidence walk actually read. */
+  readonly htmlFilesScanned: number;
+  /** True when more HTML pages exist than the walk reads, so the verdicts may be incomplete. */
+  readonly htmlScanTruncated: boolean;
+}
+
 /**
- * Map of absolute artifact path → why it is a browser bundle. Artifacts that
- * run in Node (or cannot be told) are absent.
+ * Classify artifacts, plus whether the HTML evidence walk was cut short. A
+ * silent stop looks identical to a complete scan, and a browser bundle missed
+ * this way is classified as Node and gets an integrity binding a page cannot
+ * load — so the caller has to be able to say the scan was partial.
+ * `classifyBrowserBundles` stays the map-only convenience.
  */
-export function classifyBrowserBundles(
+export function classifyBrowserBundlesWithStatus(
   candidates: readonly BrowserBundleCandidate[],
   rootDirectory: string,
-): ReadonlyMap<string, string> {
+): BrowserBundleClassification {
   const verdicts = new Map<string, string>();
-  if (candidates.length === 0) return verdicts;
+  if (candidates.length === 0) {
+    return { verdicts, htmlFilesScanned: 0, htmlScanTruncated: false };
+  }
   const scripts = candidates.filter((candidate) => {
     if (candidate.format !== "html-bundle" && !/\.html?$/i.test(candidate.path)) return true;
     verdicts.set(resolve(candidate.path), "HTML bundle");
@@ -100,8 +114,8 @@ export function classifyBrowserBundles(
   }
   htmlDirs.add(root);
   const htmlFiles = new Set(verdicts.keys());
+  let htmlFilesSkipped = 0;
   for (const dir of htmlDirs) {
-    if (htmlFiles.size >= MAX_HTML_FILES) break;
     let names: string[];
     try {
       names = readdirSync(dir);
@@ -109,8 +123,16 @@ export function classifyBrowserBundles(
       continue;
     }
     for (const name of names) {
-      if (/\.html?$/i.test(name)) htmlFiles.add(join(dir, name));
-      if (htmlFiles.size >= MAX_HTML_FILES) break;
+      if (!/\.html?$/i.test(name)) continue;
+      const full = join(dir, name);
+      if (htmlFiles.has(full)) continue;
+      // Keep counting past the cap instead of stopping silently, so the caller
+      // can tell "64 pages" from "64 of many pages". Directory reads stay bounded.
+      if (htmlFiles.size >= MAX_HTML_FILES) {
+        htmlFilesSkipped += 1;
+        continue;
+      }
+      htmlFiles.add(full);
     }
   }
   const queue: string[] = [];
@@ -185,5 +207,17 @@ export function classifyBrowserBundles(
     }
   }
   propagateImports("which runs in a browser");
-  return verdicts;
+  return {
+    verdicts,
+    htmlFilesScanned: htmlFiles.size,
+    htmlScanTruncated: htmlFilesSkipped > 0,
+  };
+}
+
+/** Map-only convenience wrapper: the verdicts without the scan-coverage detail. */
+export function classifyBrowserBundles(
+  candidates: readonly BrowserBundleCandidate[],
+  rootDirectory: string,
+): ReadonlyMap<string, string> {
+  return classifyBrowserBundlesWithStatus(candidates, rootDirectory).verdicts;
 }
