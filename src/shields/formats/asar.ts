@@ -567,6 +567,15 @@ export function packAsarBuffer(files: readonly VirtualAsarFile[]): Buffer {
 
   const jsonBytes = Buffer.from(JSON.stringify(root), "utf8");
   const jsonStringSize = jsonBytes.length;
+  // The reader refuses a header above the same ceiling, so the writer must not
+  // produce an archive BLA then cannot read back (bankrupt amplification plus a
+  // large customer tree can push the header past it).
+  if (jsonStringSize > MAX_ASAR_HEADER_JSON_BYTES) {
+    throw new UnsupportedAsarError(
+      `Invalid ASAR archive: header JSON is ${jsonStringSize} bytes, above the ` +
+        `${MAX_ASAR_HEADER_JSON_BYTES}-byte limit; refusing to pack it`,
+    );
+  }
   // Align JSON bytes to 4-byte boundary per Chromium Pickle string framing
   const alignedJsonSize = Math.ceil(jsonStringSize / 4) * 4;
   const innerPickleSize = alignedJsonSize + 4;
