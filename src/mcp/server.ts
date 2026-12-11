@@ -67,7 +67,7 @@ import {
 import {
   comparePolymorphArtifacts,
 } from "../engine/polymorph-report.js";
-import { encryptStrings } from "../engine/encrypt-strings.js";
+import { encryptStrings, redactEncryptStringsReport } from "../engine/encrypt-strings.js";
 import {
   discoverAndLintPlaintextSecrets,
   lintPlaintextSecretsFile,
@@ -3285,10 +3285,14 @@ export async function handleMcpRequest(
             const written = report.files
               .filter((f) => f.written)
               .map((f) => f.outPath);
+            // The caller is the agent being blinded: return the report with a
+            // per-literal fingerprint instead of the cleartext values it just
+            // removed, so they do not land in the agent transcript.
+            const redacted = redactEncryptStringsReport(report);
             payload =
               written.length > 0
-                ? { ...report, writeReceipt: writeReceipt(written, clobbered, confirmed) }
-                : report;
+                ? { ...redacted, writeReceipt: writeReceipt(written, clobbered, confirmed) }
+                : redacted;
             refused = report.status === "error";
           }
         } else if (name === "bla_lint_plaintext_secrets") {
