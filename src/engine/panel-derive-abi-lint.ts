@@ -33,7 +33,8 @@ export type PanelDeriveFindingId =
   | "stable-local-derive"
   | "classic-fnv-prime-literal"
   | "panel-token-sha-oracle"
-  | "panel-derive-input-oversized";
+  | "panel-derive-input-oversized"
+  | "panel-derive-walk-truncated";
 
 export type PanelDeriveSeverity = "warning" | "error";
 
@@ -395,19 +396,63 @@ const PANEL_JS_EXT = /\.(?:[cm]?[jt]s|tsx?|html?)$/i;
 const PANEL_MAX_FILES = 64;
 const PANEL_MAX_DEPTH = 8;
 
-function walkPanelCandidates(dir: string, depth: number, out: string[]): void {
-  if (out.length >= PANEL_MAX_FILES || depth > PANEL_MAX_DEPTH) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+/**
+ * Discovery must stay honest about its own bounds: a file cap, a depth cap or an
+ * unreadable directory each mean the inventory is incomplete, and an empty
+ * finding list must not read as a clean gate.
+ */
+function buildWalkGapReport(abs: string, notes: readonly string[]): PanelDeriveAbiReport {
+  return {
+    schema: PANEL_DERIVE_ABI_SCHEMA,
+    path: abs,
+    findings: [
+      {
+        id: "panel-derive-walk-truncated",
+        severity: "warning",
+        summary:
+          `Panel-derive discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
+        evidence: notes.join("; ").slice(0, 400),
+      },
+    ],
+    looksExposed: false,
+    shouldRewriteOrRefuse: false,
+    shouldRefuseBankrupt: false,
+    stableSymbols: [],
+    localDeriveSymbols: [],
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: panel-derive discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      "lint the remaining files directly before treating the tree as clean.",
+  };
+}
+
+function walkPanelCandidates(
+  dir: string,
+  depth: number,
+  out: string[],
+  notes: string[],
+): void {
+  if (depth > PANEL_MAX_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${PANEL_MAX_DEPTH}) under ${dir}`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
     return;
   }
   for (const entry of entries) {
-    if (out.length >= PANEL_MAX_FILES) return;
+    // Collect one past the cap so the caller can prove more candidates existed.
+    if (out.length > PANEL_MAX_FILES) return;
     if (entry.isDirectory()) {
       if (PANEL_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkPanelCandidates(join(dir, entry.name), depth + 1, out);
+      walkPanelCandidates(join(dir, entry.name), depth + 1, out, notes);
       continue;
     }
     if (!entry.isFile()) continue;
@@ -432,7 +477,14 @@ export function discoverAndLintPanelDerive(
     return [lintPanelDeriveAbiFile(abs)];
   }
   const candidates: string[] = [];
-  walkPanelCandidates(abs, 0, candidates);
+  const notes: string[] = [];
+  walkPanelCandidates(abs, 0, candidates, notes);
+  if (candidates.length > PANEL_MAX_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${PANEL_MAX_FILES})`);
+    candidates.length = PANEL_MAX_FILES;
+  }
   // Hardened output is decoys by design; lint what it was built from.
-  return withoutKnownBlaOutputs(candidates).map((p) => lintPanelDeriveAbiFile(p));
+  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintPanelDeriveAbiFile(p));
+  if (notes.length > 0) reports.push(buildWalkGapReport(abs, notes));
+  return reports;
 }

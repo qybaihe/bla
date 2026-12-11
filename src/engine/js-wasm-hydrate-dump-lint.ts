@@ -27,7 +27,8 @@ export type JsWasmHydrateDumpFindingId =
   | "js-wasm-hydrate-call"
   | "js-wasm-param-layout-decode"
   | "js-wasm-hydrate-param-dump"
-  | "js-wasm-hydrate-dump-input-oversized";
+  | "js-wasm-hydrate-dump-input-oversized"
+  | "js-wasm-hydrate-dump-walk-truncated";
 
 export type JsWasmHydrateDumpSeverity = "warning" | "error";
 
@@ -306,19 +307,64 @@ export function lintJsWasmHydrateDumpFile(filePath: string): JsWasmHydrateDumpRe
   return lintJsWasmHydrateDumpSource(readFileSync(abs, "utf8"), { path: abs });
 }
 
-function walkJsCandidates(dir: string, depth: number, out: string[]): void {
-  if (out.length >= MAX_JS_FILES || depth > MAX_WALK_DEPTH) return;
+function noteOnce(notes: string[], note: string): void {
+  if (!notes.includes(note)) notes.push(note);
+}
+
+/**
+ * Discovery must stay honest about its own bounds: a file cap, a depth cap or an
+ * unreadable directory each mean the inventory is incomplete, and an empty
+ * finding list must not read as a clean gate.
+ */
+function buildWalkGapReport(abs: string, notes: readonly string[]): JsWasmHydrateDumpReport {
+  return {
+    schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
+    path: abs,
+    sha256Prefix: "",
+    findings: [
+      {
+        id: "js-wasm-hydrate-dump-walk-truncated",
+        severity: "warning",
+        summary:
+          `JS←WASM hydrate discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
+        evidence: notes.join("; ").slice(0, 400),
+      },
+    ],
+    looksExposed: false,
+    shouldRefuseBankrupt: false,
+    hasMemoryBufferRead: false,
+    hasHydrateCall: false,
+    hasParamLayoutDecode: false,
+    truncated: true,
+    oneLineAdvice:
+      `WARNING: JS←WASM hydrate discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      "lint the remaining files directly before treating the tree as clean.",
+  };
+}
+
+function walkJsCandidates(
+  dir: string,
+  depth: number,
+  out: string[],
+  notes: string[],
+): void {
+  if (depth > MAX_WALK_DEPTH) {
+    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${dir}`);
+    return;
+  }
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
     return;
   }
   for (const entry of entries) {
-    if (out.length >= MAX_JS_FILES) return;
+    // Collect one past the cap so the caller can prove more candidates existed.
+    if (out.length > MAX_JS_FILES) return;
     if (entry.isDirectory()) {
       if (SKIP_DIR_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkJsCandidates(join(dir, entry.name), depth + 1, out);
+      walkJsCandidates(join(dir, entry.name), depth + 1, out, notes);
       continue;
     }
     if (!entry.isFile()) continue;
@@ -339,9 +385,16 @@ export function discoverAndLintJsWasmHydrateDump(
     return [lintJsWasmHydrateDumpFile(abs)];
   }
   const candidates: string[] = [];
-  walkJsCandidates(abs, 0, candidates);
+  const notes: string[] = [];
+  walkJsCandidates(abs, 0, candidates, notes);
+  if (candidates.length > MAX_JS_FILES) {
+    noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
+    candidates.length = MAX_JS_FILES;
+  }
   // Hardened output is decoys by design; lint what it was built from.
-  return withoutKnownBlaOutputs(candidates).map((p) => lintJsWasmHydrateDumpFile(p));
+  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintJsWasmHydrateDumpFile(p));
+  if (notes.length > 0) reports.push(buildWalkGapReport(abs, notes));
+  return reports;
 }
 
 export function jsWasmHydrateDumpRefuseMessage(
