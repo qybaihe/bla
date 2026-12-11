@@ -4366,7 +4366,10 @@ export function transformJavaScriptWithBlaShield(
     primitiveCandidateBranchesCreated,
     aliasSelectionStatesCreated: 4_194_304, // 2^22 selector states in aliasFn
     ipcAmbiguitySitesInjected:
-      ipcAmbiguitySitesInjected + exhaustionSuite.totalDecoyObligations,
+      ipcAmbiguitySitesInjected +
+      exhaustionSuite.obligationFlood.obligationFamiliesInjected.filter(
+        (kind) => kind === "ipc-channel" || kind === "ipc-handler",
+      ).length,
     decoyRoutesInjected:
       selectedDecoyRoutes.length +
       deceptionSuite.architectureMirage.decoyRpcMethods.length,
