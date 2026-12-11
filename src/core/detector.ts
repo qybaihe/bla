@@ -207,6 +207,9 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   let header = Buffer.alloc(Math.min(MANAGED_HEADER_SCAN_BYTES, stats.size));
   let managedClrMetadata = false;
   if (header.length > 0) {
+    // An open/read failure propagates so callers can record the unreadable path
+    // (audit `unreadableFiles`, harden `discoveryReadErrors`) instead of
+    // silently treating an artifact that exists as an unclassified one.
     const fd = openSync(targetPath, "r");
     try {
       const bytesRead = readSync(fd, header, 0, header.length, 0);

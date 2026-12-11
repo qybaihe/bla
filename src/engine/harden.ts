@@ -779,7 +779,19 @@ function collectRootArtifacts(
       // every TypeScript consumer of the package.
       if (isTypeScriptDeclarationPath(name)) return false;
       if (!lstatUnlinkedPath(full)?.isFile()) return false;
-      const format = detectArtifactFormat(full);
+      let format: ArtifactFormat;
+      try {
+        format = detectArtifactFormat(full);
+      } catch (error) {
+        // Format detection opens the file; walkBounded does not catch accept
+        // errors. Name the unreadable artifact alongside directory read errors
+        // instead of aborting the inventory or silently dropping the file.
+        const code = (error as NodeJS.ErrnoException).code;
+        readErrors.push(
+          `${full.split(sep).join("/")}: ${code ?? (error as Error).message}`,
+        );
+        return false;
+      }
       if (!isProtectableFormat(format)) return false;
       // Skip already-shielded outputs to avoid re-hardening loops.
       if (/\.shielded(\.|$)/i.test(name)) return false;

@@ -690,7 +690,15 @@ function auditTargetUncached(targetPath: string): AuditReport {
           detectedFormats.add(ext === ".ts" || ext === ".tsx" ? "typescript" : "javascript");
           filesToScan.push(full);
         } else {
-          const cf = detectArtifactFormat(full);
+          let cf: ArtifactFormat;
+          try {
+            cf = detectArtifactFormat(full);
+          } catch {
+            // Non-JS members are classified before their sub-audit; an open
+            // failure here must name the member, not abort the directory walk.
+            unreadableFiles.push(relative(absPath, full).split(sep).join("/"));
+            continue;
+          }
           if (cf !== "unknown" && cf !== "directory" && cf !== "sourcemap") {
             detectedFormats.add(cf);
             nonJsFilesToScan.push(full);
