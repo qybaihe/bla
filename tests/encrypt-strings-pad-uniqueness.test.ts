@@ -13,8 +13,11 @@ import { deriveDecoderMix, entryPadByte } from "../src/engine/string-decoder-stu
  */
 describe("encrypt-strings per-entry pad", () => {
   it("derives an odd additive term", () => {
-    for (const seed of ["pad-seed-0", "pad-seed-1", "pad-seed-3", "pad-seed-5", "pad-seed-6"]) {
-      expect(deriveDecoderMix(new SeededPrng(seed)).a % 2, seed).toBe(1);
+    for (let n = 0; n < 128; n += 1) {
+      const mix = deriveDecoderMix(new SeededPrng(`pad-seed-${n}`));
+      expect(mix.a % 2, `pad-seed-${n}`).toBe(1);
+      expect(mix.a).toBeGreaterThanOrEqual(19);
+      expect(mix.a).toBeLessThanOrEqual(251);
     }
   });
 
