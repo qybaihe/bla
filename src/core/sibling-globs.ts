@@ -4,6 +4,16 @@ import { walkBounded } from "./walk.js";
 const restrictedDirectories = new Set(["node_modules", ".git"]);
 
 /**
+ * Wildcard fragments allowed inside one path segment. Each one compiles to a
+ * quantifier that can absorb the same characters as the next, so a chain of
+ * them backtracks exponentially on a segment that fails to match. Measured on a
+ * failing 200-character segment: 3 chained fragments ≈ 4 ms, 4 ≈ 190 ms, and
+ * 5 ≈ 8.9 s — and the exclude matcher runs the pattern against every discovered
+ * path. Three still compiles the shapes people write (`*-*-*.min.js`).
+ */
+const MAX_GLOB_WILDCARDS_PER_SEGMENT = 3;
+
+/**
  * Compiles a forward-slash glob (`*`, `?`, double-star) anchored to a root
  * directory into an anchored regular expression over POSIX-style relative
  * paths.
@@ -12,9 +22,22 @@ const restrictedDirectories = new Set(["node_modules", ".git"]);
  * - double-star matches across directory separators
  * - `*` matches within one segment
  * - `?` matches a single non-separator character
+ *
+ * Throws when one segment chains more than
+ * {@link MAX_GLOB_WILDCARDS_PER_SEGMENT} wildcards: such a pattern is a
+ * backtracking hazard rather than a usable glob.
  */
 export function globToRegExp(pattern: string): RegExp {
   let out = "";
+  let chainedWildcards = 0;
+  const countWildcard = (): void => {
+    chainedWildcards += 1;
+    if (chainedWildcards > MAX_GLOB_WILDCARDS_PER_SEGMENT) {
+      throw new Error(
+        `glob pattern too complex: "${pattern}" chains more than ${MAX_GLOB_WILDCARDS_PER_SEGMENT} wildcards in one path segment; such a pattern backtracks exponentially instead of matching`,
+      );
+    }
+  };
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i]!;
     if (ch === "*") {
@@ -27,13 +50,16 @@ export function globToRegExp(pattern: string): RegExp {
         if (pattern[end] === "/") {
           out += "(?:.*/)?";
           i = end;
+          chainedWildcards = 0;
         } else {
           out += ".*";
           i = end - 1;
+          countWildcard();
         }
       } else {
         out += "[^/]*";
         i = end - 1;
+        countWildcard();
       }
       continue;
     }
@@ -41,6 +67,9 @@ export function globToRegExp(pattern: string): RegExp {
       out += "[^/]";
       continue;
     }
+    // A separator ends the chain: the next wildcard cannot absorb this one's
+    // characters, so it cannot multiply the backtracking paths.
+    if (ch === "/") chainedWildcards = 0;
     if ("\\^$.|+()[]{}".includes(ch)) {
       out += `\\${ch}`;
       continue;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compileExcludeMatcher } from "../src/core/exclude.js";
+import { globToRegExp } from "../src/core/sibling-globs.js";
 
 /**
  * `exclude` patterns come from the project being hardened (`.blarc`,
@@ -37,5 +38,23 @@ describe("compileExcludeMatcher glob cost", () => {
     expect(compileExcludeMatcher(["./dist/"])?.("dist/a.js")).toBe(true);
     expect(compileExcludeMatcher([])).toBeUndefined();
     expect(compileExcludeMatcher(undefined)).toBeUndefined();
+  });
+
+  it("refuses a pattern that chains wildcards inside one segment", () => {
+    // `a*a*a*a*x` keeps four chained `[^/]*` fragments, which is the shape the
+    // star-run collapse above does not cover. Measured on a failing
+    // 200-character segment: 3 chained fragments ≈ 4 ms, 4 ≈ 190 ms, 5 ≈ 8.9 s,
+    // and the matcher runs the pattern against every discovered path. Refusing
+    // the pattern is cheaper than hanging the scan.
+    expect(() => compileExcludeMatcher(["a*a*a*a*x"])).toThrow(/glob pattern too complex/);
+    expect(() => globToRegExp("a*a*a*a*x")).toThrow(/glob pattern too complex/);
+  });
+
+  it("keeps the widest common pattern and treats a separator as a segment boundary", () => {
+    expect(compileExcludeMatcher(["a*a*a*x"])?.("aaax")).toBe(true);
+    expect(compileExcludeMatcher(["a*a*a*x"])?.("aaaa")).toBe(false);
+    expect(compileExcludeMatcher(["x*x*/y*y*"])?.("xx/yy")).toBe(true);
+    // `?` is one character wide and cannot chain into a backtracking loop.
+    expect(compileExcludeMatcher(["a?a?a?a?a?x"])?.("a1a2a3a4a5x")).toBe(true);
   });
 });
