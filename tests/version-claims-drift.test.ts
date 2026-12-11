@@ -49,11 +49,32 @@ describe("version and public-claim drift", () => {
     for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
       expect((JSON.parse(read(rel)) as { version?: string }).version, rel).toBe(version);
     }
+
+    // Claude Code's plugin manifest validator rejects skill entries that do not
+    // start with "./" ("skills.0: Invalid string: must start with \".\/\""), so
+    // `claude plugin install` aborts. Every manifest that declares skills must
+    // use repo-root-relative, "./"-prefixed paths (see the marketplace.json
+    // entry, which already does this).
+    for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
+      const manifest = JSON.parse(read(rel)) as { skills?: string[] };
+      for (const skill of manifest.skills ?? []) {
+        expect(
+          skill.startsWith("./"),
+          `${rel} skills entry must start with "./" (got "${skill}")`,
+        ).toBe(true);
+      }
+    }
     const marketplace = JSON.parse(read(".claude-plugin/marketplace.json")) as {
-      plugins: Array<{ name: string; version?: string }>;
+      plugins: Array<{ name: string; version?: string; skills?: string[] }>;
     };
     for (const plugin of marketplace.plugins) {
       expect(plugin.version, `.claude-plugin/marketplace.json ${plugin.name}`).toBe(version);
+      for (const skill of plugin.skills ?? []) {
+        expect(
+          skill.startsWith("./"),
+          `.claude-plugin/marketplace.json ${plugin.name} skills entry must start with "./" (got "${skill}")`,
+        ).toBe(true);
+      }
     }
 
     // The website's structured data: 3.4.1 stayed in SoftwareSourceCode for four releases.

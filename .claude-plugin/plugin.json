@@ -10,7 +10,7 @@
   "repository": "https://github.com/qybaihe/bla",
   "license": "MIT",
   "skills": [
-    "../.agents/skills/blind-llm-agents"
+    "./.agents/skills/blind-llm-agents"
   ],
   "mcpServers": {
     "bla": {
