@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +83,20 @@ describe("manifest artifact verification reads", () => {
     } finally {
       fsSpy.forbiddenWholeFileRead = "";
     }
+  });
+
+  it("refuses an artifact above the size ceiling instead of hashing it forever", () => {
+    const dir = scratch();
+    const artifactPath = join(dir, "huge.js");
+    writeFileSync(artifactPath, "x");
+    // Sparse: the file reports 256 MiB + 1 without writing those bytes.
+    truncateSync(artifactPath, 256 * 1024 * 1024 + 1);
+    const { manifestPath, keyPath } = signedManifest(dir, Buffer.from("x"));
+
+    const result = verifyManifestFile(manifestPath, keyPath, artifactPath);
+
+    expect(result).toMatchObject({ ok: false, artifactVerified: false });
+    expect(result.reason).toMatch(/artifact ceiling/);
   });
 
   it("refuses a final-component symlink instead of hashing its target", () => {

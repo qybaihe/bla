@@ -25,6 +25,14 @@ const HASH_CHUNK_BYTES = 1024 * 1024;
 const MAX_PINNED_KEY_BYTES = 64 * 1024;
 
 /**
+ * The artifact hash streams in chunks, so memory is bounded already — but an
+ * artifact named by `--artifact` is attacker-sized input and the loop would run
+ * to EOF. Cap it at the same ceiling the sidecar verifier uses for one entry
+ * (256 MiB) and fail closed above it.
+ */
+const MAX_ARTIFACT_BYTES = 256 * 1024 * 1024;
+
+/**
  * Read a pinned public key through one guarded descriptor. A final-component
  * symlink is refused, the read is size-capped, and the descriptor is re-checked
  * against the pre-open `lstat`, so a path that swaps files between the two calls
@@ -89,6 +97,11 @@ function hashArtifactBytesSync(absPath: string): string {
   if (linkStats === undefined || linkStats.isSymbolicLink() || !linkStats.isFile()) {
     throw new Error(`${absPath} is not a regular file (symlinks are not followed)`);
   }
+  if (linkStats.size > MAX_ARTIFACT_BYTES) {
+    throw new Error(
+      `${absPath} is ${linkStats.size} bytes, above the ${MAX_ARTIFACT_BYTES}-byte artifact ceiling`,
+    );
+  }
   const fd = openSync(
     absPath,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
@@ -101,6 +114,11 @@ function hashArtifactBytesSync(absPath: string): string {
       before.ino !== linkStats.ino
     ) {
       throw new Error(`${absPath} changed before it could be hashed`);
+    }
+    if (before.size > MAX_ARTIFACT_BYTES) {
+      throw new Error(
+        `${absPath} is ${before.size} bytes, above the ${MAX_ARTIFACT_BYTES}-byte artifact ceiling`,
+      );
     }
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(Math.min(HASH_CHUNK_BYTES, Math.max(1, before.size)));
