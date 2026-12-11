@@ -1999,6 +1999,26 @@ function withNextSteps(
           : `Intensity ${report.intensity} does not encode string literals: harden at maximum or bankrupt, or mask them first with bla_encrypt_strings.`),
     );
   }
+  const unscannedSurvivors = report.artifacts.filter(
+    (a) => a.success && a.plaintextSurvivorScan !== undefined,
+  );
+  if (unscannedSurvivors.length > 0) {
+    const reasons = [...new Set(unscannedSurvivors.map((a) => String(a.plaintextSurvivorScan)))];
+    steps.push(
+      `The plaintext-survivor scan did not run for ${unscannedSurvivors.length} artifact(s) — ${unscannedSurvivors
+        .slice(0, 3)
+        .map((a) => a.relativePath)
+        .join(", ")}${unscannedSurvivors.length > 3 ? ", …" : ""} (${reasons.join("; ")}), so this run says nothing about whether readable secrets survive in them. Split or lower those inputs and harden again, or read the output by hand; do not treat it as a clean secret scan.`,
+    );
+  }
+  if ((report.discoveryReadErrors?.length ?? 0) > 0) {
+    const unreadable = report.discoveryReadErrors ?? [];
+    steps.push(
+      `Discovery could not read ${unreadable.length} path(s) (${unreadable
+        .slice(0, 3)
+        .join("; ")}${unreadable.length > 3 ? "; …" : ""}), so the inventory may be incomplete and anything under them ships unprotected. Resolve the read errors and re-run harden before treating the tree as covered.`,
+    );
+  }
   if (report.integrityBindingSkipped !== undefined && report.integrityBindingSkipped.length > 0) {
     const skipped = report.integrityBindingSkipped;
     steps.push(

@@ -505,5 +505,8 @@ describe("plaintext survivors", () => {
     expect(summary.success, summary.error).toBe(true);
     expect(summary.plaintextSurvivors).toBeUndefined();
     expect(summary.plaintextSurvivorScan).toBe("skipped-input-too-large");
+    // The skip has to reach the caller's action list, not only the artifact row.
+    expect(report.nextSteps?.join("\n")).toMatch(/plaintext-survivor scan did not run/);
+    expect(report.nextSteps?.join("\n")).toContain("skipped-input-too-large");
   }, 240000);
 });
