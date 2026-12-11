@@ -50,6 +50,18 @@ const PRIVATE_KEY_EXACT_NAMES: ReadonlySet<string> = new Set([
 
 const DOTENV_TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];
 
+/**
+ * A populated env file is a leak whatever it is called: `.env`, a `.env.<mode>`
+ * variant, or the direnv `.envrc` shell file. Templates (`*.example` …) are not
+ * secrets and stay out. Both the lint and the walk use this one predicate, so a
+ * name added here cannot be linted but never discovered (or the reverse).
+ */
+function isDotenvCandidateName(lower: string): boolean {
+  if (lower === ".env" || lower === ".envrc") return true;
+  if (!lower.startsWith(".env.") && !lower.startsWith(".envrc.")) return false;
+  return !DOTENV_TEMPLATE_SUFFIXES.some((sfx) => lower.endsWith(sfx));
+}
+
 // A real .env is tiny; this cap is only here so a hostile multi-gigabyte .env
 // cannot make the scanner allocate without bound. Any file past the cap is
 // reported as a truncated scan rather than silently read as "clean".
@@ -129,14 +141,12 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     });
   }
 
-  if (
-    lower === ".env" ||
-    (lower.startsWith(".env.") &&
-      !DOTENV_TEMPLATE_SUFFIXES.some((sfx) => lower.endsWith(sfx)))
-  ) {
+  if (isDotenvCandidateName(lower)) {
     const { text, truncated, unreadable } = readBoundedHead(abs, DOTENV_SCAN_MAX_BYTES);
     if (unreadable) unreadableFiles.push(name);
-    if (/(?:^|\r?\n)\s*[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(text)) {
+    // `export KEY=…` is ordinary in a `.envrc` (and common in `.env`), so the
+    // assignment match allows the shell keyword before the name.
+    if (/(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(text)) {
       findings.push({
         kind: "leaked-dotenv-secrets",
         summary: `Dotenv file "${name}" contains populated secret/key/token assignments inside the target directory`,
@@ -252,7 +262,7 @@ export function discoverAndLintReleaseHygiene(
       const lower = name.toLowerCase();
       const ext = extname(lower);
       if (SOLUTION_FILE_NAMES.has(lower)) return true;
-      if (lower === ".env" || lower.startsWith(".env.")) return true;
+      if (isDotenvCandidateName(lower)) return true;
       if (PRIVATE_KEY_EXACT_NAMES.has(lower)) return true;
       if (ext === ".pem" || ext === ".key" || ext === ".p8") return true;
       if (ext === ".pdb" || ext === ".dwp") return true;
