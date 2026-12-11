@@ -320,9 +320,31 @@ export function buildIntegrityCoverageGapReport(
     matrix: null,
   };
 }
-/** Matrices and directory levels the discovery walk will inspect. */
+const SKIP_DIR_NAMES = new Set([
+  "node_modules",
+  ".git",
+  ".hg",
+  ".svn",
+  ".bla-hardened",
+  "coverage",
+  ".next",
+  ".turbo",
+  ".cache",
+  "vendor",
+  "__pycache__",
+  ".venv",
+  "venv",
+  ".tox",
+  ".nox",
+]);
+
+/**
+ * Matrices and directory levels the discovery walk will inspect. The depth cap
+ * matches the sibling lane-independence and release-hygiene walks so ordinary
+ * package layouts (`src/main/java/com/example/app`) are not flagged as cut off.
+ */
 const MAX_DISCOVERY_MATRICES = 32;
-const MAX_DISCOVERY_DEPTH = 5;
+const MAX_DISCOVERY_DEPTH = 8;
 
 /**
  * Discover integrity-coverage.json artifacts under a project tree and evaluate
@@ -372,6 +394,7 @@ export function discoverAndLintIntegrityCoverage(
         continue;
       }
       if (st.isDirectory()) {
+        if (SKIP_DIR_NAMES.has(name)) continue;
         stack.push({ dir: full, depth: depth + 1 });
         continue;
       }

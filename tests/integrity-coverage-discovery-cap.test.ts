@@ -8,8 +8,8 @@ import { scanPackagingGates } from "../src/engine/packaging-gates.js";
 /**
  * Discovery must not look like a clean scan when its own bounds stopped it.
  * The unreadable-directory hole is named since #526; the file and depth caps
- * were silent, so a project with more than 32 matrices (or one nested deeper
- * than five levels) could hide a failing matrix from the gate.
+ * were silent, so a project with more than 32 matrices (or one nested past the
+ * depth cap) could hide a failing matrix from the gate.
  */
 
 const tempDirs: string[] = [];
@@ -47,13 +47,13 @@ describe("integrity-coverage discovery bounds", () => {
   it("names the depth cap", () => {
     const dir = tempDir("bla-intcov-depth-");
     let current = dir;
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       current = join(current, `d${i}`);
       mkdirSync(current);
     }
     writeMatrix(current);
 
-    expect(collectTruncation(dir).join(" ")).toMatch(/depth limit \(5\)/i);
+    expect(collectTruncation(dir).join(" ")).toMatch(/depth limit \(8\)/i);
   });
 
   it("says nothing when every matrix fits", () => {
@@ -73,5 +73,21 @@ describe("integrity-coverage discovery bounds", () => {
     const report = scanPackagingGates({ directory: dir, intensity: "bankrupt" });
     const coverage = report.coverage.find((c) => c.gate === "integrity-coverage");
     expect(coverage?.truncated).toBe(true);
+  });
+
+  it("does not flag ordinary package trees, virtualenvs or BLA output with no matrices", () => {
+    const dir = tempDir("bla-intcov-ordinary-");
+    for (const rel of [
+      "src/main/java/com/example/app",
+      ".venv/lib/python3.12/site-packages/pip/_internal/utils",
+      ".bla-hardened/dist/assets/chunks/nested/deep",
+    ]) {
+      mkdirSync(join(dir, rel), { recursive: true });
+    }
+    writeFileSync(join(dir, "src/main/java/com/example/app/Main.java"), "class Main {}\n");
+
+    const report = scanPackagingGates({ directory: dir, intensity: "bankrupt" });
+    expect(report.findings.filter((f) => f.gate === "integrity-coverage")).toEqual([]);
+    expect(report.coverage.find((c) => c.gate === "integrity-coverage")?.truncated).toBe(false);
   });
 });

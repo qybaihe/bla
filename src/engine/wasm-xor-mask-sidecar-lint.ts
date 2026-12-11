@@ -19,7 +19,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
-import { withoutKnownBlaOutputs } from "../core/output-registry.js";
+import { isKnownBlaOutput, withoutKnownBlaOutputs } from "../core/output-registry.js";
 
 export const WASM_XOR_MASK_SIDECAR_SCHEMA = "bla-wasm-xor-mask-sidecar-lint/v1" as const;
 
@@ -435,6 +435,10 @@ function walkWasmFiles(root: string, notes: string[]): string[] {
     accept: (full, name) => {
       if (name.startsWith(".") || SKIP_DIR_NAMES.has(name)) return false;
       if (!/\.wasm$/i.test(name)) return false;
+      // BLA's own hardened modules (often >32 MiB, or promoted outside
+      // `.bla-hardened/`) are outputs, not candidates: never count them as a
+      // discovery cutoff or toward the file cap.
+      if (isKnownBlaOutput(full)) return false;
       try {
         if (statSync(full).size > MAX_SCAN_BYTES) {
           noteOnce(notes, `${name} is larger than ${MAX_SCAN_BYTES} bytes and was not linted`);

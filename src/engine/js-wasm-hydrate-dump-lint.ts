@@ -268,7 +268,7 @@ function buildOversizedInputReport(abs: string, bytes: number): JsWasmHydrateDum
   return {
     schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
     path: abs,
-    sha256Prefix: "000000000000",
+    sha256Prefix: "",
     findings: [
       {
         id: "js-wasm-hydrate-dump-input-oversized",

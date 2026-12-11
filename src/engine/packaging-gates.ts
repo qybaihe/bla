@@ -532,7 +532,7 @@ function buildGateRemediationMeta(
       if (evidenceIds.has("integrity-coverage-discovery-incomplete")) {
         return {
           owner: "agent-source-refactor",
-          sourceRefactorRecipe: `Make the unreadable paths under \`${rel}\` listable (or pass them in \`exclude\`) and re-run the lint so the integrity-coverage inventory is complete; no failing matrix was detected.`,
+          sourceRefactorRecipe: `Inspect the paths under \`${rel}\` named in \`evidence\`: make unreadable directories listable, point the lint at the build-output directory (or pass unrelated deep trees in \`exclude\`), and re-run the lint so the integrity-coverage inventory is complete; no failing matrix was detected.`,
         };
       }
       return {

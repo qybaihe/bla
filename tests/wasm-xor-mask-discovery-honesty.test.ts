@@ -2,6 +2,7 @@ import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { registerBlaOutput } from "../src/core/output-registry.js";
 import type { WasmXorMaskSidecarReport } from "../src/engine/wasm-xor-mask-sidecar-lint.js";
 import { discoverAndLintWasmXorMaskSidecars } from "../src/engine/wasm-xor-mask-sidecar-lint.js";
 
@@ -85,6 +86,24 @@ describe("wasm XOR-mask discovery honesty", () => {
   it("says nothing extra when every module was linted", () => {
     const dir = tempDir("bla-xor-mask-clean-");
     writeFileSync(join(dir, "small.wasm"), WASM_HEADER);
+
+    const reports = discoverAndLintWasmXorMaskSidecars(dir);
+    expect(gapReport(reports)).toBeUndefined();
+  });
+
+  it("does not blame BLA's own hardened outputs outside .bla-hardened for a cutoff", () => {
+    const dir = tempDir("bla-xor-mask-bla-out-");
+    const outDir = join(dir, "hardened-out");
+    mkdirSync(outDir);
+    writeFileSync(join(dir, "small.wasm"), WASM_HEADER);
+    // A hardened WASM module routinely exceeds 32 MiB, and a custom output
+    // directory is not skipped by name — only by the output registry.
+    registerBlaOutput(oversizedWasm(outDir, "app.wasm"));
+    for (let i = 0; i < 33; i += 1) {
+      const hardened = join(outDir, `chunk${i}.wasm`);
+      writeFileSync(hardened, WASM_HEADER);
+      registerBlaOutput(hardened);
+    }
 
     const reports = discoverAndLintWasmXorMaskSidecars(dir);
     expect(gapReport(reports)).toBeUndefined();

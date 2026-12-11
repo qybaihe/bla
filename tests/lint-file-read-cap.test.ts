@@ -20,6 +20,7 @@ import {
   discoverAndLintPanelDerive,
   lintPanelDeriveAbiFile,
 } from "../src/engine/panel-derive-abi-lint.js";
+import { scanPackagingGates } from "../src/engine/packaging-gates.js";
 import { handleMcpRequest } from "../src/mcp/server.js";
 
 /** Far past any sane read ceiling; sparse on disk, never materialised in memory. */
@@ -158,6 +159,7 @@ describe("lint file read ceilings", () => {
         "js-wasm-hydrate-dump-input-oversized",
       );
       expect(report.truncated).toBe(true);
+      expect(report.sha256Prefix).toBe("");
       expect(report.looksExposed).toBe(false);
       expect(report.oneLineAdvice).toMatch(/did not inspect/i);
     } finally {
@@ -183,7 +185,7 @@ describe("lint file read ceilings", () => {
 
   it("bounds hydrate-dump and panel-derive files reached through discovery too", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-hydrate-panel-walk-cap-"));
-    sparseFile(dir, "gate.js", OVERSIZED_BYTES);
+    const big = sparseFile(dir, "gate.js", OVERSIZED_BYTES);
     try {
       expect(
         discoverAndLintJsWasmHydrateDump(dir).flatMap((r) => r.findings.map((f) => f.id)),
@@ -191,6 +193,15 @@ describe("lint file read ceilings", () => {
       expect(
         discoverAndLintPanelDerive(dir).flatMap((r) => r.findings.map((f) => f.id)),
       ).toContain("panel-derive-input-oversized");
+
+      for (const target of [dir, big]) {
+        const gates = scanPackagingGates({ directory: target, intensity: "bankrupt" });
+        for (const gate of ["js-wasm-hydrate-dump", "panel-derive"] as const) {
+          expect(gates.coverage.find((c) => c.gate === gate)?.truncated, `${target} ${gate}`).toBe(true);
+          expect(gates.findings.some((f) => f.gate === gate), `${target} ${gate} finding`).toBe(true);
+          expect(gates.blocking.some((f) => f.gate === gate)).toBe(false);
+        }
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
