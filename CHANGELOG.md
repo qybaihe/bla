@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.3] — 2026-12-12
+
+Bind-scope runtime-check verification, walk- and scan-cutoff honesty across the JS/WASM/key refuse gates, fail-closed empty polymorph comparisons, unreadable-artifact discovery reporting, ASAR pack header ceiling, `--dry-run` refusal on writing subcommands, and SARIF warning-level fidelity, integrating 12 verified community PRs (thanks @DeryFerd; 369 test files / 2,245 tests passing).
+
+### Security
+- **Bind-scope runtime check shape (#539):** `lintBindScopeFile` and `applyBindScope` require the emitted `(function BLA_BIND_SCOPE_CHECK(){ … })();` check rather than the bare marker text, so a comment or string literal mentioning `BLA_BIND_SCOPE_CHECK` no longer satisfies the bind-scope refuse gate.
+- **JS/WASM refuse-gate walk cut-offs (#540):** `js-aes-unwrap`, `js-wasm-hydrate-dump`, `wasm-param-carrier`, and `panel-derive` discovery report file-cap, depth-cap, and unreadable-directory cut-offs as non-refusing warning findings surfaced in `bla lint` `findings` and `coverage[].truncated`, instead of presenting an unfinished walk as a clean inventory.
+- **Key-file scan-window honesty (#551):** `lintReleaseHygieneFile` reports `release-hygiene-scan-truncated` when a `.pem`, `.key`, or `.p8` file exceeds the 4 KiB head window, so a private-key header past the window is surfaced for manual review rather than read as clean.
+- **Empty polymorph equality gate (#548):** `comparePolymorphArtifacts` with `expect: "same"` requires at least one paired file before reporting `reproducible: true`, so two empty or disjoint trees no longer pass a reproducibility gate on zero evidence.
+
+### Fixed
+- **Unreadable artifacts during discovery and audit (#549):** harden discovery and directory audit record artifacts they cannot open (`discoveryReadErrors` / `unreadableFiles`) and continue with the readable tree, while single-file audit keeps recording open failures (`EPERM`/`EACCES`) as a partial report.
+- **ASAR pack header ceiling (#542):** `packAsarBuffer` refuses to emit an archive whose header JSON exceeds the reader's 32 MiB ceiling (`UnsupportedAsarError`), matching `unpackAsarBuffer` instead of writing an archive BLA cannot read back.
+- **`--dry-run` refused on writing subcommands (#541):** `bla init --dry-run` and `bla emit-headers -o <file> --dry-run` exit 1 with a clear error instead of writing files; `emit-headers` without `-o`, `harden`, `setup`, and `uninstall` keep their preview behaviour.
+- **Skipped scans and unreadable subtrees in `nextSteps` (#543):** `hardenProject` adds action items when the plaintext-survivor scan was skipped or discovery could not read subtrees, so callers reading `nextSteps` see incomplete coverage.
+- **SARIF gate warning level (#546):** `buildPackagingGatesSarif` exports non-refusing findings carrying `severity: "warning"` (cut-off and oversized-input reports) at SARIF `warning` level instead of demoting them to `note`.
+
+### Tests & Documentation
+- **Benchmark target floor (#550), website guides count (#547), and Windows read-only build (#545):** the CLI benchmark smoke test pins the 16-target suite, `website/README.md` describes the guides page against the 26-format registry (pinned against drift), and `packages/bla-readonly/build.mjs` skips `chmod` on Windows like the root build.
+
 ## [3.10.2] — 2026-12-11
 
 Claude Code plugin manifest validation fix, exclude-glob wildcard complexity cap, escaped and split literal detection in the plaintext-secret lint, bounded hydrate-dump and panel-derive file reads, honest WASM XOR-mask and integrity-coverage discovery cut-offs, and an odd per-entry additive mixer for encrypted string tables, integrating 7 verified community PRs (thanks @Jackzigen and @DeryFerd; 366 test files / 2,227 tests passing).
