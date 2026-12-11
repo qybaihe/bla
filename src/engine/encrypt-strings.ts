@@ -391,6 +391,37 @@ function collectJsLiteralSpans(source: string): {
   }
 }
 
+/**
+ * True only when the source actually declares the generated `_blaS` / `_blaT`
+ * decrypt helpers. A bare substring — a string literal, a comment, an unrelated
+ * identifier — must not disable the whole pass: that shipped cleartext while the
+ * report stayed silent about it.
+ */
+function hasBlaDecryptStub(source: string): boolean {
+  let ast;
+  try {
+    ast = parse(source, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      allowImportExportEverywhere: true,
+      allowSuperOutsideMethod: true,
+      plugins: ["typescript", "jsx", "decorators-legacy"],
+    });
+  } catch {
+    return false;
+  }
+  const declared = new Set<string>();
+  traverse(ast, {
+    VariableDeclarator(path) {
+      const id = path.node.id;
+      if (id.type === "Identifier" && (id.name === "_blaS" || id.name === "_blaT")) {
+        declared.add(id.name);
+      }
+    },
+  });
+  return declared.has("_blaS") && declared.has("_blaT");
+}
+
 function transformJsSource(
   source: string,
   prng: SeededPrng,
@@ -400,8 +431,14 @@ function transformJsSource(
   readonly encrypted: string[];
   readonly skipped: number;
 } {
-  // Never re-encrypt a file that already carries the _blaS decrypt stub
-  if (source.includes("var _blaS=") && source.includes("var _blaT=")) {
+  // Never re-encrypt a file that already carries the _blaS decrypt stub. The
+  // substring check is only a fast pre-filter; the AST decides, so a program
+  // that merely mentions the names in a string or comment is still encrypted.
+  if (
+    source.includes("var _blaS=") &&
+    source.includes("var _blaT=") &&
+    hasBlaDecryptStub(source)
+  ) {
     return { code: source, encrypted: [], skipped: 0 };
   }
 
