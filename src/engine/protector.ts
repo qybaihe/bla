@@ -1818,9 +1818,11 @@ function protectTargetInner(
     const rawMeta = readFileSync(absInput);
     const res = protectIl2cppMetadataBuffer(rawMeta, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    decoyFunctionsInjected = 28;
+    // Trailer-only shield: the note is appended after the metadata image, so
+    // no section is patched and the count is what the shield actually emitted.
+    decoyFunctionsInjected = res.decoyEntriesEmitted;
     chaffPayloadsEmbedded = res.chaffPayloadsEmbedded;
-    binarySectionsPatched = 1;
+    binarySectionsPatched = 0;
     counteredVectors.add("android-dex-il2cpp-inspection");
   } else if (format === "archive-zip" || format === "android-apk") {
     const rawZip = readFileSync(absInput);
@@ -1854,9 +1856,11 @@ function protectTargetInner(
     const rawDll = readFileSync(absInput);
     const res = protectDotnetManagedBuffer(rawDll, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    decoyFunctionsInjected = 20;
+    // Trailer-only shield: `.NET` decoys are appended after the PE image, so no
+    // section is patched and the count comes from the shield, not a literal.
+    decoyFunctionsInjected = res.decoyMembersEmitted;
     chaffPayloadsEmbedded = res.plan.decoyPInvokeImports.length;
-    binarySectionsPatched = 1;
+    binarySectionsPatched = 0;
     counteredVectors.add("dotnet-managed-budget");
   } else if (format === "jvm-class") {
     const rawClass = readFileSync(absInput);

@@ -152,6 +152,8 @@ export function protectIl2cppMetadataBuffer(
   readonly chaffPayloadsEmbedded: number;
   readonly canaryTokensEmbedded: number;
   readonly diagnosticsEmbedded: number;
+  /** Decoy entries the appended trailer actually carries (literals + records). */
+  readonly decoyEntriesEmitted: number;
 } {
   const intensity = options.intensity ?? "balanced";
   const prng = new SeededPrng(options.seed ?? "bla-il2cpp-shield-v1");
@@ -186,5 +188,6 @@ export function protectIl2cppMetadataBuffer(
     chaffPayloadsEmbedded: chaffPayloads.length,
     canaryTokensEmbedded: deception.canary.syntheticCanaryTokens.length,
     diagnosticsEmbedded: deception.diagnostics.diagnosticsInjected.length,
+    decoyEntriesEmitted: literals.length,
   };
 }
