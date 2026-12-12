@@ -1,6 +1,6 @@
 # BLA nightly development log
 
-> Latest release: **3.10.3**. The most recent nightly entry below is from 2026-11-21; later releases are tracked in `CHANGELOG.md`.
+> Latest release: **3.10.3**. The most recent nightly entry below is from 2026-11-21; later releases are tracked in `CHANGELOG.md`. Entries dated before the 3.6.0 release report the **14-target** benchmark suite (`benchmark 14/14`, correct for their date); the current gate is the **16-target** suite, so treat those `14/14` lines as historical.
 
 ## 2026-11-21 ~America/Los_Angeles / ~2026-11-22 02:00 Asia/Shanghai
 
