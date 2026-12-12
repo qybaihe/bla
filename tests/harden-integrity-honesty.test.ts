@@ -510,3 +510,13 @@ describe("plaintext survivors", () => {
     expect(report.nextSteps?.join("\n")).toContain("skipped-input-too-large");
   }, 240000);
 });
+describe("self-seal launch constraints", () => {
+  it("names the preload and inspector flags that make a self-sealed program refuse to start", () => {
+    const dir = cliAndLibraryProject();
+    const report = harden(dir, { selfSeal: true, sidecarEntangle: true });
+    const notes = report.nextSteps?.join("\n") ?? "";
+    expect(notes).toContain("--require");
+    expect(notes).toContain("--inspect");
+    expect(notes).toContain("self_seal_allow_inspector");
+  });
+});
