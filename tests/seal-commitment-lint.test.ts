@@ -144,4 +144,20 @@ describe("seal-commitment public seed / key-digest exposure (CrackMe v8 red)", (
     expect(ids).not.toContain("public-materialization-seed");
     expect(ids).not.toContain("public-key-digest-oracle");
   });
+
+  it("reports a seal-named sidecar that does not parse instead of answering clean", () => {
+    const report = lintSealCommitmentSource('{"schema": "bla-seal/v1",', {
+      path: "dist/seal.json",
+    });
+    expect(report.findings.some((f) => f.id === "seal-unparseable")).toBe(true);
+    expect(report.findings.every((f) => f.severity === "warning")).toBe(true);
+    expect(report.shouldRefuseBankrupt).toBe(false);
+    expect(report.oneLineAdvice).toContain("could not parse");
+  });
+
+  it("still skips a non-seal file that is not JSON", () => {
+    const report = lintSealCommitmentSource("const x = 1;", { path: "src/app.js" });
+    expect(report.findings).toEqual([]);
+    expect(report.shouldRefuseBankrupt).toBe(false);
+  });
 });
