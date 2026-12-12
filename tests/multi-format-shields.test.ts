@@ -178,7 +178,10 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     expect(protectedElf.rustcHashesInjected).toBeGreaterThan(
       REA_INTERNAL_LIMITS.RUST_MAX_COMMIT_HASHES,
     );
-    expect(protectedElf.binarySectionsPatched).toBeGreaterThanOrEqual(2);
+    // This fixture has no room for a mapped decoy segment, so the enrichment
+    // rides the trailer: nothing was patched, and the counter must say so.
+    expect(protectedElf.binarySectionsPatched).toBe(0);
+    expect(protectedElf.buffer.length).toBeGreaterThan(elf.length);
 
     const afterInfo = inspectNativeBinary(protectedElf.buffer);
     expect(afterInfo.rustcCommitHashesCount).toBeGreaterThan(
