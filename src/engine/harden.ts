@@ -2167,6 +2167,15 @@ function withNextSteps(
     );
   }
   if (
+    report.selfSeal === true &&
+    report.hardenedCount > 0 &&
+    options.selfSealAllowInspector !== true
+  ) {
+    steps.push(
+      'Self-seal measures the host process as well as the files. In hard-fail mode the hardened entry throws "integrity check failed" when it is launched with --inspect* or --debug*, a preload (NODE_OPTIONS=--require / --import / -r), a patched Function.prototype.toString or node:fs, or an active node:inspector session. Deploy without those flags; for a debug build pass "self_seal_allow_inspector": true (CLI --self-seal-allow-inspector), which drops the env fingerprint.',
+    );
+  }
+  if (
     report.dryRun !== true &&
     report.hardenedCount > 0 &&
     isUntrackedInGitWorkTree(report.outputDirectory)
