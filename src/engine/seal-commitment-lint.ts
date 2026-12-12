@@ -26,7 +26,8 @@ export type SealCommitmentFindingId =
   | "public-materialization-seed"
   | "public-key-digest-oracle"
   | "seal-oversized-sidecar"
-  | "seal-walk-truncated";
+  | "seal-walk-truncated"
+  | "seal-unparseable";
 
 export type SealCommitmentSeverity = "warning" | "error";
 
@@ -229,6 +230,28 @@ export function lintSealCommitmentSource(
   try {
     parsed = JSON.parse(source);
   } catch {
+    // A seal-named sidecar that does not parse is the case this gate exists
+    // for: a truncated or hand-edited commitment could not be evaluated, and
+    // an empty finding list would read as a clean scan. Report it as a
+    // warning (not a refusal) so the packaging gate names it without turning
+    // a JSON5/JSONC seal into a false-positive bankrupt block.
+    if (looksLikeSealFileName(pathLabel)) {
+      return {
+        schema: SEAL_COMMITMENT_SCHEMA,
+        path: pathLabel,
+        findings: [
+          finding(
+            "seal-unparseable",
+            "warning",
+            `Seal sidecar "${pathLabel}" is not valid JSON, so its commitments were not checked.`,
+            "JSON.parse failed",
+          ),
+        ],
+        looksExposed: true,
+        shouldRefuseBankrupt: false,
+        oneLineAdvice: `Seal-commitment lint could not parse "${pathLabel}"; fix or remove the corrupt seal sidecar before releasing.`,
+      };
+    }
     return {
       schema: SEAL_COMMITMENT_SCHEMA,
       path: pathLabel,
