@@ -49,6 +49,13 @@ export interface SidecarWasmBrowserLoaderInjectOptions {
    * other modules pass through unchanged.
    */
   readonly codeIdentityHex: string | readonly string[];
+  /**
+   * Enforcement mode baked into this hook. The runtime must not read it back
+   * out of the artifact: `softFold` is outside the binding digest, so a note
+   * edited to claim soft-fold would otherwise disable the strip⇒fail check.
+   * Defaults to hard (throw on mismatch).
+   */
+  readonly softFold?: boolean;
   readonly carrier?: BrowserWasmLoaderCarrier;
   readonly bindingName?: string;
   /**
@@ -104,6 +111,7 @@ export function generateSidecarWasmBrowserLoaderSnippet(
     options.bindingName ?? `${WASM_SIDECAR_LOADER_MARKER}_browser_${tag}`;
   assertJsBindingName(bindingName);
   const isModule = (options.carrier ?? "module") === "module";
+  const softFold = options.softFold === true;
   const idsLiteral = JSON.stringify(list);
   const sectionLiteral = JSON.stringify(WASM_SIDECAR_SECTION_NAME);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
@@ -239,7 +247,7 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`    var seedTag = typeof note.seedTag === "string" ? note.seedTag : "bla-sidecar-v1";`);
   lines.push(`    var entryPath = typeof note.entryPath === "string" ? note.entryPath : "";`);
   lines.push(`    var sidecarPaths = Array.isArray(note.sidecarPaths) ? note.sidecarPaths.filter(function(p){ return typeof p === "string" && p.length > 0; }) : [];`);
-  lines.push(`    var softFold = note.softFold === true;`);
+  lines.push(`    var softFold = ${softFold ? "true" : "false"};`);
   lines.push(`    var base = __base();`);
   lines.push(`    return Promise.all(sidecarPaths.map(function(sp){ return __readSidecar(sp, base); })).then(function(contents){`);
   lines.push(`      var parts = [__te.encode(entryPath), new Uint8Array([0])];`);
