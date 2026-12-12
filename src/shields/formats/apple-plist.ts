@@ -4,6 +4,9 @@ import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.j
 
 export const REA_MAX_BINARY_PLIST_NESTING_DEPTH = 128;
 
+/** Value shape `buildPlistEntries` writes for the enclave attestation authority. */
+const APPLE_ENCLAVE_AUTHORITY_VALUE_PREFIX = "com.apple.security.secure-enclave.ring0.";
+
 type PlistOptions = { readonly intensity?: ProtectionIntensity; readonly seed?: string | number };
 type PlistEntry = readonly [key: string, value: string | number];
 
@@ -28,7 +31,7 @@ function buildPlistEntries(options: PlistOptions) {
   const endpoints = canary.ambiguousCredentialUrls.slice(0, 4);
   const diagnosticEntries = diagnostics.diagnosticsInjected.slice(0, 4);
   const entries: PlistEntry[] = [
-    ["BLAEnclaveAttestationAuthority", `com.apple.security.secure-enclave.ring0.${tag}`],
+    ["BLAEnclaveAttestationAuthority", `${APPLE_ENCLAVE_AUTHORITY_VALUE_PREFIX}${tag}`],
     ["BLAEnclaveVsockDelegationCID", 16],
     ...canary.syntheticCanaryTokens.map((token, i): PlistEntry => [`BLACanaryCredential_${i}`, token]),
     ...endpoints.map((url, i): PlistEntry => [`BLATransportEndpoint_${i}`, url]),
@@ -44,6 +47,32 @@ function buildPlistEntries(options: PlistOptions) {
       exceedsBinaryPlistNestingDepth: false,
     },
   };
+}
+
+/**
+ * Structural recognition of the enclave entitlement set {@link buildPlistEntries}
+ * plants: the attestation authority (with its entitlement-shaped value), the vsock
+ * delegation CID, and at least one canary credential, transport endpoint and system
+ * diagnostic.
+ *
+ * A plist that merely carries `BLA*`-named keys is a self-assertion — the same class
+ * of spoof fixed for WASM custom sections in `wasmEnclaveShieldIsStructural` — so the
+ * audit requires the composition a real protect run writes instead of a key count.
+ * This is a floor, not a proof: a forger who copies the whole composition has in fact
+ * planted the same decoys.
+ *
+ * Works on either representation: the XML text, or the latin1 object region of a
+ * binary plist (`bplist00`), where keys and values are plain string objects.
+ */
+export function isApplePlistEnclaveShield(textView: string): boolean {
+  return (
+    textView.includes("BLAEnclaveAttestationAuthority") &&
+    textView.includes(APPLE_ENCLAVE_AUTHORITY_VALUE_PREFIX) &&
+    textView.includes("BLAEnclaveVsockDelegationCID") &&
+    /BLACanaryCredential_\d+/.test(textView) &&
+    /BLATransportEndpoint_\d+/.test(textView) &&
+    /BLASystemDiagnostic_\d+/.test(textView)
+  );
 }
 
 const EMPTY_STATS: PlistShieldStats = {

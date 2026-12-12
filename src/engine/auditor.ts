@@ -15,6 +15,7 @@ import type {
   ReaSemanticSimulationResult,
 } from "../core/types.js";
 import { unpackAsarBuffer } from "../shields/formats/asar.js";
+import { isApplePlistEnclaveShield } from "../shields/formats/apple-plist.js";
 import { inspectWasmBinary, listWasmCustomSectionPayloads } from "../shields/formats/wasm.js";
 import {
   containsHoneySourceMap,
@@ -1518,9 +1519,9 @@ function auditTargetUncached(
               /BLAEnclaveAttestationAuthority|BLAEnclaveVsockDelegationCID|BLACanaryCredential_\d+|BLATransportEndpoint_\d+|BLASystemDiagnostic_\d+/g,
             );
             const matchCount = blaKeys ? blaKeys.length : 0;
-            isProtected =
-              objectRegion.includes("BLAEnclaveAttestationAuthority") &&
-              matchCount >= 4;
+            // Key names are a self-assertion: require the composition a real
+            // protect run writes, not a count of `BLA*` strings.
+            isProtected = isApplePlistEnclaveShield(objectRegion);
             measuredDecoys = isProtected ? matchCount : 0;
           }
         }
@@ -1533,7 +1534,10 @@ function auditTargetUncached(
           /<!DOCTYPE\s+plist\b[^>]*\[[^\]]*\]\s*>/i.test(text);
         const blaKeys = text.match(/<key>BLA[A-Za-z0-9_]+<\/key>/g);
         const blaKeyCount = blaKeys ? blaKeys.length : 0;
-        isProtected = hasValidPlistStructure && blaKeyCount >= 4;
+        // A valid plist wrapper plus `BLA*` keys is not proof of a shield run:
+        // require the entitlement composition `buildPlistEntries` writes (see
+        // isApplePlistEnclaveShield), matching the WASM payload standard.
+        isProtected = hasValidPlistStructure && isApplePlistEnclaveShield(text);
         measuredDecoys = isProtected ? blaKeyCount : 0;
       }
       exposedItems.push({
