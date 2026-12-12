@@ -52,6 +52,16 @@
       "default": false,
       "description": "Opt-in self-seal / sibling-module integrity binding for JS/Node targets (issue #40.5). Parity with CLI --self-seal / MCP self_seal. For multi-artifact trees, bankrupt harden recommends this (selfSealRecommended) but never auto-enables for single-file projects."
     },
+    "sidecarEntangle": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in sidecar/entry entanglement strip⇒fail for JS/Python (issue #40). Parity with CLI --sidecar-entangle / MCP sidecar_entangle."
+    },
+    "requireAgentWeave": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enforce Agent-First Closed-Loop: refuse hardening if source files lack verified Stage 2 surgical weave."
+    },
     "sqliteEvalTrap": {
       "type": "boolean",
       "default": false,
@@ -86,6 +96,36 @@
       "type": "boolean",
       "default": false,
       "description": "Allow harden/defend of lane-independent JS gates (issue #40.1). Default false."
+    },
+    "allowJsAesUnwrap": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow bankrupt harden despite JS AES wrap-key unwrap footguns (red-blue round-4). Default false."
+    },
+    "allowPanelOfflineOracle": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow bankrupt harden despite panel offline-oracle packaging (red-blue round-4). Default false."
+    },
+    "allowJsWasmHydrateDump": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow bankrupt harden despite JS←WASM hydrate param-dump (red-blue round-5). Default false."
+    },
+    "allowWasmXorMaskSidecar": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow bankrupt harden despite an XOR-mask sidecar whose mask is recoverable (red-blue round-6). Default false."
+    },
+    "allowWasmSealXorKnownPlaintext": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow bankrupt harden despite seal.revision XOR known-plaintext packs (red-blue round-7). Default false."
+    },
+    "allowReleaseHygieneLeak": {
+      "type": "boolean",
+      "default": false,
+      "description": "Lab-only: allow leaked SOLUTION/dotenv/private-key/debug-symbol files in the release tree. Default false."
     }
   },
   "additionalProperties": true
