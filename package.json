@@ -1,6 +1,6 @@
 {
   "name": "bla-agents",
-  "version": "3.10.3",
+  "version": "3.10.4",
   "description": "BLA (Blind LLM Agents) — Adversarial defense shield that protects binaries, Electron apps, JS bundles, Python, WebAssembly, SQLite, AI Models, and Android DEX/IL2CPP against AI reverse-engineering agents like REA.",
   "keywords": [
     "reverse-engineering-defense",
