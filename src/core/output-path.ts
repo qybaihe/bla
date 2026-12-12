@@ -49,6 +49,42 @@ function assertNoSymlinkedOutputParents(input: string, output: string): void {
   }
 }
 
+/** Output directories the engine refuses to create a mirror tree inside. */
+const FORBIDDEN_OUTPUT_DIR_SEGMENTS: ReadonlySet<string> = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+]);
+
+/**
+ * Admission check for a caller-supplied output *directory* (CLI `--out-dir`,
+ * MCP `out_dir`, the bundler's mirror). A mirror tree is a copy of the project,
+ * so pointing it at a filesystem root, a VCS directory or a dependency
+ * directory either corrupts the repository or sprays copies where nothing reads
+ * them; and a path that is an existing file is a typo the caller should fix
+ * rather than a directory to create.
+ *
+ * Segments are compared whole, so a project folder named
+ * `my-node_modules-backup` stays a legitimate target (the same rule the esbuild
+ * plugin applies to its `node_modules` check).
+ */
+export function assertSafeOutDir(directory: string): void {
+  const resolved = resolve(directory);
+  if (dirname(resolved) === resolved) {
+    throw new Error(`Refusing a filesystem root as the output directory: ${resolved}`);
+  }
+  for (const segment of resolved.split(sep)) {
+    if (FORBIDDEN_OUTPUT_DIR_SEGMENTS.has(segment.toLowerCase())) {
+      throw new Error(`Refusing an output directory inside ${segment}: ${resolved}`);
+    }
+  }
+  const state = lstatSync(resolved, { throwIfNoEntry: false });
+  if (state && !state.isDirectory()) {
+    throw new Error(`Refusing an output directory that is not a directory: ${resolved}`);
+  }
+}
+
 /** Admission checks before any output is created. */
 export function assertSafeOutputPath(
   input: string,
