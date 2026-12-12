@@ -414,6 +414,32 @@ interface BusinessTableDigest {
   readonly rowsSha256: string;
 }
 
+/**
+ * Digest a table exactly like `sha256(JSON.stringify(rows))` did, but from any
+ * iterable: a wide table is never materialised as one array or one string.
+ * Integers arrive as BigInt (see `setReadBigInts`) and are rendered as text,
+ * because a 64-bit id does not round-trip through a JavaScript number.
+ */
+export function digestTableRows(rows: Iterable<unknown>): {
+  readonly rowCount: number;
+  readonly sha256: string;
+} {
+  const hash = createHash("sha256");
+  hash.update("[");
+  let rowCount = 0;
+  for (const row of rows) {
+    if (rowCount > 0) hash.update(",");
+    hash.update(
+      JSON.stringify(row, (_key, value: unknown) =>
+        typeof value === "bigint" ? value.toString() : value,
+      ) ?? "null",
+    );
+    rowCount++;
+  }
+  hash.update("]");
+  return { rowCount, sha256: hash.digest("hex") };
+}
+
 function snapshotBusinessDatabase(
   db: SqliteDatabase,
   excludedNames: ReadonlySet<string>,
@@ -424,34 +450,32 @@ function snapshotBusinessDatabase(
     (object) => !excludedNames.has(object.name) || (object.type !== "table" && object.type !== "view"),
   );
 
-  // Read integers as BigInt: a 64-bit value (snowflake id, nanosecond timestamp)
-  // does not fit a JavaScript number and would otherwise abort the whole run.
-  const readRows = (sql: string): unknown[] => {
+  // Stream rows straight into the hash: materialising every row of every
+  // business table twice (before and after decoration) is what used to make a
+  // large database a memory hazard.
+  const statementRows = (sql: string): Iterable<unknown> => {
     const statement = db.prepare(sql);
     statement.setReadBigInts(true);
-    return statement.all();
+    // node:sqlite only grew StatementSync.iterate after the oldest runtime this
+    // package allows, so the fallback keeps older hosts working.
+    const { iterate } = statement as { iterate?: () => Iterable<unknown> };
+    return typeof iterate === "function" ? iterate.call(statement) : statement.all();
   };
 
   const digests: BusinessTableDigest[] = [];
   for (const { name, type } of schema) {
     if (type !== "table") continue;
-    let rows: unknown[];
+    let rows: Iterable<unknown>;
     try {
-      rows = readRows(`SELECT * FROM ${quoteIdentifier(name)} ORDER BY rowid`);
+      rows = statementRows(`SELECT * FROM ${quoteIdentifier(name)} ORDER BY rowid`);
     } catch {
-      rows = readRows(`SELECT * FROM ${quoteIdentifier(name)}`);
+      rows = statementRows(`SELECT * FROM ${quoteIdentifier(name)}`);
     }
-    const hash = createHash("sha256")
-      .update(
-        JSON.stringify(rows, (_k, v) =>
-          typeof v === "bigint" ? v.toString() : v,
-        ),
-      )
-      .digest("hex");
+    const digest = digestTableRows(rows);
     digests.push({
       name,
-      rowCount: rows.length,
-      rowsSha256: hash,
+      rowCount: digest.rowCount,
+      rowsSha256: digest.sha256,
     });
   }
   return { schema, tables: digests };
