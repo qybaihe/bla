@@ -76,6 +76,46 @@ export interface EncryptStringsReport {
   readonly error?: string;
 }
 
+/**
+ * A fingerprint of one encrypted literal: stable across runs, useless to an
+ * agent that wants the value back.
+ */
+export interface EncryptedLiteralFingerprint {
+  readonly chars: number;
+  readonly sha256: string;
+}
+
+/** `EncryptStringsFileResult` without the cleartext `literals`. */
+export interface RedactedEncryptStringsFileResult
+  extends Omit<EncryptStringsFileResult, "literals"> {
+  readonly literalFingerprints: readonly EncryptedLiteralFingerprint[];
+}
+
+export interface RedactedEncryptStringsReport extends Omit<EncryptStringsReport, "files"> {
+  readonly files: readonly RedactedEncryptStringsFileResult[];
+}
+
+/**
+ * The report as the MCP tool should return it. `literals` carries the cleartext
+ * values the pass removed — useful to a local operator, but the MCP caller is
+ * the agent being blinded, so its copy keeps the counts and a stable digest per
+ * literal instead of the value itself.
+ */
+export function redactEncryptStringsReport(
+  report: EncryptStringsReport,
+): RedactedEncryptStringsReport {
+  return {
+    ...report,
+    files: report.files.map(({ literals, ...file }) => ({
+      ...file,
+      literalFingerprints: literals.map((literal) => ({
+        chars: literal.length,
+        sha256: createHash("sha256").update(literal, "utf8").digest("hex").slice(0, 16),
+      })),
+    })),
+  };
+}
+
 const TARGET_NAMES = new Set([
   "panel.html",
   "panel.htm",
