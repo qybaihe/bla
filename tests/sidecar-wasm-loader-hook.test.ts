@@ -710,3 +710,37 @@ WebAssembly.instantiate(fs.readFileSync("./other.wasm"));
   });
 
 });
+
+describe("sidecar WASM loader enforcement mode", () => {
+  it("takes the enforcement mode from the emitter, not from the artifact note", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-wasm-loader-soffold-"));
+    try {
+      const entry = fixtureComputeScore();
+      const sibSrc = "sidecar-payload\n";
+      // The note baked into the artifact claims soft-fold; the emitter is asked
+      // for the default (hard) binding. The note must not downgrade enforcement,
+      // or editing one JSON boolean in the artifact disables strip⇒fail.
+      const bound = bindWasmSidecarEntanglement({
+        entryPath: "core.wasm",
+        sidecarPaths: ["sib.bin"],
+        seedTag: "loader-soffold-v1",
+        softFold: true,
+        entryBytes: entry,
+        sidecarBytes: [new TextEncoder().encode(sibSrc)],
+      });
+      writeFileSync(join(dir, "core.wasm"), bound.bytes);
+      // No sidecar on disk: the digest must mismatch.
+      const entangled = entangleWasmLoaderWithSidecars({
+        loaderSource: LOADER_BODY,
+        wasmBytes: bound.bytes,
+        baseDir: dir,
+      });
+
+      const ran = runLoader(dir, entangled.code);
+      expect(ran.status, ran.stdout || ran.stderr).toBe(1);
+      expect(`${ran.stdout}${ran.stderr}`).toContain("integrity binding mismatch");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

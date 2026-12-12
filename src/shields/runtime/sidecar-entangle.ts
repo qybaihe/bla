@@ -1299,6 +1299,14 @@ export interface SidecarWasmLoaderInjectOptions {
   readonly carrier?: SidecarJsCarrier;
   readonly bindingName?: string;
   /**
+   * Enforcement mode for this emitted hook. The runtime must never read it back
+   * out of the artifact: `softFold` is not part of the binding digest, so a note
+   * edited to claim soft-fold would otherwise downgrade strip⇒fail to a no-op.
+   * Defaults to hard (throw on mismatch), which is what bind-time hard mode
+   * produces.
+   */
+  readonly softFold?: boolean;
+  /**
    * Optional absolute directory used to resolve relative sidecar paths from
    * the note. When omitted, the hook uses the loader file's directory
    * (`__dirname` / `import.meta.url`).
@@ -1364,6 +1372,7 @@ export function generateSidecarWasmLoaderSnippet(
   const bindingName = options.bindingName ?? `${WASM_SIDECAR_LOADER_MARKER}_${tag}`;
   assertJsBindingName(bindingName);
   const isEsm = options.carrier === "module";
+  const softFold = options.softFold === true;
   const reqHelperAlias = `_resolveWasmLoaderRequire_${tag}`;
   const idsLiteral = JSON.stringify(list);
   const sectionLiteral = JSON.stringify(WASM_SIDECAR_SECTION_NAME);
@@ -1500,7 +1509,7 @@ export function generateSidecarWasmLoaderSnippet(
   lines.push(`    var seedTag = typeof note.seedTag === "string" ? note.seedTag : "bla-sidecar-v1";`);
   lines.push(`    var entryPath = typeof note.entryPath === "string" ? note.entryPath : "";`);
   lines.push(`    var sidecarPaths = Array.isArray(note.sidecarPaths) ? note.sidecarPaths.filter(function(p){ return typeof p === "string" && p.length > 0; }) : [];`);
-  lines.push(`    var softFold = note.softFold === true;`);
+  lines.push(`    var softFold = ${softFold ? "true" : "false"};`);
   lines.push(`    var baseDir = __resolveBase();`);
   lines.push(`    var h = _c.createHash("sha256");`);
   lines.push(`    h.update(entryPath);`);
