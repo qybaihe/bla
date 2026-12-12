@@ -36,6 +36,35 @@ describe("js-wasm-hydrate-dump lint: non-Uint8Array memory views", () => {
     expect(report.findings.some((f) => f.id === "js-wasm-hydrate-param-dump")).toBe(true);
   });
 
+  it("flags a DataView / typed-array read of instance.exports.memory.buffer without an alias", () => {
+    const src = `
+const bytes = require("fs").readFileSync("core.wasm");
+async function unwrap() {
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const view = new DataView(instance.exports.memory.buffer);
+  const f64 = new Float64Array(instance.exports.memory.buffer);
+  const out = hydrate(f64);
+  const salt = view.getUint32(0, true);
+  const rounds = view.getUint32(4, true);
+  const cipherHex = view.getUint32(8, true);
+  return { out, salt, rounds, cipherHex };
+}
+module.exports = { unwrap };
+`;
+    const report = lintJsWasmHydrateDumpSource(src, { path: "license.cjs" });
+    expect(report.hasMemoryBufferRead).toBe(true);
+    expect(report.shouldRefuseBankrupt).toBe(true);
+    expect(report.findings.some((f) => f.id === "js-wasm-hydrate-param-dump")).toBe(true);
+  });
+
+  it("does not refuse an ordinary non-WASM DataView parse without hydrate or layout signals", () => {
+    const report = lintJsWasmHydrateDumpSource(
+      "module.exports = (packet) => new DataView(packet.payload.buffer).getUint32(0, true);\n",
+      { path: "packet.js" },
+    );
+    expect(report.shouldRefuseBankrupt).toBe(false);
+  });
+
   it("still does not refuse clean code that never touches a WASM memory view", () => {
     const report = lintJsWasmHydrateDumpSource(
       'const crypto = require("crypto");\nmodule.exports = (s) => crypto.createHash("sha256").update(s).digest("hex");\n',

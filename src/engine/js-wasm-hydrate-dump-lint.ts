@@ -80,10 +80,11 @@ const MAX_SCAN_CHARS = 800_000;
 
 /**
  * Host reads WASM linear memory into a JS view. `DataView` and any typed array
- * (not just `Uint8Array`) can dump the same plaintext, so match them too.
+ * (not just `Uint8Array`) can dump the same plaintext, and hosts often read
+ * `instance.exports.memory.buffer` directly without a `memory` alias.
  */
 const MEMORY_BUFFER_READ =
-  /(?:new\s+(?:Big)?(?:Uint|Int|Float)\d*(?:Clamped)?Array\s*\(\s*(?:[a-zA-Z_$][\w$]*\.)?buffer\b|new\s+DataView\s*\(\s*(?:[a-zA-Z_$][\w$]*\.)?buffer\b|new\s+Uint8Array\s*\([^)]*\.buffer\b|Buffer\.from\s*\(\s*new\s+Uint8Array\s*\([^)]*\.buffer\b|instanceof\s+WebAssembly\.Memory)/;
+  /(?:new\s+(?:(?:Big)?(?:Uint|Int|Float)\d*(?:Clamped)?Array|DataView)\s*\(\s*(?:[a-zA-Z_$][\w$]*\.)*buffer\b|new\s+(?:Uint8Array|DataView)\s*\([^)]*\.buffer\b|Buffer\.from\s*\(\s*new\s+Uint8Array\s*\([^)]*\.buffer\b|instanceof\s+WebAssembly\.Memory)/;
 
 /** Hydrate-style entry: named hydrate, or arity/export probe next to Memory. */
 const HYDRATE_CALL =
