@@ -100,3 +100,7 @@ process.stdout.write(
     outputSha256: observedSha,
   })}\n`,
 );
+// The JSON above is the machine-readable result; the exit code is the contract
+// a CI gate reads. Without it a run that recorded a failure — a hardened count
+// mismatch, hash drift, failed verification, or a thrown error — still exits 0.
+process.exitCode = errors > 0 ? 1 : 0;
