@@ -18,7 +18,7 @@ import { physicalPath } from "../core/output-path.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
 
 export { compileExcludeMatcher };
-import { classifyBrowserBundles } from "./browser-bundle.js";
+import { classifyBrowserBundlesWithStatus } from "./browser-bundle.js";
 import { isKnownBlaOutput, registerBlaOutput, resolveBlaStateRoot } from "../core/output-registry.js";
 import { lintPlaintextSecretsFile } from "./plaintext-secret-lint.js";
 import {
@@ -538,6 +538,12 @@ export interface HardenProjectReport {
     readonly relativePath: string;
     readonly reason: string;
   }[];
+  /**
+   * True when the browser/Node classification read all the HTML pages it
+   * allows and more exist, so a browser bundle may have been classified as
+   * Node. The verdicts are still usable, but they are not a complete scan.
+   */
+  readonly browserBundleHtmlScanTruncated?: boolean;
   /**
    * Python module that now checks its hardened sibling files when it is
    * imported (sidecar entanglement). The check needs those files as shipped:
@@ -2037,6 +2043,11 @@ function withNextSteps(
       `The integrity binding (self_seal / sidecar_entangle) does not cover ${skipped.length} artifact(s) — ${skipped.slice(0, 3).map((b) => b.relativePath).join(", ")}${skipped.length > 3 ? ", …" : ""}; integrityBindingSkipped gives the reason for each. They are still hardened, but tampering with them is not detected at load time (for a web build use server-side checks and Subresource Integrity).`,
     );
   }
+  if (report.browserBundleHtmlScanTruncated === true) {
+    steps.push(
+      "The browser/Node classification stopped at its HTML page cap and more pages exist, so a front-end bundle may have been classified as Node. Hardening still succeeded, but re-run with a smaller tree or harden the front-end chunks separately if a binding was added where a page cannot load it.",
+    );
+  }
   if (report.outputSize !== undefined) {
     const { inputBytes, outputBytes, largestGrowth } = report.outputSize;
     const growth = outputBytes - inputBytes;
@@ -2394,10 +2405,11 @@ function hardenProjectCore(
   const jsDiscovered = discovered.filter(
     (a) => a.format === "javascript" || a.format === "typescript",
   );
-  const browserBundles = classifyBrowserBundles(
+  const browserClassification = classifyBrowserBundlesWithStatus(
     discovered.filter((a) => a.format === "javascript" || a.format === "typescript" || a.format === "html-bundle"),
     absDir,
   );
+  const browserBundles = browserClassification.verdicts;
   const hasNodeJsHost = jsDiscovered.some((a) => !browserBundles.has(a.path));
   const integrityBindingRequested =
     options.selfSeal === true || options.sidecarEntangle === true;
@@ -2647,6 +2659,9 @@ function hardenProjectCore(
     ...(discovery.nextOffset !== undefined ? { nextOffset: discovery.nextOffset } : {}),
     ...(integrityBindingSkipped.length > 0
       ? { integrityBindingSkipped: integrityBindingSkipped.slice() }
+      : {}),
+    ...(browserClassification.htmlScanTruncated
+      ? { browserBundleHtmlScanTruncated: true as const }
       : {}),
     ...(discovery.readErrors.length > 0
       ? { discoveryReadErrors: discovery.readErrors }
