@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.4] — 2026-12-12
+
+Direnv `.envrc` release-hygiene scanning, invisible-mark stripping in agent-facing weave instructions, MCP `bla_encrypt_strings` cleartext redaction, AST-verified encrypt-strings stub detection, WASM hydrate-dump `DataView`/typed-array coverage, browser-bundle HTML page-cap honesty, and IPC ambiguity counter precision, integrating 10 verified community PRs (thanks @DeryFerd; 379 test files / 2,266 tests passing).
+
+### Security
+- **Direnv `.envrc` release-hygiene scan (#552):** `lintReleaseHygieneFile` and `discoverAndLintReleaseHygiene` share one `isDotenvCandidateName` predicate covering `.envrc` and `.envrc.<mode>` (still excluding `.example`, `.sample`, `.template`, and `.dist` templates) and recognize leading shell `export KEY=…` assignments, so a populated direnv file is refused like `.env`.
+- **Agent-facing weave instruction invisible-mark stripping (#558):** `sanitizeAgentText` strips bidi overrides/isolates, zero-width space/non-joiner, LRM/RLM/ALM, soft hyphen, BOM, and Mongolian vowel separator (matching `sanitizeTerminalText` and keeping U+200D), so a crafted file name cannot reorder or hide text inside an agent instruction.
+- **MCP `bla_encrypt_strings` literal redaction (#559):** `redactEncryptStringsReport` replaces `files[].literals` with `literalFingerprints` (`{ chars, sha256 }` 16-hex prefix) in the MCP `bla_encrypt_strings` tool response, keeping removed cleartext secrets out of the agent transcript while CLI and library callers retain `literals`.
+- **Encrypt-strings already-stubbed guard (#560):** `hasBlaDecryptStub` parses the source and requires actual `_blaS` and `_blaT` `VariableDeclarator` declarations before skipping the pass, so a string literal or comment mentioning `var _blaS=` / `var _blaT=` no longer ships cleartext under a silent `noop`.
+- **WASM hydrate-dump `DataView` and typed-array reads (#561):** `MEMORY_BUFFER_READ` in `js-wasm-hydrate-dump-lint` matches `new DataView(...)` and all typed-array views over `.buffer`, including multi-segment member chains such as `instance.exports.memory.buffer`, while ordinary non-WASM `DataView` parsing without hydrate/layout signals stays non-refusing.
+
+### Fixed
+- **Browser-bundle HTML page-cap honesty (#557):** `classifyBrowserBundlesWithStatus` reports `htmlFilesScanned` and `htmlScanTruncated` when more HTML pages exist than the 64-page scan cap, and `hardenProject` records `browserBundleHtmlScanTruncated` with a `nextSteps` action so a front-end bundle classified as Node is visible; `classifyBrowserBundles` keeps its map-only signature.
+- **JS shield IPC ambiguity site accounting (#556):** `ipcAmbiguitySitesInjected` counts only `ipc-channel` and `ipc-handler` obligation families from the exhaustion flood instead of `totalDecoyObligations`, so the reported IPC count no longer scales with unrelated storage, timer, promise, or task decoys.
+
+### Tests & Documentation
+- **Website hero benchmark count (#553), config schema parity (#554), and nightly benchmark note (#555):** `website/index.html` states `16 / 16` pinned against `runShowcaseBenchmark()`, `website/schemas/bla.config.v1.json` declares the eight missing `BlaProjectConfig` boolean fields pinned by a schema-drift test, and `NIGHTLY.md` notes that pre-3.6.0 entries report the historical 14-target suite while the current gate is 16 targets.
+
 ## [3.10.3] — 2026-12-12
 
 Bind-scope runtime-check verification, walk- and scan-cutoff honesty across the JS/WASM/key refuse gates, fail-closed empty polymorph comparisons, unreadable-artifact discovery reporting, ASAR pack header ceiling, `--dry-run` refusal on writing subcommands, and SARIF warning-level fidelity, integrating 12 verified community PRs (thanks @DeryFerd; 369 test files / 2,245 tests passing).
