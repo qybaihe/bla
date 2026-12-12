@@ -536,18 +536,21 @@ function wasmEnclaveShieldIsStructural(bytes: Buffer): boolean {
 const MAX_AUDIT_CACHE_ENTRIES = 64;
 const auditFileCache = new Map<string, { readonly stamp: string; readonly report: AuditReport }>();
 
-export function auditTarget(targetPath: string): AuditReport {
+export function auditTarget(
+  targetPath: string,
+  options: AuditTargetOptions = {},
+): AuditReport {
   const absPath = resolve(targetPath);
   const stat = statSync(absPath, { throwIfNoEntry: false });
   // Only regular files: editing a nested file does not update a directory's mtime.
-  if (!stat?.isFile()) return auditTargetUncached(targetPath);
+  if (!stat?.isFile()) return auditTargetUncached(targetPath, options);
   const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   // recommendedCommand echoes the caller's raw targetPath spelling, so key on both.
-  const key = `${absPath}\0${targetPath}`;
+  const key = `${absPath}\0${targetPath}\0${options.maxTextBytes ?? ""}`;
   const cached = auditFileCache.get(key);
   if (cached?.stamp === stamp) return cached.report;
 
-  const report = auditTargetUncached(targetPath);
+  const report = auditTargetUncached(targetPath, options);
   if (auditFileCache.size >= MAX_AUDIT_CACHE_ENTRIES) {
     const oldest = auditFileCache.keys().next().value;
     if (oldest !== undefined) auditFileCache.delete(oldest);
@@ -556,21 +559,61 @@ export function auditTarget(targetPath: string): AuditReport {
   return report;
 }
 
+export interface AuditTargetOptions {
+  /**
+   * Override the read ceiling for text/source formats (JS/TS/HTML/sourcemap/
+   * Python/source plist). Binary containers stay uncapped: `#295` closed an
+   * unconditional cap because `.asar`, `.gguf`, `.safetensors`, `.dll` and
+   * native binaries routinely exceed it. Tests lower this to exercise the
+   * refusal without a 64 MiB fixture.
+   */
+  readonly maxTextBytes?: number;
+}
+
+/** Text/source formats are read whole into memory, so they get a ceiling. */
+const MAX_TEXT_AUDIT_BYTES = 64 * 1024 * 1024;
+const TEXT_AUDIT_FORMATS: ReadonlySet<ArtifactFormat> = new Set<ArtifactFormat>([
+  "javascript",
+  "typescript",
+  "html-bundle",
+  "sourcemap",
+  "python-source",
+  "apple-plist",
+]);
+
 /**
  * Read a single-file audit target, recording a read failure instead of throwing.
  * The directory path already lists members it could not read in
  * `unreadableFiles` and returns a `partial` report; the single-file path threw,
  * so `bla audit app.js --json` printed a bare EPERM and no JSON at all.
  *
- * No size cap here on purpose: an unconditional cap was proposed in #295 and
- * declined because `.asar`, `.gguf`, `.safetensors`, `.dll` and native binaries
- * routinely exceed it, and one existing branch reports a >64 MiB managed
- * metadata budget.
+ * Text/source formats go through the shared bounded, no-follow reader: a text
+ * file is scanned in memory, so a multi-gigabyte or sparse one must be named
+ * rather than loaded. Binary containers keep the uncapped read on purpose (see
+ * `#295` and `AuditTargetOptions.maxTextBytes`).
  */
 function readAuditTargetBytes(
   absPath: string,
   unreadableFiles: string[],
+  format: ArtifactFormat,
+  maxTextBytes: number,
 ): Buffer | undefined {
+  if (TEXT_AUDIT_FORMATS.has(format)) {
+    let size: number;
+    try {
+      size = statSync(absPath).size;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "unreadable";
+      unreadableFiles.push(`${basename(absPath)}: ${code}`);
+      return undefined;
+    }
+    if (size > maxTextBytes) {
+      unreadableFiles.push(
+        `${basename(absPath)}: ${size} bytes is above the ${maxTextBytes}-byte text-scan ceiling; not read`,
+      );
+      return undefined;
+    }
+  }
   try {
     return readFileSync(absPath);
   } catch (error) {
@@ -580,7 +623,10 @@ function readAuditTargetBytes(
   }
 }
 
-function auditTargetUncached(targetPath: string): AuditReport {
+function auditTargetUncached(
+  targetPath: string,
+  options: AuditTargetOptions = {},
+): AuditReport {
   const absPath = resolve(targetPath);
   const unreadableFiles: string[] = [];
   let format: ArtifactFormat = "unknown";
@@ -791,7 +837,14 @@ function auditTargetUncached(targetPath: string): AuditReport {
     };
   } else {
     const rawBytes =
-      detectionError !== undefined ? undefined : readAuditTargetBytes(absPath, unreadableFiles);
+      detectionError !== undefined
+        ? undefined
+        : readAuditTargetBytes(
+            absPath,
+            unreadableFiles,
+            format,
+            options.maxTextBytes ?? MAX_TEXT_AUDIT_BYTES,
+          );
     byteSize = rawBytes?.length ?? 0;
     sha256 = createHash("sha256").update(rawBytes ?? Buffer.alloc(0)).digest("hex");
     // A target that cannot be read still gets a report: the directory path
