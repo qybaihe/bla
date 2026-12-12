@@ -24,3 +24,29 @@ export function sanitizeTerminalText(text: string): string {
     "?",
   );
 }
+
+/**
+ * Serialize machine-readable output (CLI `--json`, and anything else that prints a
+ * payload to a terminal) so artifact-derived strings cannot smuggle control
+ * characters past `JSON.stringify`.
+ *
+ * `JSON.stringify` escapes C0 but leaves C1 (`U+0080`-`U+009F`) intact, so a crafted
+ * file name carrying `U+009B`/`U+009D` can still drive a terminal that honours 8-bit
+ * C1 even though every human-readable formatter goes through
+ * {@link sanitizeTerminalText}. Non-ASCII is emitted as `\uXXXX` escapes: the output
+ * stays valid JSON and round-trips exactly, which is the same rule the read-only
+ * package applies to its own JSON (`packages/bla-readonly/src/cli.mjs`).
+ */
+export function stringifySanitizedJson(
+  value: unknown,
+  replacer?: ((key: string, value: unknown) => unknown) | null,
+  space?: number | string,
+): string | undefined {
+  const json =
+    replacer == null
+      ? JSON.stringify(value, null, space)
+      : JSON.stringify(value, replacer, space);
+  // `\n` is excluded on purpose: it is the structural newline `space` indentation
+  // emits, and a newline inside a string value is already escaped by JSON.stringify.
+  return json?.replace(/[^\x20-\x7e\n]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
