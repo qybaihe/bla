@@ -1629,6 +1629,15 @@ const LEGAL_NOTICE_COMMENT_RE =
   /@license\b|@preserve\b|@copyright\b|SPDX-License-Identifier|\bCopyright\b|\(c\)\s*\d{4}|©|\bLicensed under\b|\bAll rights reserved\b/i;
 const SOURCE_DIRECTIVE_COMMENT_RE = /^\s*[@#]\s*source(?:Mapping)?URL\s*=/i;
 const JSX_PRAGMA_COMMENT_RE = /@jsx(?:Frag|ImportSource|Runtime)?\b/;
+/**
+ * Comments that instruct a downstream tool instead of describing the code: a
+ * scrambled `@ts-expect-error` turns the suppressed type error back on, a lost
+ * `eslint-disable` changes lint results, `istanbul`/`c8`/`v8 ignore` changes
+ * coverage, and `#__PURE__` or a webpack magic comment changes what a bundler
+ * drops. They carry no business logic, so keep them verbatim.
+ */
+const TOOLING_DIRECTIVE_COMMENT_RE =
+  /@ts-(?:expect-error|ignore|nocheck|check)\b|eslint-(?:disable|enable)(?:-next-line|-line)?\b|\b(?:istanbul|c8|v8) ignore\b|#?__PURE__|@vite-ignore\b|webpack(?:ChunkName|Ignore|Prefetch|Preload|Mode)\b/i;
 
 function isLegalNoticeComment(comment: t.Comment): boolean {
   return (
@@ -3517,7 +3526,13 @@ export function transformJavaScriptWithBlaShield(
   // 2c. Transform / relocate comments so original Chinese/doc comments are not pristine
   if (ast.comments) {
     for (const c of ast.comments) {
-      if (SOURCE_DIRECTIVE_COMMENT_RE.test(c.value) || JSX_PRAGMA_COMMENT_RE.test(c.value)) continue;
+      if (
+        SOURCE_DIRECTIVE_COMMENT_RE.test(c.value) ||
+        JSX_PRAGMA_COMMENT_RE.test(c.value) ||
+        TOOLING_DIRECTIVE_COMMENT_RE.test(c.value)
+      ) {
+        continue;
+      }
       // Licence banners ship verbatim; everything else is scrambled below.
       if (isLegalNoticeComment(c)) continue;
       // Relocate + scramble: destroy verbatim original comments (incl. Chinese docs)

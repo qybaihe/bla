@@ -37,6 +37,30 @@ describe("anti static de-blinding: scrambled comments and attestation banner are
     expect(seen.size).toBeGreaterThan(50);
   });
 
+  it("keeps tooling directives a downstream compiler, linter or bundler reads", () => {
+    const src = [
+      "// @ts-expect-error deliberate mismatch",
+      "const a = 1;",
+      "/* eslint-disable no-console */",
+      "/*#__PURE__*/ (function sideEffectFree() { return 1; })();",
+      "/* istanbul ignore next */",
+      "function uncovered() { return 2; }",
+      "module.exports = { a, uncovered };",
+    ].join("\n");
+    const out = transformJavaScriptWithBlaShield(src, {
+      intensity: "bankrupt",
+      seed: "directive-keep",
+      sourceType: "commonjs",
+    }).code;
+    // A scrambled directive silently changes downstream behavior: tsc stops
+    // suppressing the error, eslint stops skipping the rule, and the bundler
+    // stops tree-shaking the annotated call.
+    expect(out).toContain("@ts-expect-error");
+    expect(out).toContain("eslint-disable");
+    expect(out).toContain("#__PURE__");
+    expect(out).toContain("istanbul ignore");
+  });
+
   it("scrambles real JS comments into non-fingerprinted, plausible text", () => {
     const src = [
       "// 原始中文注释：计算授权",
