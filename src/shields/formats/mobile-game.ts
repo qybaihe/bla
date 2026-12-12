@@ -116,13 +116,16 @@ export function protectAndroidDexBuffer(
   // Trailer doubles as a string-pool pollution region for JADX/JEB string scanners
   // and plants JNI-mangled Java_* names that match the decoy .so exports (REA #7472).
   const jniNames = buildJniExportNames(prng, intensity === "stealth" ? 8 : intensity === "balanced" ? 16 : 48);
-  const trailerText = [
-    "\0[BLA-DEX-SHIELD-V1]",
+  // No fixed self-marker here: a stable `[BLA-…-SHIELD]` literal is a static
+  // fingerprint an REA-class agent greps to drop the whole injected frame, and
+  // `inspectAndroidDex` recognizes the shield structurally (decoy class
+  // descriptors) instead.
+  const trailerText = `\0${[
     ...decoyClasses,
     ...jniNames,
     ...chaffPayloads.map((p) => p.rawText),
     ...deception.textRecords,
-  ].join("\0") + "\0";
+  ].join("\0")}\0`;
 
   const outDex = Buffer.concat([bytes, Buffer.from(trailerText, "utf8")]);
   // Update file_size at offset 32
@@ -175,10 +178,7 @@ export function protectIl2cppMetadataBuffer(
     literals.push(rec);
   }
 
-  const trailer = Buffer.from(
-    `\0[BLA-IL2CPP-SHIELD]\0${literals.join("\0")}\0`,
-    "utf8",
-  );
+  const trailer = Buffer.from(`\0${literals.join("\0")}\0`, "utf8");
 
   return {
     buffer: Buffer.concat([header, trailer]),
