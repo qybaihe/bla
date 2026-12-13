@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
+import { assertSafeOutDir } from "../core/output-path.js";
 import { writeFileAtomicSync } from "./protector.js";
 
 export const BIND_SCOPE_SCHEMA = "bla-bind-scope/v1" as const;
@@ -694,6 +695,7 @@ export function applyBindScope(
   }
 
   const outRoot = options.outDir ? resolve(options.outDir) : absDir;
+  if (options.outDir) assertSafeOutDir(outRoot);
   const contractPath = join(outRoot, BIND_SCOPE_FILE_NAME);
   const entrySrc =
     options.entryPath ??

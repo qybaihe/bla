@@ -30,6 +30,7 @@ import {
   renderDecoderFunction,
 } from "./string-decoder-stub.js";
 import { writeRawFileAtomicSync } from "./protector.js";
+import { assertSafeOutDir } from "../core/output-path.js";
 import {
   classifySensitiveLiteral,
   lintPlaintextSecretsSource,
@@ -632,6 +633,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
     const rootPrng = new SeededPrng(options.seed).derive("string.encrypt");
     const includeUrls = options.includeUrls !== false;
     const outDir = options.outDir ? resolve(options.outDir) : null;
+    if (outDir) assertSafeOutDir(outDir);
     if (outDir && !options.dryRun) mkdirSync(outDir, { recursive: true });
 
     const files: EncryptStringsFileResult[] = [];
