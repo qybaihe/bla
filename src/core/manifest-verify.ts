@@ -1,4 +1,4 @@
-import { createHash, createPublicKey } from "node:crypto";
+import { createHash, createPublicKey, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -277,9 +277,15 @@ export function verifyManifestFile(
       };
     }
     try {
-      const expected = normalizePublicKeyPem(readPinnedPublicKeyOrThrow(publicKeyPath));
-      const actual = normalizePublicKeyPem(embedded);
-      if (expected !== actual) {
+      // Byte compare, constant time, matching the DER comparison the
+      // signature-level verifier already performs (manifest-signature-
+      // verification.ts). The key is public, so this is defence in depth.
+      const expected = Buffer.from(
+        normalizePublicKeyPem(readPinnedPublicKeyOrThrow(publicKeyPath)),
+        "utf8",
+      );
+      const actual = Buffer.from(normalizePublicKeyPem(embedded), "utf8");
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
         return {
           ok: false,
           signed: true,
@@ -367,7 +373,14 @@ export function verifyManifestFile(
     }
     try {
       const actualSha = hashArtifactBytesSync(resolvedArtifactPath);
-      if (actualSha !== expectedSha.toLowerCase()) {
+      const expectedHex = expectedSha.toLowerCase();
+      // Compare the digests as bytes, constant time, the way the pinned-key check
+      // does. The digest is public (it is carried inside the signed manifest), so
+      // this is defence in depth rather than a reachable timing oracle.
+      const digestMismatch =
+        actualSha.length !== expectedHex.length ||
+        !timingSafeEqual(Buffer.from(actualSha, "hex"), Buffer.from(expectedHex, "hex"));
+      if (digestMismatch) {
         return {
           ok: false,
           signed: true,
