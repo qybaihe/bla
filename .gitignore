@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+target/
+cache/
 *.tsbuildinfo
 .DS_Store
 *.log
