@@ -4060,6 +4060,79 @@ export function transformJavaScriptWithBlaShield(
   // to an odd constant when the module seed is absent or not yet initialised,
   // and the stepper is only called when it is in scope. With both present the
   // behaviour is exactly the unguarded one.
+  //
+  // Runtime-value-driven alias residual (anti static de-blinding, ReClarity-class).
+  // A shape-based de-blinder folds a decoy only when it can prove a single answer
+  // for every value a guard holds; an optional-chaining selector pyramid whose
+  // branch key is a *runtime* value (here the function's own first parameter) has
+  // no static proof of a dead branch, so the tool must keep it and the downstream
+  // semantic analyser stays at its `alias-selections` limit. The standalone tarpit
+  // block carries this shape too, but it is an additive island a de-blinder drops
+  // whole; woven into a real function body and folded into the frame seed it reads,
+  // it cannot be removed without removing the customer's own code. Every `a{i}`
+  // resolves to `undefined` for any key (`a0 = {}` has neither `x` nor `y`), so the
+  // tail is always `undefined ?? 0 === 0` and the XOR into the frame seed is the
+  // identity on all 32 bits (bit 0 / parity included): runtime behaviour is exactly
+  // the unwoven one, while the chain is statically unfoldable.
+  const aliasResidualDepth =
+    intensity === "bankrupt"
+      ? 28
+      : intensity === "maximum"
+        ? 20
+        : intensity === "balanced"
+          ? 12
+          : 0;
+  /**
+   * Build the selector-pyramid statements plus the tail read folded into the
+   * frame seed. Returns `undefined` when the shape is disabled (stealth) or no
+   * collision-free name set could be drawn. Names are function-local `const`s
+   * placed at the very top of the body (after any directive prologue, which
+   * Babel keeps in `body.directives`), so they only have to avoid the customer
+   * identifiers already in the program and this function's own frame-seed name.
+   */
+  const buildRuntimeAliasResidual = (
+    paramName: string,
+    localSeedName: string,
+  ): { readonly stmts: t.Statement[]; readonly tail: t.Expression } | undefined => {
+    if (aliasResidualDepth < 2) return undefined;
+    let base: string | undefined;
+    for (let attempt = 0; attempt < 8 && base === undefined; attempt++) {
+      const candidate = prng.identifier({ style: "privateCamel", hint: "aliasLink", entropy: 4 });
+      let clash = candidate === localSeedName || candidate === paramName;
+      for (let i = 0; i <= aliasResidualDepth && !clash; i++) {
+        if (customerProgramLevelNames.has(`${candidate}$${i}`)) clash = true;
+      }
+      if (!clash) base = candidate;
+    }
+    if (base === undefined) return undefined;
+    const nodeName = (i: number): string => `${base}$${i}`;
+    const stmts: t.Statement[] = [
+      t.variableDeclaration("const", [
+        t.variableDeclarator(t.identifier(nodeName(0)), t.objectExpression([])),
+      ]),
+    ];
+    for (let i = 1; i <= aliasResidualDepth; i++) {
+      stmts.push(
+        t.variableDeclaration("const", [
+          t.variableDeclarator(
+            t.identifier(nodeName(i)),
+            t.conditionalExpression(
+              t.identifier(paramName),
+              t.optionalMemberExpression(t.identifier(nodeName(i - 1)), t.identifier("x"), false, true),
+              t.optionalMemberExpression(t.identifier(nodeName(i - 1)), t.identifier("y"), false, true),
+            ),
+          ),
+        ]),
+      );
+    }
+    // `(aTail ?? 0) | 0` — always 0, folded into the frame seed by the caller.
+    const tail = t.binaryExpression(
+      "|",
+      t.logicalExpression("??", t.identifier(nodeName(aliasResidualDepth)), t.numericLiteral(0)),
+      t.numericLiteral(0),
+    );
+    return { stmts, tail };
+  };
   for (let bIdx = 0; bIdx < functionBodies.length; bIdx++) {
     const body = functionBodies[bIdx]!;
     const localInfo = fnLocalSeedByBody.get(body);
@@ -4086,7 +4159,7 @@ export function transformJavaScriptWithBlaShield(
           break;
         }
       }
-      const seedInitExpr: t.Expression = paramName
+      let seedInitExpr: t.Expression = paramName
         ? t.binaryExpression(
             ">>>",
             t.binaryExpression(
@@ -4132,6 +4205,18 @@ export function transformJavaScriptWithBlaShield(
             t.numericLiteral(0),
           )
         : buildGuardedSeedRead();
+      // Fold a runtime-value-driven alias residual into the frame seed. Only when
+      // the function has a plain identifier parameter: the branch key must be a
+      // runtime value for the chain to be statically unfoldable. The tail is
+      // always 0, so the frame-seed value (and every predicate that reads it) is
+      // unchanged; the chain declarations go in ahead of the frame-seed `const`.
+      if (paramName) {
+        const residual = buildRuntimeAliasResidual(paramName, localInfo.localSeedName);
+        if (residual) {
+          prefixStmts.push(...residual.stmts);
+          seedInitExpr = t.binaryExpression("^", seedInitExpr, residual.tail);
+        }
+      }
       prefixStmts.push(
         t.variableDeclaration("const", [
           t.variableDeclarator(t.identifier(localInfo.localSeedName), seedInitExpr),
