@@ -10,7 +10,7 @@ import {
 } from "./core/config.js";
 import { inspectReleaseExposure } from "./core/release-exposure.js";
 import { buildSarifReport } from "./core/sarif.js";
-import { sanitizeTerminalText } from "./core/terminal-text.js";
+import { sanitizeTerminalText, stringifySanitizedJson } from "./core/terminal-text.js";
 import { verifyManifestFile } from "./core/manifest-verify.js";
 import type { ProtectionIntensity } from "./core/types.js";
 import { auditTarget } from "./engine/auditor.js";
@@ -871,7 +871,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           yes: parsed.yes,
           env: process.env,
         });
-        if (parsed.json) console.log(JSON.stringify(res, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(res, null, 2));
         else console.log(formatSetupReport(res));
         return res.status === "applied" || res.status === "planned" ? 0 : 1;
       }
@@ -882,7 +882,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           env: process.env,
           projectDirectory: process.cwd(),
         });
-        if (parsed.json) console.log(JSON.stringify(doc, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(doc, null, 2));
         else console.log(formatDoctorReport(doc));
         return doc.healthy ? 0 : 1;
       }
@@ -896,7 +896,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           globalUpdateCommand: "npm install --global bla-agents@latest",
         };
         if (parsed.json) {
-          console.log(JSON.stringify(updateInfo, null, 2));
+          console.log(stringifySanitizedJson(updateInfo, null, 2));
         } else {
           console.log(`${formatBanner()}\n\nBLA v${BLA_IDENTITY.version} update workflow:\n  • Global CLI update:   npm install --global bla-agents@latest\n  • Agent MCP refresh:   npx bla-agents@latest setup\n`);
         }
@@ -910,7 +910,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           dryRun: parsed.dryRun,
           env: process.env,
         });
-        if (parsed.json) console.log(JSON.stringify(res, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(res, null, 2));
         else if (parsed.dryRun) {
           console.log(`Dry-run: would remove BLA configuration from ${res.removedClients.length} client(s).`);
         } else {
@@ -923,7 +923,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const dir = parsed.positionals[0] ?? process.cwd();
         const res = initBlaConfig(dir, parsed.inPlace);
         if (parsed.json) {
-          console.log(JSON.stringify(res, null, 2));
+          console.log(stringifySanitizedJson(res, null, 2));
         } else {
           console.log(
             res.created
@@ -941,7 +941,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = inspectReleaseExposure(target);
-        console.log(JSON.stringify(report, null, 2));
+        console.log(stringifySanitizedJson(report, null, 2));
         return report.status === "complete" ? 0 : 2;
       }
 
@@ -966,7 +966,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             ? previewHardenRestore(directory)
             : restoreHardenedProject(directory, { clearStaleLock: parsed.clearStaleLock });
           if (parsed.json) {
-            console.log(JSON.stringify(restored, null, 2));
+            console.log(stringifySanitizedJson(restored, null, 2));
           } else if (restored.status === "restored" || restored.status === "planned") {
             const action = parsed.dryRun ? "Would restore" : "Restored";
             console.log(
@@ -1056,7 +1056,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           ...(parsed.output !== undefined ? { outputDirectory: parsed.output } : {}),
         });
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(formatHardenProjectReport(report));
         }
@@ -1140,10 +1140,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         registerBlaOutput(report.outputPath);
         if (parsed.sarif) {
           console.log(
-            JSON.stringify(buildSarifReport(report.beforeAudit, report.releaseExposure), null, 2),
+            stringifySanitizedJson(buildSarifReport(report.beforeAudit, report.releaseExposure), null, 2),
           );
         } else if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(formatOneClickDefenseReport(report));
         }
@@ -1196,7 +1196,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.json) {
           // Strip heavy details.details raw blobs for CLI JSON by default — keep findings/blocking.
           const { details: _details, ...compact } = report;
-          console.log(JSON.stringify({ ...compact, detailCounts: {
+          console.log(stringifySanitizedJson({ ...compact, detailCounts: {
             seals: report.details.seals.length,
             wasmParams: report.details.wasmParams.length,
             jsAes: report.details.jsAes.length,
@@ -1211,7 +1211,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             releaseHygiene: report.details.releaseHygiene.length,
           } }, null, 2));
         } else if (parsed.sarif) {
-          console.log(JSON.stringify(buildPackagingGatesSarif(report), null, 2));
+          console.log(stringifySanitizedJson(buildPackagingGatesSarif(report), null, 2));
         } else {
           console.log(formatPackagingGatesReport(report));
         }
@@ -1226,7 +1226,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintLaneIndependenceFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA lane-independence lint — ${sanitizeTerminalText(resolve(target))}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1248,7 +1248,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintSealCommitmentFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA seal-commitment lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1272,7 +1272,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintWasmParamCarrierFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA wasm-param-carrier lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1296,7 +1296,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintPanelDeriveAbiFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA panel-derive ABI lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1322,7 +1322,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintJsAesUnwrapFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA js-aes-unwrap lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1347,7 +1347,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintJsWasmHydrateDumpFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA js-wasm-hydrate-dump lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1371,7 +1371,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = lintWasmXorMaskSidecarFile(resolve(target));
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA wasm-xor-mask-sidecar lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1398,7 +1398,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const sealArg = parsed.positionals[1];
         const report = lintWasmSealXorKnownPlaintextFile(resolve(target), sealArg ? resolve(sealArg) : undefined);
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`BLA wasm-seal-xor-known-plaintext lint — ${sanitizeTerminalText(report.path)}`);
           console.log(sanitizeTerminalText(report.oneLineAdvice));
@@ -1424,9 +1424,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const report = auditTarget(target);
         if (parsed.sarif) {
-          console.log(JSON.stringify(buildSarifReport(report), null, 2));
+          console.log(stringifySanitizedJson(buildSarifReport(report), null, 2));
         } else if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(formatAuditReport(report));
         }
@@ -1521,7 +1521,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
               }
             : res;
         registerBlaOutput(finalRes.outputPath);
-        if (parsed.json) console.log(JSON.stringify(finalRes, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(finalRes, null, 2));
         else console.log(formatProtectionResult(finalRes));
         // `protectionSkipped` means the engine recorded that a shield did not do
         // its work (e.g. an XML plist whose root is not a <dict>). Reporting
@@ -1556,7 +1556,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           ...(parsed.selfSeal ? { selfSealEnabled: true } : {}),
           ...(parsed.sidecarEntangle ? { sidecarEntangleEnabled: true } : {}),
         });
-        if (parsed.json) console.log(JSON.stringify(report, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(report, null, 2));
         else console.log(formatVerificationReport(report));
         if (parsed.failUnder !== undefined && report.defenseScore < parsed.failUnder) {
           return 2;
@@ -1568,7 +1568,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const bench = await runShowcaseBenchmark(
           parsed.seed !== undefined ? { seed: parsed.seed } : {},
         );
-        if (parsed.json) console.log(JSON.stringify(bench, null, 2));
+        if (parsed.json) console.log(stringifySanitizedJson(bench, null, 2));
         else console.log(formatBenchmarkReport(bench));
         return bench.cases.some((entry) => entry.functionalCheckPassed === false) ? 2 : 0;
       }
@@ -1582,12 +1582,12 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           const outPath = resolve(parsed.output);
           writeFileAtomicSync(outPath, emitted.content, "utf8");
           if (parsed.json) {
-            console.log(JSON.stringify({ ...emitted, outputPath: outPath }, null, 2));
+            console.log(stringifySanitizedJson({ ...emitted, outputPath: outPath }, null, 2));
           } else {
             console.log(`Emitted ${emitted.language.toUpperCase()} defense header to ${sanitizeTerminalText(outPath)} (${emitted.decoyFunctionsCount} decoy tarpit functions).`);
           }
         } else if (parsed.json) {
-          console.log(JSON.stringify(emitted, null, 2));
+          console.log(stringifySanitizedJson(emitted, null, 2));
         } else {
           console.log(emitted.content);
         }
@@ -1605,7 +1605,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           requireArtifact: parsed.requireArtifact,
         });
         if (parsed.json) {
-          console.log(JSON.stringify(result, null, 2));
+          console.log(stringifySanitizedJson(result, null, 2));
         } else {
           // `ok` speaks for the manifest's signature; the manifest's own
           // stage-4 verdict is a separate fact a release check must see.
@@ -1630,7 +1630,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const result = verifySidecarTarget(target, parsed.baseDir);
         if (parsed.json) {
-          console.log(JSON.stringify(result, null, 2));
+          console.log(stringifySanitizedJson(result, null, 2));
         } else {
           console.log(
             `${result.ok ? "VALID" : "INVALID"}: [${sanitizeTerminalText(result.verifier)}] ${sanitizeTerminalText(result.reason)}`,
@@ -1642,7 +1642,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       case "weave-plan": {
         const target = parsed.positionals[0] ?? process.cwd();
         const plan = buildWeavePlan(target);
-        console.log(JSON.stringify(plan, null, 2));
+        console.log(stringifySanitizedJson(plan, null, 2));
         return plan.overallStatus === "unsupported" ? 2 : 0;
       }
 
@@ -1650,7 +1650,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const target = parsed.positionals[0] ?? process.cwd();
         const report = verifyWeaveTarget(target);
         if (parsed.json) {
-          console.log(JSON.stringify(report, null, 2));
+          console.log(stringifySanitizedJson(report, null, 2));
         } else {
           console.log(`${report.overallPassed ? "PASSED" : "FAILED"} (weaveScore: ${report.weaveScore}/100): ${sanitizeTerminalText(report.summary)}`);
           for (const action of report.agentActions) {
