@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 export type BoundedRegularFileRead =
   | { readonly kind: "missing" }
@@ -45,7 +45,18 @@ export function readBoundedRegularFile(
       };
     }
     if (stats.size > ceiling) return { kind: "too-large", bytes: stats.size };
-    return { kind: "ok", bytes: readFileSync(fd) };
+    // Read exactly the size `fstat` reported. `readFileSync(fd)` reads to EOF, so
+    // a file that grows between that check and the read would return more bytes
+    // than the ceiling this function promises to enforce. A file that shrinks
+    // yields a short buffer instead of throwing.
+    const bytes = Buffer.allocUnsafe(stats.size);
+    let read = 0;
+    while (read < stats.size) {
+      const chunk = readSync(fd, bytes, read, stats.size - read, read);
+      if (chunk <= 0) break;
+      read += chunk;
+    }
+    return { kind: "ok", bytes: read === stats.size ? bytes : bytes.subarray(0, read) };
   } finally {
     closeSync(fd);
   }
