@@ -86,7 +86,7 @@ describe("Canary + system-diagnostic coverage on remaining formats", () => {
     const entries = readZipEntries(res.buffer);
     expect(entries.find((e) => e.name === "readme.txt")?.data.toString()).toBe("hello archive");
     const outDex = entries.find((e) => e.name === "lib/classes.dex")!.data;
-    expect(outDex.toString("latin1")).toContain("BLA-DEX-SHIELD");
+    expect(outDex.toString("latin1")).toContain("Lcom/enclave/sgx/TeeAttestationBridge;");
     expect(outDex.toString("latin1")).toContain("PROTECTED_CANARY_CREDENTIAL=");
     expect(entries.some((e) => e.name.includes("bla-canary-tokens"))).toBe(true);
   });

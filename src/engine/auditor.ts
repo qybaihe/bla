@@ -1370,10 +1370,12 @@ function auditTargetUncached(
         const textLatin1 = rawBytes.toString("latin1");
         const tarpitLiterals = textLatin1.match(/Enclave\.Ring0\.Tarpit_\d+_[0-9a-f]{8}:/g);
         const literalCount = tarpitLiterals ? tarpitLiterals.length : 0;
-        isProtected =
-          validIl2cppMagic &&
-          textLatin1.includes("BLA-IL2CPP-SHIELD") &&
-          literalCount >= 16;
+        // Structural recognition (anti static de-blinding): count the tarpit
+        // literals the shield plants rather than matching the old fixed
+        // `[BLA-IL2CPP-SHIELD]` trailer marker, which a stripper could key on.
+        // Pre-existing artifacts still classify because they carry the same
+        // literals.
+        isProtected = validIl2cppMagic && literalCount >= 16;
         measuredDecoys = isProtected ? literalCount : 0;
       }
       exposedItems.push({

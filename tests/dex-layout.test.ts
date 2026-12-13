@@ -150,13 +150,14 @@ describe("dex-layout", () => {
       intensity: "stealth",
       seed: "dex-trailer",
     });
-    expect(protected_.buffer.toString("latin1")).toContain("[BLA-DEX-SHIELD-V1]");
+    // Anti static de-blinding: no fixed `[BLA-DEX-SHIELD-V1]` literal in the trailer.
+    expect(protected_.buffer.toString("latin1")).not.toContain("BLA-DEX-SHIELD");
     const layout = parseDexLayout(protected_.buffer);
     expect(layout).not.toBeNull();
     expect(layout!.trailer.length).toBeGreaterThan(0);
     const inserted = insertDexString(protected_.buffer, `${DEX_SIDECAR_STRING_KEY}trail`)!;
     expect(dexChecksumsValid(inserted)).toBe(true);
-    expect(inserted.toString("latin1")).toContain("[BLA-DEX-SHIELD-V1]");
+    expect(inserted.toString("latin1")).not.toContain("BLA-DEX-SHIELD");
     const after = parseDexLayout(inserted)!;
     expect(after.trailer.equals(layout!.trailer)).toBe(true);
     expect(after.strings.slice(0, layout!.strings.length).map((s) => s.text)).toEqual(
