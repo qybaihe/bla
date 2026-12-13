@@ -1871,7 +1871,7 @@ function protectTargetInner(
     const rawClass = readFileSync(absInput);
     const res = protectJvmClassBuffer(rawClass, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    decoyFunctionsInjected = 18;
+    decoyFunctionsInjected = res.decoyCount;
     chaffPayloadsEmbedded = res.chaffPayloadsEmbedded;
     binarySectionsPatched = res.customAttributesAdded;
     counteredVectors.add("jvm-bytecode-decompilation");

@@ -13,6 +13,8 @@ export interface JvmClassProtectionResult {
   readonly chaffPayloadsEmbedded: number;
   readonly canaryTokensEmbedded: number;
   readonly diagnosticsEmbedded: number;
+  /** Decoy StateNodes actually emitted into the constant pool (intensity-dependent). */
+  readonly decoyCount: number;
 }
 
 /**
@@ -258,5 +260,6 @@ export function protectJvmClassBuffer(
     chaffPayloadsEmbedded: chaff.length,
     canaryTokensEmbedded: deception.canary.syntheticCanaryTokens.length,
     diagnosticsEmbedded: deception.diagnostics.diagnosticsInjected.length,
+    decoyCount,
   };
 }
