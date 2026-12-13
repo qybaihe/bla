@@ -66,8 +66,8 @@ function printHelp(): void {
 
 Usage:
   npx bla-agents <command> [options]
-  npx bla-shield <command> [options]
   bla <command> [options]
+  bla-shield <command> [options]   # console alias, present once the package is installed
 
 Quick start:
   npx bla-agents setup -y          # register bla_harden with your agent
