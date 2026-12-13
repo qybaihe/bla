@@ -947,6 +947,11 @@ export function protectTarget(
   return withLlmDirectives(options.llmDirectives === true, () => protectTargetInner(options, onOutput));
 }
 
+// Guard against loading multi-GB artifacts whole into RAM before format
+// validation. Sibling bounded readers (readBoundedRegularFile, hashArtifactBytesSync)
+// already enforce ceilings; this closes the last unguarded whole-file read path.
+const MAX_PROTECT_INPUT_BYTES = 512 * 1024 * 1024; // 512 MiB
+
 function protectTargetInner(
   options: ProtectionOptions,
   onOutput?: (path: string) => void,
@@ -955,6 +960,11 @@ function protectTargetInner(
   const absInput = resolve(options.inputPath);
   const inputStat = lstatUnlinkedPath(absInput, options.inPlace === true);
   if (!inputStat) throw new Error(`Unsupported or missing target path: ${absInput}`);
+  if (inputStat.size > MAX_PROTECT_INPUT_BYTES) {
+    throw new Error(
+      `Refusing to protect oversized artifact (${inputStat.size} bytes > ${MAX_PROTECT_INPUT_BYTES} bytes): ${absInput}`,
+    );
+  }
   const format = detectArtifactFormat(absInput);
   if (format === "directory" && inputStat.isSymbolicLink()) lstatUnlinkedPath(absInput);
   if (format === "unknown") {
