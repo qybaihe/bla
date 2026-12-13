@@ -1511,6 +1511,151 @@ function inspectPeHeaderForDecoys(bytes: Buffer): PeHeaderInspection | undefined
   };
 }
 
+/** The parts of a PE header the decoy-section writer is allowed to move. */
+interface PeSectionRecord {
+  readonly name: string;
+  readonly virtualSize: number;
+  readonly virtualAddress: number;
+  readonly sizeOfRawData: number;
+  readonly pointerToRawData: number;
+  readonly characteristics: number;
+}
+
+export interface PeLayoutSummary {
+  readonly numberOfSections: number;
+  readonly sizeOfImage: number;
+  readonly sizeOfHeaders: number;
+  readonly sectionAlignment: number;
+  readonly fileAlignment: number;
+  readonly sections: readonly PeSectionRecord[];
+}
+
+/**
+ * Re-parse a PE image so a post-injection layout can be checked, the same way the
+ * ELF64 path re-reads its own output with `validateElf64Layout`. The decoy-section
+ * writer rewrites `NumberOfSections`, `SizeOfImage` and `CheckSum` and appends one
+ * section record; nothing else may move.
+ */
+export function parsePeLayout(bytes: Buffer): PeLayoutSummary | undefined {
+  if (bytes.length < 0x100 || bytes[0] !== 0x4d || bytes[1] !== 0x5a) return undefined;
+  const lfanew = bytes.readUInt32LE(0x3c);
+  if (lfanew < 0x40 || lfanew + 24 > bytes.length || bytes.readUInt32LE(lfanew) !== 0x00004550) {
+    return undefined;
+  }
+  const numberOfSections = bytes.readUInt16LE(lfanew + 6);
+  const sizeOfOptionalHeader = bytes.readUInt16LE(lfanew + 20);
+  const optOff = lfanew + 24;
+  const secTableOff = optOff + sizeOfOptionalHeader;
+  if (
+    numberOfSections === 0 ||
+    numberOfSections > 64 ||
+    sizeOfOptionalHeader < 96 ||
+    secTableOff + numberOfSections * 40 > bytes.length
+  ) {
+    return undefined;
+  }
+  const optMagic = bytes.readUInt16LE(optOff);
+  if (optMagic !== 0x10b && optMagic !== 0x20b) return undefined;
+  const sectionAlignment = bytes.readUInt32LE(optOff + 32);
+  const fileAlignment = bytes.readUInt32LE(optOff + 36);
+  const sizeOfImage = bytes.readUInt32LE(optOff + 56);
+  const sizeOfHeaders = bytes.readUInt32LE(optOff + 60);
+  const sections: PeSectionRecord[] = [];
+  for (let i = 0; i < numberOfSections; i++) {
+    const shOff = secTableOff + i * 40;
+    sections.push({
+      name: bytes.subarray(shOff, shOff + 8).toString("latin1"),
+      virtualSize: bytes.readUInt32LE(shOff + 8),
+      virtualAddress: bytes.readUInt32LE(shOff + 12),
+      sizeOfRawData: bytes.readUInt32LE(shOff + 16),
+      pointerToRawData: bytes.readUInt32LE(shOff + 20),
+      characteristics: bytes.readUInt32LE(shOff + 36),
+    });
+  }
+  return {
+    numberOfSections,
+    sizeOfImage,
+    sizeOfHeaders,
+    sectionAlignment,
+    fileAlignment,
+    sections,
+  };
+}
+
+/**
+ * Verify that the emitted PE still describes a loadable image, mirroring the ELF64
+ * path's before/after header comparison. A rewritten `NumberOfSections` or
+ * `SizeOfImage` that disagrees with the section table is a corrupted container,
+ * and the shield must not report that as a success.
+ */
+export function validatePeLayoutAfterProtection(
+  before: PeLayoutSummary,
+  afterBytes: Buffer,
+  sectionAdded: boolean,
+): void {
+  const after = parsePeLayout(afterBytes);
+  if (!after) {
+    throw new InvalidNativeBinaryError("PE headers no longer parse after protection");
+  }
+  if (
+    after.sectionAlignment !== before.sectionAlignment ||
+    after.fileAlignment !== before.fileAlignment
+  ) {
+    throw new InvalidNativeBinaryError("PE section alignment changed during protection");
+  }
+  const expected = before.sections.length + (sectionAdded ? 1 : 0);
+  if (after.numberOfSections !== expected || after.sections.length !== expected) {
+    throw new InvalidNativeBinaryError(
+      `PE section count mismatch (${after.sections.length} !== ${expected})`,
+    );
+  }
+  for (let i = 0; i < before.sections.length; i++) {
+    const beforeSection = before.sections[i]!;
+    const afterSection = after.sections[i]!;
+    if (
+      beforeSection.name !== afterSection.name ||
+      beforeSection.virtualSize !== afterSection.virtualSize ||
+      beforeSection.virtualAddress !== afterSection.virtualAddress ||
+      beforeSection.sizeOfRawData !== afterSection.sizeOfRawData ||
+      beforeSection.pointerToRawData !== afterSection.pointerToRawData ||
+      beforeSection.characteristics !== afterSection.characteristics
+    ) {
+      throw new InvalidNativeBinaryError(`PE section ${i} was mutated during protection`);
+    }
+  }
+  for (const section of after.sections) {
+    if (section.sizeOfRawData === 0) continue;
+    const rawEnd = section.pointerToRawData + section.sizeOfRawData;
+    if (!Number.isSafeInteger(rawEnd) || rawEnd > afterBytes.length) {
+      throw new InvalidNativeBinaryError(
+        `PE section ${section.name.replace(/\0+$/, "") || "<unnamed>"} raw range runs past the emitted file`,
+      );
+    }
+  }
+  if (!sectionAdded) return;
+  // The writer only ever grows SizeOfImage, and it must cover every section it
+  // just wrote as well as the headers.
+  if (after.sizeOfImage < before.sizeOfImage) {
+    throw new InvalidNativeBinaryError("PE SizeOfImage shrank during protection");
+  }
+  let required = alignUpU32(after.sizeOfHeaders, after.sectionAlignment);
+  for (const section of after.sections) {
+    const virtualEnd = alignUpU32(
+      section.virtualAddress + section.virtualSize,
+      after.sectionAlignment,
+    );
+    if (!Number.isSafeInteger(virtualEnd)) {
+      throw new InvalidNativeBinaryError("PE section virtual range overflows during protection");
+    }
+    if (virtualEnd > required) required = virtualEnd;
+  }
+  if (after.sizeOfImage < required) {
+    throw new InvalidNativeBinaryError(
+      `PE SizeOfImage (${after.sizeOfImage}) does not cover the written sections (${required})`,
+    );
+  }
+}
+
 /**
  * Generates architecture-matched Windows PE32 / PE32+ / ARM64 function islands +
  * MSVC C++ RTTI type descriptors + CodeView `RSDS` PDB debug records + Win32
@@ -2215,6 +2360,7 @@ export function protectNativeBinary(
     }
   }
 
+  const peLayoutBefore = isPeMagic ? parsePeLayout(workingInput) : undefined;
   const peDecoyPayload = isPeMagic
     ? buildWindowsPeDecoyCodeAndRttiPayload(
         prng,
@@ -2239,6 +2385,12 @@ export function protectNativeBinary(
       peSectionHeaderAdded = peInjected.sectionAdded;
       decoyFunctionIslandsInjected = peDecoyPayload.decoyFunctionIslandsCount;
       patchedInPlaceCount += 1;
+    }
+    // Same reason the ELF64 path re-reads its output: a rewritten section count
+    // or image size that no longer matches the section table is a corrupted
+    // container, and reporting it as protected would be a false claim.
+    if (peLayoutBefore) {
+      validatePeLayoutAfterProtection(peLayoutBefore, workingInput, peInjected.sectionAdded);
     }
   }
 
