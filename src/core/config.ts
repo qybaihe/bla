@@ -121,11 +121,47 @@ const BOOLEAN_CONFIG_KEYS = [
  * A malformed config must fail loudly: silently falling back changes the
  * effective intensity/seed/manifest behavior without telling the operator.
  */
+/** Every key BlaProjectConfig may declare; anything beyond this list is dropped. */
+const VALID_CONFIG_KEYS = new Set([
+  "$schema",
+  "input",
+  "output",
+  "intensity",
+  "seed",
+  "emitManifest",
+  "llmDirectives",
+  "honeySourceMaps",
+  "minDefenseScore",
+  "weaveDecoys",
+  "selfSeal",
+  "sidecarEntangle",
+  "requireAgentWeave",
+  "sqliteEvalTrap",
+  "wasmPreserveExports",
+  "exclude",
+  "allowLaneIndependentGates",
+  "allowPlaintextSeal",
+  "allowWasmClearParamCarriers",
+  "allowStablePanelDeriveAbi",
+  "allowJsAesUnwrap",
+  "allowPanelOfflineOracle",
+  "allowJsWasmHydrateDump",
+  "allowWasmXorMaskSidecar",
+  "allowWasmSealXorKnownPlaintext",
+]);
+
 export function validateBlaConfigShape(value: unknown, source: string): BlaProjectConfig {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`Invalid BLA config at ${source}: expected a JSON object`);
   }
   const obj = value as Record<string, unknown>;
+  // Drop unknown keys so they cannot silently pass through to callers and
+  // alter effective behavior without the operator's knowledge.
+  for (const key of Object.keys(obj)) {
+    if (!VALID_CONFIG_KEYS.has(key)) {
+      delete obj[key];
+    }
+  }
   for (const key of STRING_CONFIG_KEYS) {
     if (obj[key] !== undefined && typeof obj[key] !== "string") {
       throw new Error(`Invalid BLA config at ${source}: '${key}' must be a string`);
@@ -299,7 +335,7 @@ export function loadBlaConfig(
   // bigger than a config is a memory amplifier, and such a file is not a config
   // BLA can trust. Skipping keeps the fallback best effort: a large but
   // legitimate package.json without a `bla` field behaves exactly as before.
-  const pkgStats = statSync(pkgPath, { throwIfNoEntry: false });
+  const pkgStats = lstatSync(pkgPath, { throwIfNoEntry: false });
   if (pkgStats?.isFile() === true && pkgStats.size <= MAX_CONFIG_BYTES) {
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
