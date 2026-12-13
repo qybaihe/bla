@@ -21,6 +21,18 @@ if (!SEMVER_PATTERN.test(version)) {
   process.exit(1);
 }
 
+// A version surface that exists but could not be read or written used to be
+// reported the same way as one that is simply absent, so a partially synced
+// tree still built green. Absent files are skipped; anything else must fail.
+const failures = [];
+function noteSkip(rel, err) {
+  if (err && typeof err === "object" && err.code === "ENOENT") {
+    console.log(`sync-version: ${rel} not present, skipped`);
+    return;
+  }
+  failures.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 const identityText = readFileSync(identityPath, "utf8");
 const updated = identityText.replace(
   /version:\s*"[^"]+"/,
@@ -51,7 +63,7 @@ try {
     console.log(`package-lock.json already at ${version}`);
   }
 } catch (err) {
-  console.warn(`Skipped package-lock.json sync: ${err instanceof Error ? err.message : String(err)}`);
+  noteSkip("package-lock.json", err);
 }
 
 // Keep CrackMe SEAL blaVersion labels in lockstep with package.json (CI
@@ -77,7 +89,7 @@ for (const rel of [
       console.log(`${rel} blaVersion already at ${version}`);
     }
   } catch (err) {
-    console.warn(`Skipped ${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    noteSkip(rel, err);
   }
 }
 
@@ -101,8 +113,9 @@ for (const rel of ["README.md", "docs/readme/README_zh.md"]) {
       writeFileSync(docPath, next, "utf8");
       console.log(`Synced ${rel} version references -> ${version}`);
     }
-  } catch {
-    // ignore missing optional docs
+  } catch (err) {
+    // README.md is not optional; only a genuinely absent file may be skipped.
+    noteSkip(rel, err);
   }
 }
 
@@ -130,7 +143,7 @@ for (const rel of [
       console.log(`Synced ${rel} version -> ${version}`);
     }
   } catch (err) {
-    console.warn(`Skipped ${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    noteSkip(rel, err);
   }
 }
 
@@ -158,7 +171,7 @@ for (const [rel, rewrites] of [
       console.log(`Synced ${rel} version -> ${version}`);
     }
   } catch (err) {
-    console.warn(`Skipped ${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    noteSkip(rel, err);
   }
 }
 
@@ -181,7 +194,15 @@ for (const rel of ["STATE.md", ".agents/skills/blind-llm-agents/SKILL.md"]) {
       console.log(`Synced ${rel} version -> ${version}`);
     }
   } catch (err) {
-    console.warn(`Skipped ${rel}: ${err instanceof Error ? err.message : String(err)}`);
+    noteSkip(rel, err);
   }
+}
+
+if (failures.length > 0) {
+  console.error(
+    `sync-version: ${failures.length} version surface(s) are present but were not updated:`
+  );
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
 }
 

@@ -133,4 +133,27 @@ describe("sync-version.mjs semver guard", () => {
       'version: "4.0.0-nightly.2+sha.abc"',
     );
   });
+
+  it("fails loudly when a version surface is present but cannot be updated", () => {
+    const root = makeSandbox("9.9.9");
+    // Present but unparseable: not a missing optional file, so it must not be
+    // reported the same way as a skip.
+    writeFileSync(join(root, "package-lock.json"), "{ not json", "utf8");
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(1);
+    const output = `${run.stderr}${run.stdout}`;
+    expect(output).toContain("package-lock.json");
+    expect(output).toContain("present but were not updated");
+  });
+
+  it("still exits 0 when an optional version surface is simply absent", () => {
+    const root = makeSandbox("9.9.9");
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(0);
+    expect(`${run.stderr}${run.stdout}`).toContain("not present, skipped");
+  });
 });
