@@ -81,6 +81,8 @@ export function protectDotnetManagedBuffer(
   readonly plan: DotnetManagedExhaustionPlan;
   readonly canaryTokensEmbedded: number;
   readonly diagnosticsEmbedded: number;
+  /** Decoy members the appended metadata note actually carries. */
+  readonly decoyMembersEmitted: number;
 } {
   const intensity = options.intensity ?? "balanced";
   // Admission gate: the shield only makes sense for a managed assembly. The
@@ -113,5 +115,6 @@ export function protectDotnetManagedBuffer(
     plan,
     canaryTokensEmbedded: deception.canary.syntheticCanaryTokens.length,
     diagnosticsEmbedded: deception.diagnostics.diagnosticsInjected.length,
+    decoyMembersEmitted: plan.decoyPInvokeImports.length + deception.textRecords.length,
   };
 }
