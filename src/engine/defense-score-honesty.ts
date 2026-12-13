@@ -317,7 +317,10 @@ function collectGapsForFormat(
         "Post-link native binary shield plants Counter-REA section/metadata decoys without rewriting compiled .text control flow, .dynsym exports, or .init_array; include compile-time headers via bla emit-headers (bla_shield.h / .rs / .go) for in-CFG native tarpits (issue #176).",
       scoreCap: 78,
     });
-    if (input.nativeMappedSectionInjected === false) {
+    // Unknown status is not evidence that a mapped section was planted: keep
+    // the conservative cap unless the shield *confirmed* it (`!== true`), the
+    // same rule every sibling flag in this gate follows.
+    if (input.nativeMappedSectionInjected !== true) {
       gaps.push({
         id: "native-trailer-unmapped",
         summary:
