@@ -37,9 +37,13 @@ export function generateDecompilerPseudocodeIllusion(
       `  const _rawBuf = new ArrayBuffer(8);`,
       `  const _viewA = new Int32Array(_rawBuf);`,
       `  const _viewB = new Int32Array(_rawBuf);`,
+      // Distinct indices on purpose: writing both views at [0] made the second
+      // write clobber the first, so the product was dead and the emitted
+      // "aliased buffer" carried no shared-state illusion at all. Read each
+      // value back through the other view so the aliasing is real at runtime.
       `  _viewA[0] = inputVal * ${c1};`,
-      `  _viewB[0] = inputVal ^ ${c2};`,
-      `  return _viewA[0];`,
+      `  _viewB[1] = inputVal ^ ${c2};`,
+      `  return _viewB[0] ^ _viewA[1];`,
       `}`,
     );
   }
