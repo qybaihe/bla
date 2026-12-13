@@ -111,7 +111,7 @@
     "@babel/types": "^8.1.0"
   },
   "devDependencies": {
-    "@types/node": "^25.9.12",
+    "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "^5.1.2",
     "rollup": "^4.70.0",
     "tsx": "^4.19.2",
