@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
 export const WASM_PARAM_CARRIER_SCHEMA = "bla-wasm-param-carrier-lint/v1" as const;
@@ -340,8 +340,17 @@ export function discoverAndLintWasmParamCarriers(
     noteOnce(notes, `walk stopped at the file limit (${MAX_WASM_FILES})`);
     candidates.length = MAX_WASM_FILES;
   }
-  // Hardened output is decoys by design; lint what it was built from.
-  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintWasmParamCarrierFile(p));
+  // Hardened output is decoys by design; lint what it was built from. A single
+  // unreadable candidate is a coverage gap to report, not a reason to abort the
+  // whole scan (an empty result must not read as a clean gate).
+  const reports: WasmParamCarrierReport[] = [];
+  for (const p of withoutKnownBlaOutputs(candidates)) {
+    try {
+      reports.push(lintWasmParamCarrierFile(p));
+    } catch (error) {
+      noteOnce(notes, `cannot lint ${relative(abs, p) || p}: ${(error as Error).message}`);
+    }
+  }
   if (notes.length > 0) reports.push(buildWalkGapReport(abs, notes));
   return reports;
 }
