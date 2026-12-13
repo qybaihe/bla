@@ -98,7 +98,7 @@ function shieldOrPassThrough(
   try {
     return transform().code;
   } catch (err) {
-    return noteSkip(err instanceof Error ? err.message : String(err), ctx);
+    return noteSkip(err instanceof Error ? err.message : String(err), ctx, err);
   }
 }
 
@@ -116,13 +116,22 @@ function noteSkip(
     readonly failBuildOnError: boolean;
     readonly onSkip?: (fileName: string, reason: string) => void;
   },
+  cause?: unknown,
 ): null {
-  if (ctx.failBuildOnError) throw new Error(reason);
+  if (ctx.failBuildOnError) {
+    if (cause instanceof Error) throw cause;
+    throw cause !== undefined ? new Error(reason, { cause }) : new Error(reason);
+  }
   console.warn(
     `[bla-shield] skipped protection for ${sanitizeTerminalText(ctx.fileName)}: ${sanitizeTerminalText(reason)}`,
   );
   ctx.onSkip?.(ctx.fileName, reason);
   return null;
+}
+
+function summarizeSkipReason(reason: string): string {
+  const ceiling = /^source is \d+ bytes, above the (\d+)-byte shield ceiling$/.exec(reason);
+  return ceiling ? `source above the ${ceiling[1]}-byte shield ceiling` : reason;
 }
 
 /**
@@ -139,7 +148,7 @@ function createSkipTracker(pluginName: string) {
     },
     report(): void {
       if (skipped.size === 0) return;
-      const reasons = [...new Set(skipped.values())].join(", ");
+      const reasons = [...new Set([...skipped.values()].map(summarizeSkipReason))].join(", ");
       console.warn(
         `[bla-shield] ${pluginName}: ${skipped.size} chunk(s) shipped UNPROTECTED ` +
         `(${reasons}, failBuildOnError is false): ${[...skipped.keys()].map(sanitizeTerminalText).join(", ")}. ` +
