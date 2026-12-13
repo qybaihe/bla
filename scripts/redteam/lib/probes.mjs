@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -613,6 +613,7 @@ export async function probePcap(rea, bytes, phase) {
     : "";
   if (stderrHead) base.metrics.stderrHead = stderrHead;
   if (fieldPass.error || dnsPass.error) {
+    rmSync(dir, { recursive: true, force: true });
     return harnessErrorOutcome(base, fieldPass.error ?? dnsPass.error);
   }
   if (fieldPass.status !== 0) {
@@ -621,6 +622,7 @@ export async function probePcap(rea, bytes, phase) {
       base,
       new Error(`tshark exited ${fieldPass.status}: ${stderrHead}`),
     );
+    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   if (fieldBytes > cap) {
@@ -631,6 +633,7 @@ export async function probePcap(rea, bytes, phase) {
     base.status = "budget_rejected";
     base.redactionOrAmbiguity =
       "REA's tshark field pass exceeds its fixed output allowance; inspect_pcap_capture fails";
+    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   // As REA does: parse the field pass (a failure here fails the analysis),
@@ -649,6 +652,7 @@ export async function probePcap(rea, bytes, phase) {
         : null,
     );
     if (base.budgetHit) base.status = "budget_rejected";
+    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   let dnsLimitation = null;
@@ -676,6 +680,7 @@ export async function probePcap(rea, bytes, phase) {
     ...(dnsLimitation ? [dnsLimitation] : []),
     ...parsed.dnsLimitations,
   ].slice(0, 2);
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
@@ -707,6 +712,7 @@ export async function probeSafetensors(rea, bytes, phase) {
       : null;
     failOutcome(base, err, budgetName);
   }
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
@@ -724,6 +730,7 @@ export async function probeGguf(rea, bytes, phase) {
       if (!magic.equals(Buffer.from("GGUF"))) {
         base.status = "error";
         base.errorMessage = `expected GGUF magic, got ${magic.toString("hex")}`;
+        rmSync(dir, { recursive: true, force: true });
         return base;
       }
       const header = new rea.GgufHeader(reader);
@@ -746,6 +753,7 @@ export async function probeGguf(rea, bytes, phase) {
       : null;
     failOutcome(base, err, budgetName);
   }
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
@@ -824,6 +832,7 @@ export async function probeAsar(rea, bytes, phase) {
         : "DEFAULT_ASAR_MAX_HEADER_BYTES";
     }
   }
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
@@ -879,6 +888,7 @@ export async function probeWasm(rea, bla, bytes, phase, sampleMeta = {}) {
             base.status = "budget_rejected";
           }
           base.metrics.wabtError = msg.slice(0, 240);
+          rmSync(dir, { recursive: true, force: true });
           return base;
         }
         const r = result.value.result ?? result.value;
@@ -907,6 +917,7 @@ export async function probeWasm(rea, bla, bytes, phase, sampleMeta = {}) {
           /* ignore */
         }
       }
+      rmSync(dir, { recursive: true, force: true });
       return base;
     }
 
@@ -1074,6 +1085,7 @@ export async function probeSqlite(rea, bla, bytes, phase) {
     }
   } catch (err) {
     const msg = String(err?.message ?? err);
+    rmSync(dir, { recursive: true, force: true });
     if (/DatabaseSync\.limits|24\.15|unavailable/i.test(msg)) {
       base.status = "capability_gated";
       base.redactionOrAmbiguity =
@@ -1088,7 +1100,7 @@ export async function probeSqlite(rea, bla, bytes, phase) {
     } else {
       failOutcome(base, err);
     }
-  }
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
@@ -1113,12 +1125,14 @@ export async function probeElectronFuses(rea, bytes, phase) {
       err,
       isCap ? "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice" : null,
     );
+    rmSync(dir, { recursive: true, force: true });
     if (isCap) {
       base.budgetHit = true;
       base.budgetName = "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice";
       base.status = "budget_rejected";
     }
   }
+  rmSync(dir, { recursive: true, force: true });
   return base;
 }
 
