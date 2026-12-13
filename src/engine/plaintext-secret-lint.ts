@@ -901,6 +901,24 @@ export function isShippedSecretLiteral(value: string): boolean {
   return id !== null && severityFor(id) === "error";
 }
 
+/**
+ * Public key material is not a secret. An SPKI / PKCS#1 DER envelope in base64
+ * always begins with the algorithm header, and each supported key type has one
+ * fixed prefix, so this narrows exactly one shape instead of loosening the
+ * statistical rules. A PEM block carrying a public key or certificate is the
+ * same material in another wrapping; a private key block is still reported.
+ */
+const PUBLIC_KEY_BASE64_PREFIXES: readonly string[] = [
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA", // RSA SPKI
+  "MCowBQYDK2VwAyEA", // Ed25519 SPKI
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE", // EC P-256 SPKI
+  "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE", // EC P-384 SPKI
+];
+const PUBLIC_KEY_PEM_BLOCK =
+  /-----BEGIN (?:PUBLIC KEY|RSA PUBLIC KEY|EC PUBLIC KEY|CERTIFICATE)-----/;
+const PRIVATE_KEY_PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const BASE64_LITERAL = /^[A-Za-z0-9+/]+={0,2}$/;
+
 export function classifySensitiveLiteral(
   literal: string,
 ): PlaintextSecretFindingId | null {
@@ -908,6 +926,18 @@ export function classifySensitiveLiteral(
 
   if (/^FLAG\{[\s\S]*\}$/.test(literal) || /FLAG\{[A-Za-z0-9_\-]{8,}\}/.test(literal)) {
     return "plaintext-flag-literal";
+  }
+  // A bundle literal can carry a certificate or public key alongside a private
+  // key; the public block must never clear the private one.
+  if (PRIVATE_KEY_PEM_BLOCK.test(literal)) {
+    return "plaintext-pem-header";
+  }
+  if (PUBLIC_KEY_PEM_BLOCK.test(literal)) return null;
+  if (
+    BASE64_LITERAL.test(literal) &&
+    PUBLIC_KEY_BASE64_PREFIXES.some((prefix) => literal.startsWith(prefix))
+  ) {
+    return null;
   }
   if (/-----BEGIN [A-Z0-9 ]+-----/.test(literal)) {
     return "plaintext-pem-header";
