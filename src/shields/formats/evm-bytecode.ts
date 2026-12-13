@@ -2,6 +2,13 @@ import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { containsCanaryCredentialBait } from "../deception/bait-labels.js";
+import { deriveShieldBannerComment, deriveDecoyStem } from "./format-shield-marker.js";
+
+/** Legacy fixed EVM shield field/value, still recognized on pre-existing artifacts. */
+const LEGACY_EVM_SHIELD_VALUE = "[BLA-EVM-SHIELD]";
+const LEGACY_EVM_SHIELD_KEY = "bla";
+const LEGACY_EVM_CANARY_KEY = "bla_evm_canary";
 
 function cborHeader(major: number, length: number): Buffer {
   if (length < 24) return Buffer.from([(major << 5) | length]);
@@ -111,12 +118,22 @@ function readTerminalMetadata(bytes: Buffer): {
     return null;
   }
   if (cursor !== end) return null;
-  const canary = fields.get("bla_evm_canary");
+  // Anti static de-blinding: recognize the trailer by intrinsic shape — a 16-hex
+  // canary field value plus canary-credential bait among the string values —
+  // rather than a fixed `bla`=`[BLA-EVM-SHIELD]` key/value. The legacy fixed
+  // fields remain an accepted signal for pre-existing artifacts.
+  const stringValues = [...fields.values()].filter((v): v is string => typeof v === "string");
+  const has16HexCanary = stringValues.some((v) => /^[0-9a-f]{16}$/.test(v));
+  const legacyCanary = fields.get(LEGACY_EVM_CANARY_KEY);
+  const legacy =
+    fields.get(LEGACY_EVM_SHIELD_KEY) === LEGACY_EVM_SHIELD_VALUE &&
+    typeof legacyCanary === "string" &&
+    /^[0-9a-f]{16}$/.test(legacyCanary);
   return {
     offset,
     length,
-    hasBlaFields: fields.get("bla") === "[BLA-EVM-SHIELD]" &&
-      typeof canary === "string" && /^[0-9a-f]{16}$/.test(canary),
+    hasBlaFields:
+      legacy || (has16HexCanary && containsCanaryCredentialBait(stringValues.join("\n"))),
   };
 }
 
@@ -178,14 +195,24 @@ export function protectEvmBytecodeBuffer(
 
   const base = stripTerminalMetadata(input);
 
+  // Anti static de-blinding: the metadata field keys are seed-derived (no fixed
+  // `bla` / `bla_evm_canary` literals), and the shield marker value is a
+  // seed-derived banner. Recognition keys on the 16-hex canary value + canary
+  // bait among the values (see readTerminalMetadata), not on these names.
+  const usedKeys = new Set<string>(["solc"]);
+  const uniqueKey = (): string => {
+    let key = deriveDecoyStem(prng);
+    for (let n = 1; usedKeys.has(key); n++) key = `${deriveDecoyStem(prng)}_${n}`;
+    usedKeys.add(key);
+    return key;
+  };
   const metaEntries: [string, string | Buffer][] = [
     ["solc", Buffer.from([0x00, 0x08, 0x1e])], // 0.8.30
-    ["bla", "[BLA-EVM-SHIELD]"],
-    ["bla_evm_canary", prng.hex(16)],
+    [uniqueKey(), deriveShieldBannerComment(prng)],
+    [uniqueKey(), prng.hex(16)],
   ];
   for (const rec of deception.textRecords.slice(0, 12)) {
-    const key = `bla_${metaEntries.length}`;
-    metaEntries.push([key, rec.slice(0, 200)]);
+    metaEntries.push([uniqueKey(), rec.slice(0, 200)]);
   }
 
   const metadata = buildSolidityMetadataTrailer(metaEntries);

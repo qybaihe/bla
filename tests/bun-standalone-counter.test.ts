@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import { SeededPrng } from "../src/core/prng.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
 import { protectTarget } from "../src/engine/protector.js";
@@ -65,7 +66,7 @@ describe("Bun standalone module graph counter (REA #6998)", () => {
       expect(r.buffer.length).toBeLessThan(REA_INTERNAL_LIMITS.BUN_MAX_RETAINED_BYTES);
       const text = r.buffer.toString("latin1");
       expect(text).toContain("/$bunfs/root/enclave-attestation-main.js");
-      expect(text).toContain("PROTECTED_CANARY_CREDENTIAL=");
+      expect(containsCanaryCredentialBait(text)).toBe(true);
       const deepParts = REA_INTERNAL_LIMITS.BUN_MAX_LOGICAL_PATH_PARTS;
       expect(text).toMatch(new RegExp(`(?:/q[0-9a-z]+){${deepParts},}`));
       expect(detectBunStandaloneGraph(r.buffer)).toMatchObject({
@@ -151,7 +152,7 @@ const limited = entries.filter((e) => Array.isArray(e.limitations) && e.limitati
 const indexed = entries.filter((e) => String(e.path).startsWith("bun-modules/")).length;
 const first = (await buffer(await reader.open(entries[0]))).toString();
 await reader.close();
-console.log(JSON.stringify({ count: entries.length, limited, indexed, first: entries[0].path, canary: first.includes("PROTECTED_CANARY_CREDENTIAL=") }));
+console.log(JSON.stringify({ count: entries.length, limited, indexed, first: entries[0].path, canary: /AKIAIOSFODNN7EXAMPLE/.test(first) }));
 `,
       );
       const out = execFileSync(process.execPath, [REA_TSX_CLI, script], { cwd: REA_ROOT, encoding: "utf8", timeout: 120_000 });

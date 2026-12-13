@@ -150,7 +150,8 @@ assert seen == {0x61, 0x75}
 });
 
 describe("DEX framing and identifiers", () => {
-  const original = generateAndroidDexXrefCounter(new SeededPrng(seed), "stealth").dexBuffer;
+  const xrefResult = generateAndroidDexXrefCounter(new SeededPrng(seed), "stealth");
+  const original = xrefResult.dexBuffer;
 
   it("validates versions, endianness, header sizes and file bounds before rewriting", () => {
     const v041 = Buffer.alloc(256);
@@ -211,7 +212,8 @@ describe("DEX framing and identifiers", () => {
       const code = layout.codeItems.find(({ offset }) => offset === method.codeOff)!.raw;
       expect(code.readUInt16LE(0)).toBe(2);
       expect(code.readUInt16LE(16)).toBe(0x001a); // const-string v0
-      expect(strings[code.readUInt16LE(18)]).toBe("BLA-DEX-XREF-V1");
+      // Anti static de-blinding: const-string operand is the seed-derived marker.
+      expect(strings[code.readUInt16LE(18)]).toBe(xrefResult.marker);
       expect(code.readUInt16LE(20)).toBe(0x011a); // const-string v1
       expect(strings[code.readUInt16LE(22)]).toBe("BlaDexXref.java");
       expect(code.readUInt16LE(24)).toBe(0x2071); // invoke-static with two arguments

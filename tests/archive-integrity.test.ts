@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,8 +84,9 @@ describe("archive admission preserves bytes or fails closed", () => {
     expect(res.diagnosticsEmbedded).toBeGreaterThan(0);
     const entries = readZipEntries(res.buffer);
     const outDex = entries.find((e) => e.name === "classes.dex")!.data;
-    expect(outDex.toString("latin1")).toContain("Lcom/enclave/sgx/TeeAttestationBridge;");
-    expect(outDex.toString("latin1")).toContain("PROTECTED_CANARY_CREDENTIAL=");
+    // Anti static de-blinding: no fixed `BLA-DEX-SHIELD` banner; recognized by bait.
+    expect(outDex.toString("latin1")).not.toContain("BLA-DEX-SHIELD");
+    expect(containsCanaryCredentialBait(outDex.toString("latin1"))).toBe(true);
     expect(entries.some((e) => e.name.startsWith("assets/bla-shield/"))).toBe(true);
     // REA #7456 / #7472 counters: R8 mapping bait + JNI decoy .so with real Java_* dynsym.
     expect(res.androidR8MappingBytes).toBeGreaterThan(200);

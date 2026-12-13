@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -182,7 +183,7 @@ describe("python-pyc-weave", () => {
     expect(res.decoyCodeObjectsInjected).toBeGreaterThanOrEqual(supported ? 9 : 0);
     if (!supported) expect(res.buffer.subarray(0, raw.length)).toEqual(raw);
     expect(countCodeObjects(res.buffer)).toBe(before + res.decoyCodeObjectsInjected);
-    expect(res.buffer.toString("latin1")).toContain("PROTECTED_CANARY_CREDENTIAL=");
+    expect(containsCanaryCredentialBait(res.buffer.toString("latin1"))).toBe(true);
     expect(inspectPythonPyc(res.buffer).blaProtected).toBe(true);
     expect(importAndCall(res.buffer)).toEqual({
       calculate: 5,

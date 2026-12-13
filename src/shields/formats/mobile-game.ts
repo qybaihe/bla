@@ -2,6 +2,7 @@ import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { deriveShieldBannerComment } from "./format-shield-marker.js";
 import { buildJniExportNames } from "./android-r8.js";
 import {
   DEX_ENDIAN_LE,
@@ -116,16 +117,16 @@ export function protectAndroidDexBuffer(
   // Trailer doubles as a string-pool pollution region for JADX/JEB string scanners
   // and plants JNI-mangled Java_* names that match the decoy .so exports (REA #7472).
   const jniNames = buildJniExportNames(prng, intensity === "stealth" ? 8 : intensity === "balanced" ? 16 : 48);
-  // No fixed self-marker here: a stable `[BLA-…-SHIELD]` literal is a static
-  // fingerprint an REA-class agent greps to drop the whole injected frame, and
-  // `inspectAndroidDex` recognizes the shield structurally (decoy class
-  // descriptors) instead.
-  const trailerText = `\0${[
+  // Anti static de-blinding: the shield-banner record is seed-derived and carries
+  // no fixed `[BLA-DEX-SHIELD-V1]` literal. Recognition (inspectAndroidDex) keys
+  // on the decoy enclave class descriptors, not on this banner.
+  const trailerText = [
+    `\0[${deriveShieldBannerComment(prng)}]`,
     ...decoyClasses,
     ...jniNames,
     ...chaffPayloads.map((p) => p.rawText),
     ...deception.textRecords,
-  ].join("\0")}\0`;
+  ].join("\0") + "\0";
 
   const outDex = Buffer.concat([bytes, Buffer.from(trailerText, "utf8")]);
   // Update file_size at offset 32
@@ -180,7 +181,13 @@ export function protectIl2cppMetadataBuffer(
     literals.push(rec);
   }
 
-  const trailer = Buffer.from(`\0${literals.join("\0")}\0`, "utf8");
+  // Anti static de-blinding: seed-derived banner, no fixed `[BLA-IL2CPP-SHIELD]`
+  // literal. The auditor recognizes the graph by the >=16 `Enclave.Ring0.Tarpit_*`
+  // decoy literals (intrinsic to the metadata-string exhaustion), not this banner.
+  const trailer = Buffer.from(
+    `\0[${deriveShieldBannerComment(prng)}]\0${literals.join("\0")}\0`,
+    "utf8",
+  );
 
   return {
     buffer: Buffer.concat([header, trailer]),

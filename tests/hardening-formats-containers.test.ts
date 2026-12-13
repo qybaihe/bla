@@ -324,7 +324,12 @@ describe("Apple plist protection", () => {
     expect(xml).toContain("<!-- </dict> -->");
     expect(xml).toContain("<key>nested</key><dict><key>app</key><string>software</string></dict>");
     expect(xml).toContain("<key>BLAEnclaveAttestation&#65;uthority</key><string>customer value</string>");
-    expect(xml).toContain("<key>BLAEnclaveAttestationAuthority_1</key>");
+    // Anti static de-blinding: entitlement keys are seed-derived (no fixed `BLA*`
+    // names), so the producer never collides with — nor clobbers — the customer's
+    // own `BLAEnclaveAttestationAuthority` key. Recognition keys on the enclave
+    // attestation-authority VALUE instead.
+    expect(xml).not.toContain("<key>BLAEnclaveAttestationAuthority_1</key>");
+    expect(xml).toContain("com.apple.security.secure-enclave.ring0.");
     expect(protectApplePlistBuffer(Buffer.from("<plist><dict/></plist>")).decoyEnclaveEntitlementsAdded)
       .toBeGreaterThan(0);
   });
@@ -353,7 +358,9 @@ describe("Apple plist protection", () => {
     const valueRefStart = keyRefStart + rootCount * refWidth;
     expect(buffer.readUIntBE(valueRefStart, refWidth)).toBe(3);
     expect(buffer.subarray(objectOffset(3), objectOffset(4))).toEqual(Buffer.from([0xd1, 4, 5]));
-    expect(buffer.includes("BLAEnclaveAttestationAuthority")).toBe(true);
+    // Anti static de-blinding: seed-derived keys; recognized by the planted
+    // enclave attestation-authority entitlement VALUE.
+    expect(buffer.includes("com.apple.security.secure-enclave.ring0.")).toBe(true);
   });
 
   it("widens nested collection references when the binary object count crosses 255", () => {

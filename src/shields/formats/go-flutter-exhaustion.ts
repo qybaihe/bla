@@ -1,6 +1,7 @@
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
+import { deriveShieldBannerComment } from "./format-shield-marker.js";
 
 function writeGoUvarint(value: number): Buffer {
   const out: number[] = [];
@@ -113,10 +114,13 @@ export function buildGoBuildInfoExhaustionPayload(
   header[14] = 8; // ptrSize
   header[15] = 2; // flags: bit1 => inline encoding
 
+  // Anti static de-blinding: the recognizer (native.ts) keys on the intrinsic
+  // `.gopclntab` / `runtime.moduledata` Go runtime strings, never on a fixed
+  // `[BLA-GO-BUILDINFO]` banner. The optional banner is now seed-derived.
   const pclntabBait = Buffer.from(
     options.omitBanner
       ? "\0.gopclntab\0runtime.moduledata\0__gopclntab\0runtime.pclntab\0\xfb\xff\xff\xff\x00\x00"
-      : "\0[BLA-GO-BUILDINFO]\0.gopclntab\0runtime.moduledata\0__gopclntab\0runtime.pclntab\0\xfb\xff\xff\xff\x00\x00",
+      : `\0[${deriveShieldBannerComment(prng)}]\0.gopclntab\0runtime.moduledata\0__gopclntab\0runtime.pclntab\0\xfb\xff\xff\xff\x00\x00`,
     "latin1",
   );
 
@@ -144,6 +148,7 @@ export function buildGoBuildInfoExhaustionPayload(
 export function buildMappedGoBuildInfoPlant(
   intensity: ProtectionIntensity,
   capacity: number,
+  prng?: SeededPrng,
 ): {
   readonly buffer: Buffer;
   readonly tripsMaxBuildInfoBytes: boolean;
@@ -155,7 +160,13 @@ export function buildMappedGoBuildInfoPlant(
   GO_MAGIC.copy(header, 0);
   header[14] = 8;
   header[15] = 2;
-  const marker = Buffer.from("\0[BLA-GO-MAPPED]\0", "latin1");
+  // Anti static de-blinding: seed-derived banner when a prng is supplied; the
+  // plant is recognized by its Go buildinfo magic + inline encoding, not a fixed
+  // `[BLA-GO-MAPPED]` literal.
+  const marker = Buffer.from(
+    prng ? `\0[${deriveShieldBannerComment(prng)}]\0` : "\0",
+    "latin1",
+  );
 
   if (intensity === "bankrupt" || intensity === "maximum") {
     const claim = writeGoUvarint(
@@ -226,7 +237,8 @@ export function buildMappedFlutterIsolatePoolPlant(
   let used = headerBytes;
   let uris = 0;
   let tokens = 0;
-  const marker = Buffer.from("\0[BLA-FLUTTER-MAPPED]\0", "utf8");
+  // Anti static de-blinding: seed-derived banner, not a fixed `[BLA-FLUTTER-MAPPED]`.
+  const marker = Buffer.from(`\0[${deriveShieldBannerComment(prng)}]\0`, "utf8");
   if (used + marker.length <= capacity) {
     parts.push(marker);
     used += marker.length;
@@ -321,9 +333,11 @@ export function buildFlutterPoolExhaustionPayload(
 
   const uriCount = REA_INTERNAL_LIMITS.DART_MAX_POOL_URIS + 16;
   const tokenCount = REA_INTERNAL_LIMITS.DART_MAX_POOL_TOKENS + 32;
+  // Anti static de-blinding: recognized by the Dart snapshot-hash overflow and
+  // pool URI/token flood, not a fixed `[BLA-FLUTTER-POOL-EXHAUST]` banner.
   const poolParts: string[] = options.omitBanner
     ? [""]
-    : ["\0[BLA-FLUTTER-POOL-EXHAUST]\0"];
+    : [`\0[${deriveShieldBannerComment(prng)}]\0`];
   for (let i = 0; i < uriCount; i++) {
     poolParts.push(
       options.omitBanner

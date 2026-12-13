@@ -15,7 +15,6 @@ import type {
   ReaSemanticSimulationResult,
 } from "../core/types.js";
 import { unpackAsarBuffer } from "../shields/formats/asar.js";
-import { isApplePlistEnclaveShield } from "../shields/formats/apple-plist.js";
 import { inspectWasmBinary, listWasmCustomSectionPayloads } from "../shields/formats/wasm.js";
 import {
   containsHoneySourceMap,
@@ -33,6 +32,7 @@ import { readZipEntries } from "../shields/formats/archive.js";
 import { inspectSqliteBuffer } from "../shields/formats/sqlite.js";
 import { inspectModelBuffer } from "../shields/formats/model.js";
 import { inspectAndroidDex } from "../shields/formats/mobile-game.js";
+import { inspectApplePlistRegion } from "../shields/formats/apple-plist.js";
 import { inspectJvmClass } from "../shields/formats/jvm-bytecode.js";
 import { inspectErlangBeam } from "../shields/formats/erlang-beam.js";
 import { inspectEvmBytecode } from "../shields/formats/evm-bytecode.js";
@@ -1381,11 +1381,10 @@ function auditTargetUncached(
         const textLatin1 = rawBytes.toString("latin1");
         const tarpitLiterals = textLatin1.match(/Enclave\.Ring0\.Tarpit_\d+_[0-9a-f]{8}:/g);
         const literalCount = tarpitLiterals ? tarpitLiterals.length : 0;
-        // Structural recognition (anti static de-blinding): count the tarpit
-        // literals the shield plants rather than matching the old fixed
-        // `[BLA-IL2CPP-SHIELD]` trailer marker, which a stripper could key on.
-        // Pre-existing artifacts still classify because they carry the same
-        // literals.
+        // Anti static de-blinding: recognize by the intrinsic >=16 metadata-string
+        // tarpit literals (which a real global-metadata.dat never carries) rather
+        // than a fixed `[BLA-IL2CPP-SHIELD]` banner. Legacy artifacts bearing the
+        // old banner still carry these literals, so they remain recognized.
         isProtected = validIl2cppMagic && literalCount >= 16;
         measuredDecoys = isProtected ? literalCount : 0;
       }
@@ -1528,14 +1527,9 @@ function auditTargetUncached(
             offsetsStart + numObjects * offsetWidth === trailerStart;
           if (validLayout) {
             const objectRegion = rawBytes.subarray(8, offsetsStart).toString("latin1");
-            const blaKeys = objectRegion.match(
-              /BLAEnclaveAttestationAuthority|BLAEnclaveVsockDelegationCID|BLACanaryCredential_\d+|BLATransportEndpoint_\d+|BLASystemDiagnostic_\d+/g,
-            );
-            const matchCount = blaKeys ? blaKeys.length : 0;
-            // Key names are a self-assertion: require the composition a real
-            // protect run writes, not a count of `BLA*` strings.
-            isProtected = isApplePlistEnclaveShield(objectRegion);
-            measuredDecoys = isProtected ? matchCount : 0;
+            const inspected = inspectApplePlistRegion(objectRegion);
+            isProtected = inspected.blaProtected;
+            measuredDecoys = inspected.decoyCount;
           }
         }
       } else {
@@ -1545,13 +1539,9 @@ function auditTargetUncached(
           );
         hasInternalSubsetDoctype =
           /<!DOCTYPE\s+plist\b[^>]*\[[^\]]*\]\s*>/i.test(text);
-        const blaKeys = text.match(/<key>BLA[A-Za-z0-9_]+<\/key>/g);
-        const blaKeyCount = blaKeys ? blaKeys.length : 0;
-        // A valid plist wrapper plus `BLA*` keys is not proof of a shield run:
-        // require the entitlement composition `buildPlistEntries` writes (see
-        // isApplePlistEnclaveShield), matching the WASM payload standard.
-        isProtected = hasValidPlistStructure && isApplePlistEnclaveShield(text);
-        measuredDecoys = isProtected ? blaKeyCount : 0;
+        const inspected = inspectApplePlistRegion(text);
+        isProtected = hasValidPlistStructure && inspected.blaProtected;
+        measuredDecoys = isProtected ? inspected.decoyCount : 0;
       }
       exposedItems.push({
         id: `plist_${basename(absPath)}`,
@@ -1590,6 +1580,11 @@ function auditTargetUncached(
         /enclave_pinvoke_unseal_ring0_slot_[0-9a-f]+_\d+/g,
       );
       const pinvokeCount = pinvokeMatches ? pinvokeMatches.length : 0;
+      // Anti static de-blinding: recognize by the intrinsic >=8 decoy
+      // `enclave_pinvoke_unseal_ring0_slot_*` P/Invoke imports rather than a fixed
+      // `BLA_DOTNET_CLR_SHIELD_V1` banner. Legacy artifacts still carry the imports.
+      // The `maxRepresentationBytes:` budget record is intrinsic to the
+      // ManagedDecodeBudget exhaustion (not a BLA banner) and stays as a gate.
       const isProtected =
         hasMzHeader &&
         text.includes(`maxRepresentationBytes:`) &&

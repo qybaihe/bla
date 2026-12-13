@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { inspectWasmBinary, protectWasmBinary } from "../src/shields/formats/wasm.js";
@@ -115,7 +116,7 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     expect(protectedPyc.buffer.subarray(0, 16).equals(rawPyc.subarray(0, 16))).toBe(true);
     expect(protectedPyc.canaryTokensEmbedded).toBeGreaterThanOrEqual(2);
     expect(protectedPyc.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
-    expect(protectedPyc.buffer.toString("latin1")).toContain("PROTECTED_CANARY_CREDENTIAL=");
+    expect(containsCanaryCredentialBait(protectedPyc.buffer.toString("latin1"))).toBe(true);
     expect(protectedPyc.buffer.toString("latin1")).toContain("DarwinProcessOwnershipInspectionError");
 
     const pycInfo = inspectPythonPyc(protectedPyc.buffer);

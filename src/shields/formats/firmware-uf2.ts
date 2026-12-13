@@ -2,6 +2,11 @@ import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import {
+  DECOY_NONCE_LINE_RE,
+  deriveNonceKey,
+  deriveShieldBannerComment,
+} from "./format-shield-marker.js";
 
 /**
  * UF2 firmware container shield — counters REA #8230
@@ -23,7 +28,12 @@ const UF2_MAGIC_END = 0x0ab1_6f30;
 const UF2_FLAG_NOT_MAIN_FLASH = 0x0000_0001;
 const UF2_FLAG_FILE_CONTAINER = 0x0000_1000;
 
-/** Marker string embedded in decoy payloads (auditor / inspect). */
+/**
+ * Legacy fixed marker. No longer emitted on fresh builds (a LASIK-class
+ * stripper keyed on it); retained so {@link inspectUf2Firmware} still classifies
+ * pre-existing hardened artifacts. Fresh builds emit a seed-derived banner plus
+ * a high-entropy `key=<hex>` nonce line recognized structurally.
+ */
 export const UF2_SHIELD_MARKER = "[BLA-UF2-SHIELD]";
 
 /**
@@ -67,7 +77,7 @@ export function inspectUf2Firmware(bytes: Buffer): Uf2Inspection {
     bytes.length >= UF2_BLOCK_BYTES && bytes.length % UF2_BLOCK_BYTES === 0;
   let allBlocksValid = exactBlocks;
   let decoyBlockCount = 0;
-  const marker = Buffer.from(UF2_SHIELD_MARKER, "utf8");
+  const legacyMarker = Buffer.from(UF2_SHIELD_MARKER, "utf8");
   if (exactBlocks) {
     for (let off = 0; off < bytes.length; off += UF2_BLOCK_BYTES) {
       if (!readBlockMagicsOk(bytes, off)) {
@@ -76,13 +86,17 @@ export function inspectUf2Firmware(bytes: Buffer): Uf2Inspection {
       }
       const flags = bytes.readUInt32LE(off + 8);
       const payloadLen = Math.min(bytes.readUInt32LE(off + 16), UF2_DATA_BYTES);
-      if (
-        (flags & (UF2_FLAG_NOT_MAIN_FLASH | UF2_FLAG_FILE_CONTAINER)) !== 0 &&
-        bytes
-          .subarray(off + UF2_DATA_OFFSET, off + UF2_DATA_OFFSET + payloadLen)
-          .includes(marker)
-      ) {
-        decoyBlockCount += 1;
+      // Decoy comment blocks set a not-main-flash / file-container flag so the
+      // bootloader skips them — a genuine firmware image never carries such a
+      // run of text comment blocks. Recognition is structural: a high-entropy
+      // `key=<hex>` nonce line (seed-independent), or the legacy marker for
+      // pre-existing artifacts.
+      if ((flags & (UF2_FLAG_NOT_MAIN_FLASH | UF2_FLAG_FILE_CONTAINER)) !== 0) {
+        const payload = bytes.subarray(off + UF2_DATA_OFFSET, off + UF2_DATA_OFFSET + payloadLen);
+        const text = payload.toString("latin1");
+        if (DECOY_NONCE_LINE_RE.test(text) || payload.includes(legacyMarker)) {
+          decoyBlockCount += 1;
+        }
       }
     }
   }
@@ -120,9 +134,17 @@ function writeUf2Block(fields: {
   return block;
 }
 
-function decoyPayload(prng: SeededPrng, text: string, tag: string): Buffer {
+function decoyPayload(
+  prng: SeededPrng,
+  text: string,
+  tag: string,
+  nonceKey: string,
+  banner: string,
+): Buffer {
+  // The `key=<hex>` nonce line leads so it survives payload truncation (the
+  // structural recognizer keys on it); the banner carries no fixed literal.
   const body = Buffer.from(
-    `${UF2_SHIELD_MARKER}\n${tag}\n${text}\nnonce=${prng.hex(16)}\n`,
+    `${nonceKey}=${prng.hex(16)}\n${banner}\n${tag}\n${text}\n`,
     "utf8",
   );
   if (body.length <= UF2_DATA_BYTES) return body;
@@ -208,6 +230,8 @@ export function protectUf2FirmwareBuffer(
   const originalBlocksPreserved = preserved.length / UF2_BLOCK_BYTES;
 
   const comments: Buffer[] = [];
+  const nonceKey = deriveNonceKey(prng);
+  const banner = deriveShieldBannerComment(prng);
 
   const named = NAMED_DECOY_FAMILIES.slice(0, plan.namedFamilies);
   const unknown: number[] = [];
@@ -220,12 +244,12 @@ export function protectUf2FirmwareBuffer(
   for (const familyId of families) {
     for (let i = 0; i < plan.notMainPerFamily; i++) {
       const record = deception.textRecords[comments.length % deception.textRecords.length] ?? "";
-      comments.push(decoyPayload(prng, record, `family=0x${familyId.toString(16)}`));
+      comments.push(decoyPayload(prng, record, `family=0x${familyId.toString(16)}`, nonceKey, banner));
     }
   }
   for (let i = 0; i < plan.extraComments; i++) {
     const record = deception.textRecords[i % deception.textRecords.length] ?? "";
-    comments.push(decoyPayload(prng, record, `comment=${i}`));
+    comments.push(decoyPayload(prng, record, `comment=${i}`, nonceKey, banner));
   }
 
   const maxInjected = Math.floor(REA_INTERNAL_LIMITS.FIRMWARE_MAX_STAGING_BYTES / UF2_BLOCK_BYTES / 4);

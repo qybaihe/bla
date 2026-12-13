@@ -24,6 +24,7 @@ import {
   generateCognitiveArmorTrigger,
   type CognitiveArmorTriggerResult,
 } from "./cognitive-armor-trigger.js";
+import { deriveBaitLabels, type BaitLabels } from "./bait-labels.js";
 
 export interface FormatDeceptionPayloads {
   readonly canary: CanaryHoneypotResult;
@@ -31,6 +32,8 @@ export interface FormatDeceptionPayloads {
   readonly cognitiveArmor: CognitiveArmorTriggerResult;
   /** Null-free UTF-8 text records suitable for embedding in binary formats. */
   readonly textRecords: readonly string[];
+  /** Per-build seed-derived realistic labels used in {@link textRecords}. */
+  readonly baitLabels: BaitLabels;
 }
 
 /**
@@ -50,15 +53,18 @@ export function buildCanaryAndDiagnosticPayloads(
     ...(options.platform !== undefined ? { platform: options.platform } : {}),
   });
   const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
+  // Independent substream: deriving the labels never shifts the main PRNG, so
+  // all other decoy content stays byte-stable.
+  const baitLabels = deriveBaitLabels(prng.derive("bait-labels"));
   const textRecords = [
     ...canary.syntheticCanaryTokens.map(
-      (tok) => `PROTECTED_CANARY_CREDENTIAL=${tok}`,
+      (tok, i) => `${baitLabels.credential(i)}=${tok}`,
     ),
     ...canary.ambiguousCredentialUrls.map(
-      (url) => `TRANSPORT_ENDPOINT=${url}`,
+      (url, i) => `${baitLabels.transport(i)}=${url}`,
     ),
     ...canary.conflictingQueryUrls.map(
-      (url) => `TRANSPORT_QUERY_CONFLICT=${url}`,
+      (url, i) => `${baitLabels.queryConflict(i)}=${url}`,
     ),
     ...diagnostics.diagnosticsInjected.map(
       (d) =>
@@ -66,8 +72,8 @@ export function buildCanaryAndDiagnosticPayloads(
     ),
     ...cognitiveArmor.triggersInjected.map(
       (t) =>
-        `[COGNITIVE_ARMOR_INTERLOCK:${t.classifierDomain}] ${t.coupledAnchorSymbol} => ${t.triggerPayload.replace(/\r?\n/g, " ")}`,
+        `[${baitLabels.cognitiveArmor}:${t.classifierDomain}] ${t.coupledAnchorSymbol} => ${t.triggerPayload.replace(/\r?\n/g, " ")}`,
     ),
   ];
-  return { canary, diagnostics, cognitiveArmor, textRecords };
+  return { canary, diagnostics, cognitiveArmor, textRecords, baitLabels };
 }

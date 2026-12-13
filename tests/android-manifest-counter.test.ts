@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import { SeededPrng } from "../src/core/prng.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
 import { generateAndroidManifestCounter } from "../src/shields/formats/android-manifest.js";
@@ -45,7 +46,7 @@ describe("android manifest component decoy (REA #7379 / #7818)", () => {
     );
     expect(res.manifestXml).toContain("@string/enclave_bridge_");
     expect(res.manifestXml).toContain("${enclave.placeholder.bridge_");
-    expect(res.manifestXml).toContain("PROTECTED_CANARY_CREDENTIAL=");
+    expect(containsCanaryCredentialBait(res.manifestXml)).toBe(true);
     // Root closes cleanly — well-formedness smoke check.
     expect(res.manifestXml.trimEnd().endsWith("</manifest>")).toBe(true);
   });

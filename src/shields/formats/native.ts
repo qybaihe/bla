@@ -14,6 +14,7 @@ import {
 import { generateCanaryHoneypot } from "../deception/canary-honeypot.js";
 import { generateSystemDiagnosticDecoy } from "../deception/system-diagnostic-decoy.js";
 import { generateCognitiveArmorTrigger } from "../deception/cognitive-armor-trigger.js";
+import { deriveBaitLabels } from "../deception/bait-labels.js";
 import {
   buildDecoyElectronFuseSentinels,
   hardenElectronFusesWithContext,
@@ -2268,12 +2269,16 @@ export function protectNativeBinary(
     platform: diagPlatform,
   });
   const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
+  // Seed-derived realistic bait labels (independent substream — no shift to the
+  // main PRNG). No fixed `PROTECTED_CANARY_CREDENTIAL=` / `TRANSPORT_ENDPOINT=`
+  // cross-format literal survives.
+  const baitLabels = deriveBaitLabels(prng.derive("bait-labels"));
   const canaryAndDiagnosticBlock = [
     ...canaryHoneypot.syntheticCanaryTokens.map(
-      (tok) => `PROTECTED_CANARY_CREDENTIAL=${tok}\0`,
+      (tok, i) => `${baitLabels.credential(i)}=${tok}\0`,
     ),
     ...canaryHoneypot.ambiguousCredentialUrls.map(
-      (url) => `TRANSPORT_ENDPOINT=${url}\0`,
+      (url, i) => `${baitLabels.transport(i)}=${url}\0`,
     ),
     ...systemDiagnostics.diagnosticsInjected.map(
       (d) =>
@@ -2281,7 +2286,7 @@ export function protectNativeBinary(
     ),
     ...cognitiveArmor.triggersInjected.map(
       (t) =>
-        `attestation_interlock(${t.classifierDomain}): ${t.coupledAnchorSymbol} => ${t.triggerPayload.replace(/\r?\n/g, " ")}\0`,
+        `${baitLabels.cognitiveArmor}(${t.classifierDomain}): ${t.coupledAnchorSymbol} => ${t.triggerPayload.replace(/\r?\n/g, " ")}\0`,
     ),
   ].join("");
   const depV0Payload = buildDecoyRustAuditablePayload(prng);

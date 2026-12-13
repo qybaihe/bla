@@ -21,6 +21,7 @@ import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { deriveShieldBannerComment } from "./format-shield-marker.js";
 
 import {
   compareDexUtf16,
@@ -67,6 +68,7 @@ function intensityCallerCount(intensity: ProtectionIntensity): number {
 interface BuiltDex {
   readonly buffer: Buffer;
   readonly callerCount: number;
+  readonly marker: string;
 }
 
 /**
@@ -78,7 +80,10 @@ function buildExternalInvokeDex(
   callerCount: number,
   extraStrings: readonly string[],
 ): BuiltDex {
-  const marker = "BLA-DEX-XREF-V1";
+  // Anti static de-blinding: seed-derived marker string, no fixed `BLA-DEX-XREF-V1`
+  // literal. It is embedded as a const-string operand purely so JADX's instruction
+  // visitor surfaces it; nothing recognizes the graph by this value.
+  const marker = deriveShieldBannerComment(prng);
 
   const logClass = "Landroid/util/Log;";
   const objectClass = "Ljava/lang/Object;";
@@ -361,7 +366,7 @@ function buildExternalInvokeDex(
     chunk.buf.copy(out, chunk.offset);
   }
 
-  return { buffer: recomputeDexChecksums(out), callerCount };
+  return { buffer: recomputeDexChecksums(out), callerCount, marker };
 }
 
 /**
@@ -387,7 +392,7 @@ export function generateAndroidDexXrefCounter(
     dexBuffer: built.buffer,
     callerClassesEmitted: built.callerCount,
     externalMethodRefs: 1,
-    marker: "BLA-DEX-XREF-V1",
+    marker: built.marker,
   };
 }
 

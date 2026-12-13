@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import {
   discoverHardenableArtifacts,
   formatHardenProjectReport,
@@ -148,7 +149,7 @@ describe("bla_harden auto-discovery + one-sentence UX", () => {
       }
       if (a.format === "android-dex") {
         expect(bytes.subarray(0, 4).toString("latin1")).toBe("dex\n");
-        expect(bytes.toString("latin1")).toContain("PROTECTED_CANARY_CREDENTIAL=");
+        expect(containsCanaryCredentialBait(bytes.toString("latin1"))).toBe(true);
       }
       if (a.format === "javascript") {
         expect(bytes.toString("utf8")).toContain("unlockPremium");

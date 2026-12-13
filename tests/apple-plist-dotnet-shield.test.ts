@@ -16,7 +16,9 @@ describe("Apple PropertyList & .NET Managed Metadata Shields", () => {
     expect(res.triggersInternalSubsetBudgetAbort).toBe(false);
     expect(res.xmlPlist).toContain("<!DOCTYPE plist");
     expect(res.xmlPlist).not.toContain("[]>");
-    expect(res.xmlPlist).toContain("BLAEnclaveAttestationAuthority");
+    // Anti static de-blinding: entitlement keys are seed-derived (no fixed `BLA*`
+    // key names); recognized by the enclave attestation-authority VALUE.
+    expect(res.xmlPlist).toContain("com.apple.security.secure-enclave.ring0.");
   });
 
   it("models .NET ManagedDecodeBudget row (256B) and string (6x + 2) charges", () => {

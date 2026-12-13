@@ -2,6 +2,13 @@ import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import {
+  deriveBeamDecoyChunkName,
+  deriveDecoyStem,
+  deriveNonceKey,
+  deriveShieldBannerComment,
+  isNonStandardBeamChunkName,
+} from "./format-shield-marker.js";
 
 const FOR1 = Buffer.from("FOR1", "latin1");
 const BEAM = Buffer.from("BEAM", "latin1");
@@ -171,7 +178,7 @@ function decodeAtomTable(chunk: BeamChunkView): {
 export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
   const parsed = parseBeamChunks(bytes);
   const exactFraming = parsed.valid && 8 + parsed.formSize === bytes.length;
-  const marker = Buffer.from("[BLA-BEAM-SHIELD]", "utf8");
+  const legacyMarker = Buffer.from("[BLA-BEAM-SHIELD]", "utf8");
   let atomCount = 0;
   let validAtoms = true;
   let decoyChunkCount = 0;
@@ -181,7 +188,12 @@ export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
       if (table) atomCount = table.names.length;
       else validAtoms = false;
     }
-    if (chunk.payload.includes(marker)) {
+    // Structural: BLA pushes the chunk count past REA's default budget with
+    // non-standard IFF chunks. A genuine OTP module carries only standard
+    // chunk names, so a run of non-standard chunks is the seed-independent
+    // tell (no fixed `[BLA-BEAM-SHIELD]` literal needed); the legacy marker is
+    // still honored so pre-existing hardened modules stay classified.
+    if (isNonStandardBeamChunkName(chunk.name) || chunk.payload.includes(legacyMarker)) {
       decoyChunkCount += 1;
     }
   }
@@ -254,9 +266,12 @@ export function protectErlangBeamBuffer(
     if (!table) throw new Error(`Malformed BEAM ${chunk.name} atom table`);
     if (atomsInjected > 0) continue;
     const existing = table.names;
+    // Seed-derived realistic decoy atom names — no fixed `bla_beam_canary` /
+    // `[BLA-BEAM-SHIELD]` / `bla_tarpit_atom_` literal a stripper can key on.
+    const atomStem = deriveDecoyStem(prng);
     const extras: string[] = [
-      "bla_beam_canary",
-      `[BLA-BEAM-SHIELD]`,
+      deriveDecoyStem(prng),
+      deriveDecoyStem(prng),
       ...deception.textRecords
         .map((r) => r.replace(/[^\w.:/=+-]/g, "_").slice(0, 200))
         .filter((r) => r.length > 0)
@@ -270,7 +285,7 @@ export function protectErlangBeamBuffer(
     });
     let serial = 0;
     while (existing.length + uniqueExtras.length < atomExtraTarget) {
-      const name = `bla_tarpit_atom_${serial++}_${prng.hex(4)}`;
+      const name = `${atomStem}_${serial++}_${prng.hex(4)}`;
       if (used.has(name)) continue;
       uniqueExtras.push(name);
       used.add(name);
@@ -300,27 +315,27 @@ export function protectErlangBeamBuffer(
         ? REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_CHUNKS + 32
         : REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_CHUNKS + 8;
 
+  const nonceKey = deriveNonceKey(prng);
   const decoyPayload = Buffer.from(
     [
-      "[BLA-BEAM-SHIELD]",
+      deriveShieldBannerComment(prng),
       ...deception.textRecords.slice(0, 8),
-      `BLA_BEAM_CANARY=${prng.hex(16)}`,
+      `${nonceKey}=${prng.hex(16)}`,
     ].join("\0") + "\0",
     "utf8",
   );
 
+  // Seed-derived non-standard 4-char IFF chunk names (no `Bla0`/`Bla1` tell).
+  // Recognition counts non-standard chunk names structurally, so the exact
+  // names never matter to the auditor.
+  const usedChunkNames = new Set(baseChunks.map((c) => c.name));
   let chunksInjected = 0;
   while (baseChunks.length < targetChunks) {
     const idx = chunksInjected;
-    // 4-char IFF names; "Bla0".."Bla9" then "Bl10"+ via hex
-    const name =
-      idx < 10
-        ? `Bla${idx}`
-        : idx < 36
-          ? `Bl${idx.toString(36).padStart(2, "0")}`.slice(0, 4)
-          : `B${idx.toString(36).padStart(3, "0")}`.slice(0, 4);
+    const name = deriveBeamDecoyChunkName(prng, usedChunkNames);
+    usedChunkNames.add(name);
     baseChunks.push({
-      name: name.padEnd(4, "x").slice(0, 4),
+      name,
       payload: Buffer.concat([
         decoyPayload,
         Buffer.from(`\nchunk=${idx}\n`, "utf8"),

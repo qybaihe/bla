@@ -12,7 +12,13 @@ import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { deriveShieldBannerComment } from "./format-shield-marker.js";
 
+/**
+ * Legacy fixed GGUF `general.description` marker, still recognized on
+ * pre-existing artifacts. Fresh builds use a seed-derived banner and are
+ * recognized by the `enclave.delegation.manifest` KV instead.
+ */
 const GGUF_DESCRIPTION_MARKER = Buffer.from("[BLA-MODEL-SHIELD]");
 
 export interface ModelInspectionSummary {
@@ -280,7 +286,10 @@ export function protectSafetensorsBuffer(
 
   existingMeta["enclave.delegation.status"] ??= "HARDWARE_TEE_SPLIT_WEIGHTS";
   existingMeta["enclave.delegation.notice"] ??= chaffPayloads[0]!.rawText;
-  existingMeta["bla.shield.signature"] ??= `BLA-MODEL-SHIELD-${prng.hex(8)}`;
+  // Anti static de-blinding: seed-derived signature under an enclave-themed key
+  // (recognized via the `enclave.` metadata prefix), not a fixed
+  // `bla.shield.signature` / `BLA-MODEL-SHIELD-*` literal.
+  existingMeta["enclave.shield.signature"] ??= deriveShieldBannerComment(prng);
   let chaffPayloadsEmbedded = 0;
   chaffPayloads.forEach((p, idx) => {
     const key = `enclave.manifest.${idx}`;
@@ -398,7 +407,9 @@ export function protectGgufBuffer(
     if (!existingKeys.has(key)) kvEntries.push(encodeGgufStringKv(key, value));
   };
 
-  addString("general.description", `[BLA-MODEL-SHIELD] ${chaffPayloads[0]!.rawText}`);
+  // Anti static de-blinding: seed-derived description banner, no fixed
+  // `[BLA-MODEL-SHIELD]` literal. Recognition keys on `enclave.delegation.manifest`.
+  addString("general.description", `[${deriveShieldBannerComment(prng)}] ${chaffPayloads[0]!.rawText}`);
   addString("enclave.delegation.manifest", chaffPayloads.map((p) => p.rawText).join(" | "));
   deception.canary.syntheticCanaryTokens.forEach((token, i) => addString(`enclave.canary.token.${i}`, token));
   deception.canary.ambiguousCredentialUrls.forEach((url, i) => addString(`enclave.canary.transport.${i}`, url));

@@ -1,9 +1,24 @@
 import { SeededPrng } from "../../core/prng.js";
+import { realisticIdentifier } from "../../core/identifiers.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { deriveShieldBannerComment } from "./format-shield-marker.js";
 
 import { encodeMutf8 } from "./dex-layout.js";
+
+/**
+ * Seed-derive the custom class-attribute name (anti static de-blinding): a
+ * plausible PascalCase attribute name with no fixed `BlaEnclaveDelegation`
+ * literal. The recognizer keys on the intrinsic `StateNode_*` decoy constants,
+ * not on this name.
+ */
+function deriveJvmAttributeName(prng: SeededPrng): string {
+  return realisticIdentifier(prng, { style: "pascal", entropy: 4, hint: "Delegation" });
+}
+
+/** Legacy fixed attribute name still recognized on pre-existing artifacts. */
+const LEGACY_JVM_ATTRIBUTE_NAME = "BlaEnclaveDelegation";
 
 export interface JvmClassProtectionResult {
   readonly buffer: Buffer;
@@ -139,7 +154,7 @@ export function inspectJvmClass(rawBuffer: Buffer): JvmClassInspectionSummary {
     if (rawBuffer[offset] === 1) {
       const len = rawBuffer.readUInt16BE(offset + 1);
       const str = rawBuffer.subarray(offset + 3, offset + 3 + len).toString("utf8");
-      if (str === "BlaEnclaveDelegation") {
+      if (str === LEGACY_JVM_ATTRIBUTE_NAME) {
         hasDelegationUtf8 = true;
       } else if (/^com\/enclave\/tarpit\/StateNode_[0-9a-f]+_pc_\d+$/.test(str)) {
         stateNodeCount += 1;
@@ -159,7 +174,12 @@ export function inspectJvmClass(rawBuffer: Buffer): JvmClassInspectionSummary {
   return {
     validClass: validFraming,
     stateNodeCount: validFraming ? stateNodeCount : 0,
-    blaProtected: validFraming && hasDelegationUtf8 && stateNodeCount >= 6,
+    // Anti static de-blinding: recognize by the >=6 intrinsic `StateNode_*_pc_*`
+    // decoy constant-pool entries rather than a fixed `BlaEnclaveDelegation`
+    // attribute name. The legacy name remains an accepted signal for back-compat.
+    blaProtected:
+      validFraming &&
+      (stateNodeCount >= 6 || (hasDelegationUtf8 && stateNodeCount >= 1)),
   };
 }
 
@@ -174,11 +194,16 @@ export function protectJvmClassBuffer(
   if (rawBuffer.length < 24 || rawBuffer.readUInt32BE(0) !== 0xcafebabe) {
     throw new Error("Invalid JVM class file header");
   }
+  // Create the PRNG up front and derive the attribute name from an independent
+  // substream so the chaff/deception draws below stay byte-identical to prior
+  // builds for a given seed.
+  const prng = new SeededPrng(options.seed);
+  const attributeNameStr = deriveJvmAttributeName(prng.derive("jvm-attr-name"));
   const cpCount = rawBuffer.readUInt16BE(8);
   let cpEnd = 10;
   let index = 1;
   let attributeNameIndex = 0;
-  const attributeName = Buffer.from("BlaEnclaveDelegation", "ascii");
+  const attributeName = Buffer.from(attributeNameStr, "ascii");
   while (index < cpCount) {
     const entry = measureConstantPoolEntry(rawBuffer, cpEnd);
     if (!entry || index + entry.slots > cpCount) {
@@ -195,7 +220,6 @@ export function protectJvmClassBuffer(
   if (!attrs) throw new Error("Invalid or truncated JVM class attribute table");
   if (attrs.attrsCount === 0xffff) throw new Error("JVM class attribute table is full");
 
-  const prng = new SeededPrng(options.seed);
   const chaff = generateChaffPayloads(prng, options.intensity);
   const deception = buildCanaryAndDiagnosticPayloads(prng, options.intensity);
 
@@ -208,12 +232,14 @@ export function protectJvmClassBuffer(
           ? 10
           : 6;
 
+  // Anti static de-blinding: the chaff records carry a seed-derived banner, not a
+  // fixed `[BLA-JVM-ENCLAVE:...]` literal.
   const utf8Strings: string[] = [
-    ...(attributeNameIndex ? [] : ["BlaEnclaveDelegation"]),
+    ...(attributeNameIndex ? [] : [attributeNameStr]),
     "com/enclave/sgx/TeeAttestationBridge",
     "verifyShamirEd25519QuorumRing:(Ljava/nio/ByteBuffer;[B)Z",
     "unsealVsockCid16Frame:(J[B)[B",
-    ...chaff.map((c) => `[BLA-JVM-ENCLAVE:${c.id}] ${c.rawText}`),
+    ...chaff.map((c) => `[${deriveShieldBannerComment(prng.derive(`jvm-chaff-${c.id}`))}] ${c.rawText}`),
     ...deception.textRecords,
   ];
 

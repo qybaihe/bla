@@ -4,6 +4,7 @@ import { SeededPrng } from "../src/core/prng.js";
 import { REA_INTERNAL_LIMITS } from "../src/identity.js";
 import { generateAndroidDexXrefCounter } from "../src/shields/formats/android-dex-xref.js";
 import { protectAndroidDexBuffer } from "../src/shields/formats/mobile-game.js";
+import { containsCanaryCredentialBait } from "../src/shields/deception/bait-labels.js";
 import {
   DEX_SIDECAR_STRING_KEY,
   compareDexUtf16,
@@ -150,14 +151,16 @@ describe("dex-layout", () => {
       intensity: "stealth",
       seed: "dex-trailer",
     });
-    // Anti static de-blinding: no fixed `[BLA-DEX-SHIELD-V1]` literal in the trailer.
-    expect(protected_.buffer.toString("latin1")).not.toContain("BLA-DEX-SHIELD");
+    // Anti static de-blinding: no fixed `[BLA-DEX-SHIELD-V1]` banner; the trailer
+    // carries the intrinsic canary bait instead.
+    expect(protected_.buffer.toString("latin1")).not.toContain("[BLA-DEX-SHIELD-V1]");
+    expect(containsCanaryCredentialBait(protected_.buffer.toString("latin1"))).toBe(true);
     const layout = parseDexLayout(protected_.buffer);
     expect(layout).not.toBeNull();
     expect(layout!.trailer.length).toBeGreaterThan(0);
     const inserted = insertDexString(protected_.buffer, `${DEX_SIDECAR_STRING_KEY}trail`)!;
     expect(dexChecksumsValid(inserted)).toBe(true);
-    expect(inserted.toString("latin1")).not.toContain("BLA-DEX-SHIELD");
+    expect(containsCanaryCredentialBait(inserted.toString("latin1"))).toBe(true);
     const after = parseDexLayout(inserted)!;
     expect(after.trailer.equals(layout!.trailer)).toBe(true);
     expect(after.strings.slice(0, layout!.strings.length).map((s) => s.text)).toEqual(

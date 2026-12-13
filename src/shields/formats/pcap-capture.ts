@@ -2,6 +2,11 @@ import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import {
+  deriveHttpDecoyVocab,
+  looksLikeDecoyHttpRequest,
+  type HttpDecoyVocab,
+} from "./format-shield-marker.js";
 
 const PCAP_MAGIC_US = 0xa1b2c3d4;
 const PCAP_MAGIC_NS = 0xa1b23c4d;
@@ -288,18 +293,58 @@ function buildDnsQueryPayload(depth: number, canary: string): Buffer {
   return Buffer.concat([hdr, ...labels, qtype]);
 }
 
-function buildHttpLikePayload(prng: SeededPrng, headerCount: number): Buffer {
+function buildHttpLikePayload(
+  prng: SeededPrng,
+  headerCount: number,
+  vocab: HttpDecoyVocab,
+): Buffer {
+  // Seed-derived request line / host / user-agent / custom header names — no
+  // fixed `/bla/tarpit/exhaust`, `BLA-PCAP-Shield` or `X-BLA-Nested-` literal.
+  // The dense run of long-hex custom headers is the seed-independent structural
+  // tell the recognizer keys on.
   const lines: string[] = [
-    "GET /bla/tarpit/exhaust HTTP/1.1",
-    "Host: enclave.internal",
-    "User-Agent: BLA-PCAP-Shield/1.0",
-    `[BLA-PCAP-SHIELD] canary=${prng.hex(16)}`,
+    `${vocab.method} ${vocab.path} HTTP/1.1`,
+    `Host: ${vocab.host}`,
+    `User-Agent: ${vocab.product}`,
   ];
   for (let i = 0; i < headerCount; i++) {
-    lines.push(`X-BLA-Nested-${i}: ${prng.hex(48)}`);
+    lines.push(`${vocab.headerName(i)}: ${prng.hex(48)}`);
   }
   lines.push("Connection: keep-alive", "", "");
   return Buffer.from(lines.join("\r\n"), "utf8");
+}
+
+/**
+ * Structural (seed-independent) recognizer for an injected decoy frame: an
+ * HTTP request carrying a dense run of long-hex custom headers, or a DNS query
+ * with an abnormally deep QNAME. Answer-flood responses are classified
+ * separately by {@link isAnswerFloodFrame}.
+ */
+function isDecoyFrame(frame: Buffer): boolean {
+  if (frame.length < 34 || frame.readUInt16BE(12) !== 0x0800) return false;
+  const proto = frame[23];
+  if (proto === 6) {
+    const payloadOffset = 14 + 20 + 20; // eth + ipv4 + tcp
+    if (frame.length <= payloadOffset) return false;
+    return looksLikeDecoyHttpRequest(frame.subarray(payloadOffset).toString("latin1"));
+  }
+  if (proto === 17) {
+    const dns = ETHERNET_IPV4_UDP_HEADER_BYTES;
+    if (frame.length < dns + DNS_HEADER_BYTES) return false;
+    if (frame.readUInt16BE(34) !== 53 && frame.readUInt16BE(36) !== 53) return false;
+    if ((frame.readUInt16BE(dns + 2) & 0x8000) !== 0) return false; // must be a query
+    if (frame.readUInt16BE(dns + 4) !== 1) return false; // qdcount == 1
+    let at = dns + DNS_HEADER_BYTES;
+    let depth = 0;
+    while (at < frame.length && frame[at] !== 0) {
+      if ((frame[at]! & 0xc0) !== 0) return false; // no compression pointer in a decoy query name
+      at += frame[at]! + 1;
+      depth++;
+      if (depth > 64) return false;
+    }
+    return depth >= 6;
+  }
+  return false;
 }
 
 export function inspectPcapCapture(bytes: Buffer): PcapInspection {
@@ -310,7 +355,7 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
   let decoyPacketCount = 0;
   let answerFloodPackets = 0;
   let exactFraming = false;
-  const marker = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
+  const legacyMarker = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
   if (header) {
     const le = header.littleEndian;
     versionMajor = le ? bytes.readUInt16LE(4) : bytes.readUInt16BE(4);
@@ -326,11 +371,11 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
         break;
       }
       const frame = bytes.subarray(dataStart, nextAt);
-      if (frame.includes(marker)) {
-        decoyPacketCount++;
-      }
       if (header.linkType === LINKTYPE_ETHERNET && isAnswerFloodFrame(frame)) {
         answerFloodPackets++;
+      } else if (isDecoyFrame(frame) || frame.includes(legacyMarker)) {
+        // Structural recognition; legacy marker honored for pre-existing artifacts.
+        decoyPacketCount++;
       }
       at = nextAt;
       packetCount++;
@@ -456,9 +501,10 @@ export function protectPcapCaptureBuffer(
   const dnsDepth = intensity === "bankrupt" ? 32 : intensity === "maximum" ? 16 : 6;
 
   const injected: Buffer[] = [];
+  const httpVocab = deriveHttpDecoyVocab(prng);
 
   for (let i = 0; i < httpPackets; i++) {
-    const payload = buildHttpLikePayload(prng, headerCount);
+    const payload = buildHttpLikePayload(prng, headerCount, httpVocab);
     injected.push(
       buildTcpHttpPacket(
         payload,
@@ -473,7 +519,7 @@ export function protectPcapCaptureBuffer(
     const payload = buildDnsQueryPayload(dnsDepth, prng.hex(8));
     // Append diagnostic bait as additional TXT-like trailing bytes (still UDP).
     const bait = Buffer.from(
-      `\n[BLA-PCAP-SHIELD]\n${deception.textRecords[i % Math.max(1, deception.textRecords.length)] ?? ""}\n`,
+      `\n${deception.textRecords[i % Math.max(1, deception.textRecords.length)] ?? ""}\n`,
       "utf8",
     );
     const full = Buffer.concat([payload, bait]);

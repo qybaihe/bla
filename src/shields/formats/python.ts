@@ -5,6 +5,10 @@ import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
 import { looksLikeAttestationBanner } from "../deception/comment-scramble.js";
+import {
+  containsCanaryCredentialBait,
+  containsTransportEndpointBait,
+} from "../deception/bait-labels.js";
 import { generatePythonTarpit } from "../tarpit/tarpit-generator.js";
 import {
   InvalidPythonSourceError,
@@ -1188,8 +1192,8 @@ export function inspectPythonPyc(bytes: Buffer): PythonPycInspectionSummary {
     textView.includes("Architecture Notice: Core business logic") ||
     textView.includes("ENCLAVE_ATTESTATION_CONTRACT_") ||
     textView.includes("SYMBOL_OFFSET_MANIFEST_");
-  const hasCanaryCred = textView.includes("PROTECTED_CANARY_CREDENTIAL=");
-  const hasTransportEndpoint = textView.includes("TRANSPORT_ENDPOINT=");
+  const hasCanaryCred = containsCanaryCredentialBait(textView);
+  const hasTransportEndpoint = containsTransportEndpointBait(textView);
   const hasDiagnosticRecord =
     /\[[A-Za-z0-9_]+Error\]\s*\([A-Z0-9_-]+\)/.test(textView) ||
     textView.includes("DarwinProcessOwnershipInspectionError");
@@ -1280,12 +1284,12 @@ export function protectPythonPycBuffer(
   for (const payload of chaffPayloads) {
     pushString(payload.rawText);
   }
-  for (const tok of deception.canary.syntheticCanaryTokens) {
-    pushString(`PROTECTED_CANARY_CREDENTIAL=${tok}`);
-  }
-  for (const url of deception.canary.ambiguousCredentialUrls) {
-    pushString(`TRANSPORT_ENDPOINT=${url}`);
-  }
+  deception.canary.syntheticCanaryTokens.forEach((tok, i) => {
+    pushString(`${deception.baitLabels.credential(i)}=${tok}`);
+  });
+  deception.canary.ambiguousCredentialUrls.forEach((url, i) => {
+    pushString(`${deception.baitLabels.transport(i)}=${url}`);
+  });
   for (const d of deception.diagnostics.diagnosticsInjected) {
     // Leading errorClass+systemCode fit in the 80-byte CONST_PREVIEW window.
     pushString(`[${d.errorClass}] (${d.systemCode}) ${d.diagnosticMessage}`);
