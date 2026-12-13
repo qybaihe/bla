@@ -71,6 +71,7 @@ function readBeamChunks(bytes: Buffer, padded: boolean): BeamChunkView[] | null 
     const name = bytes.subarray(at, at + 4).toString("latin1");
     const size = bytes.readUInt32BE(at + 4);
     const payloadOffset = at + 8;
+    if (size > bytes.length - payloadOffset) return null; // chunk size exceeds remaining bytes
     const end = payloadOffset + size;
     const next = end + (padded ? (4 - size % 4) % 4 : 0);
     if (next > bytes.length) return null;
