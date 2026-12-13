@@ -183,26 +183,49 @@ export function isKnownBlaOutput(path: string, stateRoot?: string): boolean {
  * capped) — what a directory lint leaves out. `.bla-hardened/` is skipped by
  * name everywhere, so it is not listed.
  */
+/**
+ * Shared walk behind both public listings. `cutOff` is true when the walk could
+ * not see the whole tree: it hit the file cap, a directory was deeper than the
+ * depth bound, or a directory/file could not be read. Returning a shorter list
+ * without that marker is how an inventory understates itself.
+ */
+function walkKnownBlaOutputs(
+  root: string,
+  options: { readonly stateRoot?: string; readonly maxListed: number },
+): { readonly paths: string[]; readonly cutOff: boolean } {
+  try {
+    if (!existsSync(join(resolveBlaStateRoot(options.stateRoot), OUTPUTS_DIR_NAME))) {
+      return { paths: [], cutOff: false };
+    }
+    if (!statSync(root).isDirectory()) return { paths: [], cutOff: false };
+  } catch {
+    return { paths: [], cutOff: false };
+  }
+  let cutOff = false;
+  const paths = walkBounded(root, {
+    maxDepth: 8,
+    maxFiles: options.maxListed,
+    skipDirs: new Set(["node_modules", ".git", ".bla-hardened"]),
+    skipHiddenDirs: true,
+    sortEntries: true,
+    accept: (full) => isKnownBlaOutput(full, options.stateRoot),
+    onError: () => {
+      cutOff = true;
+    },
+    onTruncated: () => {
+      cutOff = true;
+    },
+  });
+  return { paths, cutOff };
+}
+
 export function listKnownBlaOutputs(
   directory: string,
   options: { readonly stateRoot?: string; readonly maxListed?: number } = {},
 ): string[] {
   const root = resolve(directory);
-  const maxListed = options.maxListed ?? 24;
-  try {
-    if (!existsSync(join(resolveBlaStateRoot(options.stateRoot), OUTPUTS_DIR_NAME))) return [];
-    if (!statSync(root).isDirectory()) return [];
-  } catch {
-    return [];
-  }
-  return walkBounded(root, {
-    maxDepth: 8,
-    maxFiles: maxListed,
-    skipDirs: new Set(["node_modules", ".git", ".bla-hardened"]),
-    skipHiddenDirs: true,
-    sortEntries: true,
-    accept: (full) => isKnownBlaOutput(full, options.stateRoot),
-  }).map((full) => relative(root, full).split(sep).join("/"));
+  const { paths } = walkKnownBlaOutputs(root, { ...options, maxListed: options.maxListed ?? 24 });
+  return paths.map((full) => relative(root, full).split(sep).join("/"));
 }
 
 export interface KnownBlaOutputListing {
@@ -222,9 +245,14 @@ export function listKnownBlaOutputsWithStatus(
   directory: string,
   options: { readonly stateRoot?: string; readonly maxListed?: number } = {},
 ): KnownBlaOutputListing {
+  const root = resolve(directory);
   const maxListed = options.maxListed ?? 24;
-  const all = listKnownBlaOutputs(directory, { ...options, maxListed: maxListed + 1 });
-  return { listed: all.slice(0, maxListed), truncated: all.length > maxListed };
+  const { paths, cutOff } = walkKnownBlaOutputs(root, { ...options, maxListed: maxListed + 1 });
+  // `listed` stays project-relative, like the plain listing.
+  const listed = paths
+    .slice(0, maxListed)
+    .map((full) => relative(root, full).split(sep).join("/"));
+  return { listed, truncated: cutOff || paths.length > maxListed };
 }
 
 /** Directory-walk filter: drop files that are BLA's own output. */
