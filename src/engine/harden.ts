@@ -941,6 +941,15 @@ function collectHardenableArtifacts(
     excluded: [],
   };
   if (stats.isFile()) {
+    // Refuse to re-harden an output BLA already wrote, the same way the
+    // directory walk skips it (hardening the decoys then makes the packaging
+    // gates refuse them). A single-file target gets a clear error instead of
+    // silently producing a doubly-shielded artifact.
+    if (isKnownBlaOutput(abs, stateRoot)) {
+      throw new Error(
+        `Refusing to harden ${abs}: it is BLA output (recorded in the output registry). Hardening output hardens the decoys; protect the source it was built from instead.`,
+      );
+    }
     const format = detectArtifactFormat(abs);
     if (!isProtectableFormat(format)) {
       throw new Error(`Unsupported artifact format at ${abs}`);
