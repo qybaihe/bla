@@ -1533,8 +1533,13 @@ function protectTargetInner(
       }
     }
     writeProtectedOutput(absOutput, finalWasm);
-    decoyFunctionsInjected = 16;
-    fakeCrossReferencesCreated = 24;
+    // Report what the shield actually emitted. A fixed 16/24 claimed the same
+    // decoy tarpits and cross-references for every wasm module, including one
+    // with no injectable exports (SECURITY.md: reports must not claim work the
+    // tool did not do).
+    decoyFunctionsInjected = res.exportDecoysInjected;
+    fakeCrossReferencesCreated =
+      res.exportDecoysInjected + res.codeFunctionsHardened + res.bytecodeFlowerBlocksInjected;
     chaffPayloadsEmbedded = res.chaffPayloadsEmbedded;
     binarySectionsPatched = res.customSectionsAdded;
     wasmExportsRenamed = res.exportsRenamed.length;
