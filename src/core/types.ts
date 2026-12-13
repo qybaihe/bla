@@ -452,6 +452,14 @@ export interface BenchmarkReport {
   readonly timestamp: string;
   readonly blaVersion: string;
   readonly cases: readonly ShowcaseCaseResult[];
+  /**
+   * Suite verdict: true only when every case passed its functional check. The
+   * CLI exit code already derives this; JSON and MCP consumers had no field to
+   * read it from, so a failed run looked like a successful one in `--json`.
+   */
+  readonly overallPassed: boolean;
+  /** Cases whose functional check failed, so a caller can name them. */
+  readonly failedCaseIds: readonly string[];
   readonly aggregateTokenMultiplier: number;
   readonly aggregateCostMultiplier: number;
 }

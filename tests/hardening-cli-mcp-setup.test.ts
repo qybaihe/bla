@@ -362,6 +362,7 @@ describe("MCP framing and tool verdicts", () => {
   it("returns a failed benchmark verdict on both entry points and prints the report", async () => {
     vi.mocked(runShowcaseBenchmark).mockResolvedValue({
       timestamp: "test", blaVersion: "test", aggregateTokenMultiplier: 1, aggregateCostMultiplier: 1,
+      overallPassed: false, failedCaseIds: ["test"],
       cases: [{
         id: "test", reaShowcaseReference: "test", title: "Test case", format: "javascript", tokenMultiplier: 1, costMultiplier: 1,
         functionalCheckPassed: false,
