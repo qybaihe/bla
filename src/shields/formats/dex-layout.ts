@@ -723,6 +723,7 @@ export function parseDexLayout(bytes: Uint8Array): DexLayout | null {
     const linkOff = buf.readUInt32LE(48);
     if (linkSize !== 0 || linkOff !== 0) return null;
     const mapOff = buf.readUInt32LE(52);
+    if (mapOff + 4 > buf.length) return null; // map_list_off within file bounds
     const stringIdsSize = buf.readUInt32LE(56);
     const stringIdsOff = buf.readUInt32LE(60);
     const typeIdsSize = buf.readUInt32LE(64);
