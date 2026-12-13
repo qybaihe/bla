@@ -13,8 +13,34 @@ import type { ArtifactFormat } from "./types.js";
  */
 export function isTypeScriptDeclarationPath(targetPath: string): boolean {
   const name = basename(targetPath);
-  return name.endsWith(".d.mts") || name.endsWith(".d.cts") ||
+  const isDeclarationByName = name.endsWith(".d.mts") || name.endsWith(".d.cts") ||
     (name.endsWith(".ts") && name.includes(".d."));
+  if (!isDeclarationByName) return false;
+
+  // Content probe: a `.d.ts`-like name is not enough — runtime code misnamed
+  // with a declaration-like extension (e.g. `api.d.ts`, `data.d.ts`) must not
+  // be skipped as "nothing to protect". Verify the file actually contains
+  // type declarations; if it has executable statements without any declaration
+  // keyword, treat it as runtime code.
+  try {
+    const fd = openSync(targetPath, "r");
+    try {
+      const buf = Buffer.alloc(1024);
+      const bytesRead = readSync(fd, buf, 0, 1024, 0);
+      const head = buf.subarray(0, bytesRead).toString("utf8");
+      const hasDeclaration =
+        /\b(declare|interface|type|enum|namespace)\b/.test(head) ||
+        /export\s+(type|interface|const|function|class)\s/.test(head);
+      const hasExecutable =
+        /(?:export\s+(?:const|let|var|function|class)\s+\w+\s*[=\(]|const\s+\w+\s*=|let\s+\w+\s*=|var\s+\w+\s*=|function\s+\w+\s*\()/.test(head);
+      if (!hasDeclaration && hasExecutable) return false;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // Unreadable file → fall back to name-based check (conservative: skip).
+  }
+  return true;
 }
 
 /**
