@@ -672,6 +672,10 @@ function auditTargetUncached(
   let skippedDirectories = 0;
   let skippedFiles = 0;
   let skippedBytes = 0;
+  // A bound that actually left an entry out. `skippedFiles` also counts
+  // non-regular members and stat failures, which are coverage gaps but not
+  // truncation, so the parse verdict tracks this flag instead.
+  let walkTruncated = false;
 
   // Directory targets have no single format; keep every member format so
   // verify can apply the same honesty caps a single-file run would.
@@ -688,6 +692,7 @@ function auditTargetUncached(
     const walkDir = (dir: string, depth = 0): void => {
       if (depth > MAX_DIR_DEPTH) {
         skippedDirectories++;
+        walkTruncated = true;
         return;
       }
       let entries: Dirent[];
@@ -706,6 +711,7 @@ function auditTargetUncached(
         entriesSeen++;
         if (entriesSeen > MAX_DIR_ENTRIES) {
           skippedDirectories++;
+          walkTruncated = true;
           break;
         }
         if (entry.name === "node_modules" || entry.name === ".git") continue;
@@ -730,6 +736,7 @@ function auditTargetUncached(
         if (stat.size > MAX_FILE_BYTES) {
           skippedFiles++;
           skippedBytes += stat.size;
+          walkTruncated = true;
           continue;
         }
         const ext = extname(entry.name).toLowerCase();
@@ -819,7 +826,11 @@ function auditTargetUncached(
     }
     sha256 = hash.digest("hex");
     sim = {
-      parseStatus: unreadableFiles.length > 0 ? "partial" : "complete",
+      // A bounded scan that left entries out is not a complete scan: a caller
+      // reading `parseStatus === "complete"` must not conclude the whole tree
+      // was examined. Cap-driven skips are reported in `walkSkipped`.
+      parseStatus:
+        unreadableFiles.length > 0 || walkTruncated ? "partial" : "complete",
       examinationStatus: limits.size > 0 ? "limited" : "complete",
       triggeredResourceLimits: [...limits],
       semanticUncertainties: [...uncertainties],
