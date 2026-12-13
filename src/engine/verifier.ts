@@ -502,7 +502,10 @@ export function verifyTarget(
         inspectNativeBinary(targetBytes ?? readFileSync(absTarget)).nativeMappedSectionInjected,
       );
     } catch {
-      nativeMappedSectionInjected = false;
+      // A failed inspection is "unknown", not "confirmed not injected": leaving
+      // it undefined keeps the conservative trailer-unmapped score cap instead
+      // of letting a read error raise the reported score.
+      nativeMappedSectionInjected = undefined;
     }
   }
 
