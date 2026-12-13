@@ -20,11 +20,12 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../core/types.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
+import { discoverLintCandidates } from "../core/walk.js";
 
 export const PLAINTEXT_SECRET_SCHEMA = "bla-plaintext-secret-lint/v1" as const;
 
@@ -1117,60 +1118,6 @@ function noteOnce(notes: string[], note: string): void {
   if (!notes.includes(note)) notes.push(note);
 }
 
-function walkTargets(
-  root: string,
-  depth: number,
-  out: string[],
-  scanAllFiles: boolean,
-  notes: string[],
-): void {
-  if (depth > MAX_WALK_DEPTH) {
-    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${root}`);
-    return;
-  }
-  if (out.length >= MAX_FILES) {
-    noteOnce(notes, `walk stopped at the file limit (${MAX_FILES})`);
-    return;
-  }
-  let entries;
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch (error) {
-    noteOnce(notes, `cannot list ${root}: ${(error as Error).message}`);
-    return;
-  }
-  for (const ent of entries) {
-    if (out.length >= MAX_FILES) {
-      noteOnce(notes, `walk stopped at the file limit (${MAX_FILES})`);
-      return;
-    }
-    if (ent.name.startsWith(".") && ent.name !== ".fixture") continue;
-    const full = join(root, ent.name);
-    if (ent.isDirectory()) {
-      if (SKIP_DIR_NAMES.has(ent.name)) continue;
-      walkTargets(full, depth + 1, out, scanAllFiles, notes);
-    } else if (ent.isFile()) {
-      if (
-        /\.d\.ts$/i.test(ent.name) ||
-        /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(ent.name)
-      ) {
-        continue;
-      }
-      if (TARGET_BASENAME.test(ent.name) || SCAN_EXT.test(ent.name)) {
-        // Prefer entitlement-shaped basenames; a broad scan can opt in to every
-        // JS/HTML/TS source so a secret in e.g. `src/config.js` is not missed.
-        if (
-          scanAllFiles ||
-          TARGET_BASENAME.test(ent.name) ||
-          /(?:^|\/)(?:panel|license|vault|auth|gate|entitlement)[^/]*$/i.test(ent.name)
-        ) {
-          out.push(full);
-        }
-      }
-    }
-  }
-}
-
 /**
  * The discovery layer can stop at its walk caps or fail to read a candidate.
  * The per-file lint reports its own character window, but an inventory that was
@@ -1216,9 +1163,26 @@ export function discoverAndLintPlaintextSecrets(
   if (st.isFile()) {
     return [lintPlaintextSecretsFile(abs, options)];
   }
-  const files: string[] = [];
   const notes: string[] = [];
-  walkTargets(abs, 0, files, options.scanAllFiles === true, notes);
+  const files = discoverLintCandidates({
+    root: abs,
+    maxDepth: MAX_WALK_DEPTH,
+    maxFiles: MAX_FILES,
+    skipDirs: SKIP_DIR_NAMES,
+    accept: (full, name) => {
+      if (TARGET_BASENAME.test(name) || SCAN_EXT.test(name)) {
+        if (
+          scanAllFiles ||
+          TARGET_BASENAME.test(name) ||
+          /(?:^|\/)(?:panel|license|vault|auth|gate|entitlement)[^/]*$/i.test(name)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+    onNote: (note) => notes.push(note),
+  });
   // Hardened output is decoys by design; lint what it was built from.
   for (const f of withoutKnownBlaOutputs(files)) {
     try {

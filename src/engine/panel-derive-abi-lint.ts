@@ -25,6 +25,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
+import { discoverLintCandidates } from "../core/walk.js";
 
 export const PANEL_DERIVE_ABI_SCHEMA = "bla-panel-derive-abi-lint/v1" as const;
 
@@ -396,10 +397,6 @@ const PANEL_JS_EXT = /\.(?:[cm]?[jt]s|tsx?|html?)$/i;
 const PANEL_MAX_FILES = 64;
 const PANEL_MAX_DEPTH = 8;
 
-function noteOnce(notes: string[], note: string): void {
-  if (!notes.includes(note)) notes.push(note);
-}
-
 /**
  * Discovery must stay honest about its own bounds: a file cap, a depth cap or an
  * unreadable directory each mean the inventory is incomplete, and an empty
@@ -430,37 +427,6 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): PanelDeriveA
   };
 }
 
-function walkPanelCandidates(
-  dir: string,
-  depth: number,
-  out: string[],
-  notes: string[],
-): void {
-  if (depth > PANEL_MAX_DEPTH) {
-    noteOnce(notes, `walk stopped at the depth limit (${PANEL_MAX_DEPTH}) under ${dir}`);
-    return;
-  }
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
-    return;
-  }
-  for (const entry of entries) {
-    // Collect one past the cap so the caller can prove more candidates existed.
-    if (out.length > PANEL_MAX_FILES) return;
-    if (entry.isDirectory()) {
-      if (PANEL_SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkPanelCandidates(join(dir, entry.name), depth + 1, out, notes);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    if (!PANEL_JS_EXT.test(entry.name)) continue;
-    out.push(join(dir, entry.name));
-  }
-}
-
 /**
  * Discover JS/TS/HTML under a directory and lint each for panel-derive footguns.
  * Used by unified `bla lint` / packaging-gates.
@@ -476,13 +442,15 @@ export function discoverAndLintPanelDerive(
   if (st.isFile()) {
     return [lintPanelDeriveAbiFile(abs)];
   }
-  const candidates: string[] = [];
   const notes: string[] = [];
-  walkPanelCandidates(abs, 0, candidates, notes);
-  if (candidates.length > PANEL_MAX_FILES) {
-    noteOnce(notes, `walk stopped at the file limit (${PANEL_MAX_FILES})`);
-    candidates.length = PANEL_MAX_FILES;
-  }
+  const candidates = discoverLintCandidates({
+    root: abs,
+    maxDepth: PANEL_MAX_DEPTH,
+    maxFiles: PANEL_MAX_FILES,
+    skipDirs: PANEL_SKIP_DIRS,
+    accept: (full, name) => PANEL_JS_EXT.test(name),
+    onNote: (note) => notes.push(note),
+  });
   // Hardened output is decoys by design; lint what it was built from. A single
   // unreadable candidate is a coverage gap to report, not a reason to abort the
   // whole scan (an empty result must not read as a clean gate).

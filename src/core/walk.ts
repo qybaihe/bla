@@ -130,3 +130,49 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
   visit(root, 0);
   return out;
 }
+
+/**
+ * Options shared by all discovery-based packaging lints. Each lint supplies its
+ * own `accept` predicate (e.g. `/\.wasm$/`, `JS_EXT`, entitlement-shaped names)
+ * and its own `maxDepth`/`maxFiles` limits, so no two lints re-implement the
+ * recursive directory walk themselves.
+ */
+export interface LintDiscoveryOptions {
+  readonly root: string;
+  readonly maxDepth: number;
+  readonly maxFiles: number;
+  readonly skipDirs?: ReadonlySet<string>;
+  /** Per-lint file acceptance filter. Defaults to accepting every regular file. */
+  readonly accept?: (fullPath: string, name: string) => boolean;
+  /** Collects honesty notes (depth cap, file cap, unreadable dirs). */
+  readonly onNote?: (note: string) => void;
+}
+
+/**
+ * Shared directory discovery for packaging-gate lints. Walks `root` bounded by
+ * `maxDepth`/`maxFiles`, skips hidden dirs and `skipDirs`, applies the per-lint
+ * `accept` predicate, and reports cut-offs (depth cap, file cap, unreadable
+ * directory) through `onNote` so an empty finding list never reads as a clean
+ * scan. Callers apply `withoutKnownBlaOutputs()` on the result themselves.
+ */
+export function discoverLintCandidates(options: LintDiscoveryOptions): string[] {
+  const walked = walkBounded(options.root, {
+    maxDepth: options.maxDepth,
+    maxFiles: options.maxFiles,
+    skipDirs: options.skipDirs,
+    skipHiddenDirs: true,
+    sortEntries: true,
+    onError: (path, error) => {
+      options.onNote?.(`cannot read ${path}: ${error.message}`);
+    },
+    accept: (full, name) => {
+      if (name.startsWith(".")) return false;
+      if (options.skipDirs?.has(name)) return false;
+      return options.accept ? options.accept(full, name) : true;
+    },
+    onTruncated: () => {
+      options.onNote?.(`walk stopped at the file limit (${options.maxFiles})`);
+    },
+  });
+  return walked;
+}

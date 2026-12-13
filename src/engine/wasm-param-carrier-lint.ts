@@ -11,9 +11,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
+import { discoverLintCandidates } from "../core/walk.js";
 
 export const WASM_PARAM_CARRIER_SCHEMA = "bla-wasm-param-carrier-lint/v1" as const;
 
@@ -257,10 +258,6 @@ function lintWasmParamCarrierBufferBounded(abs: string): WasmParamCarrierReport 
   }
 }
 
-function noteOnce(notes: string[], note: string): void {
-  if (!notes.includes(note)) notes.push(note);
-}
-
 /**
  * Discovery must stay honest about its own bounds: a file cap, a depth cap or an
  * unreadable directory each mean the inventory is incomplete, and an empty
@@ -291,37 +288,6 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): WasmParamCar
   };
 }
 
-function walkWasmCandidates(
-  dir: string,
-  depth: number,
-  out: string[],
-  notes: string[],
-): void {
-  if (depth > MAX_WALK_DEPTH) {
-    noteOnce(notes, `walk stopped at the depth limit (${MAX_WALK_DEPTH}) under ${dir}`);
-    return;
-  }
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    noteOnce(notes, `cannot read ${dir}: ${(error as Error).message}`);
-    return;
-  }
-  for (const entry of entries) {
-    // Collect one past the cap so the caller can prove more candidates existed.
-    if (out.length > MAX_WASM_FILES) return;
-    if (entry.isDirectory()) {
-      if (SKIP_DIR_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-      walkWasmCandidates(join(dir, entry.name), depth + 1, out, notes);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    if (!/\.wasm$/i.test(entry.name)) continue;
-    out.push(join(dir, entry.name));
-  }
-}
-
 export function discoverAndLintWasmParamCarriers(
   directory: string,
 ): readonly WasmParamCarrierReport[] {
@@ -333,13 +299,15 @@ export function discoverAndLintWasmParamCarriers(
   if (st.isFile()) {
     return [lintWasmParamCarrierFile(abs)];
   }
-  const candidates: string[] = [];
   const notes: string[] = [];
-  walkWasmCandidates(abs, 0, candidates, notes);
-  if (candidates.length > MAX_WASM_FILES) {
-    noteOnce(notes, `walk stopped at the file limit (${MAX_WASM_FILES})`);
-    candidates.length = MAX_WASM_FILES;
-  }
+  const candidates = discoverLintCandidates({
+    root: abs,
+    maxDepth: MAX_WALK_DEPTH,
+    maxFiles: MAX_WASM_FILES,
+    skipDirs: SKIP_DIR_NAMES,
+    accept: (full, name) => /\.wasm$/i.test(name),
+    onNote: (note) => notes.push(note),
+  });
   // Hardened output is decoys by design; lint what it was built from. A single
   // unreadable candidate is a coverage gap to report, not a reason to abort the
   // whole scan (an empty result must not read as a clean gate).
