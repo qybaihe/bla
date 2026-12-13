@@ -724,12 +724,16 @@ export function verifyTarget(
   const passedCount = checks.filter((c) => c.passed).length;
   // Raw score = Counter-REA gate pass-rate + exposure drop only.
   // Soft-capped below when known gaps still apply (issue #40.6).
-  const rawDefenseScore = Math.min(
-    100,
-    Math.round(
-      (passedCount / checks.length) * 70 + Math.max(0, (100 - afterAudit.exposureScore) * 0.3),
-    ),
-  );
+  // Guard: an empty check list must not produce NaN via 0/0, nor report a pass
+  // with zero evidence.
+  const rawDefenseScore = checks.length === 0
+    ? 0
+    : Math.min(
+      100,
+      Math.round(
+        (passedCount / checks.length) * 70 + Math.max(0, (100 - afterAudit.exposureScore) * 0.3),
+      ),
+    );
   const honesty = applyDefenseScoreHonesty(rawDefenseScore, {
     detectedFormat: afterAudit.detectedFormat,
     ...(afterAudit.detectedFormats !== undefined
@@ -839,7 +843,7 @@ export function verifyTarget(
     targetPath: absTarget,
     ...(originalPath ? { originalPath: resolve(originalPath) } : {}),
     detectedFormat: afterAudit.detectedFormat,
-    overallPassed: passedCount === checks.length,
+    overallPassed: checks.length > 0 && passedCount === checks.length,
     verificationScope: "counter-rea-structural",
     runtimeEquivalence: {
       status: "not-tested",
