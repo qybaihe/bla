@@ -41,17 +41,22 @@ const PACKAGE_TYPE_SENSITIVE_EXTENSIONS: ReadonlySet<string> = new Set([".js", "
  * size check rather than slurped whole; an oversize manifest counts as unreadable.
  */
 const MAX_MANIFEST_BYTES = 1024 * 1024;
+// Stop walking up after this many directory levels so a hostile/ancestor
+// package.json far above the project cannot force CommonJS classification
+// and suppress ESM carrier injection.
+const MAX_PACKAGE_JSON_LOOKUP_LEVELS = 10;
 
 /**
  * Return the "type" of the nearest enclosing `package.json` for `filePath`,
  * following Node's lookup: the first `package.json` found walking up wins
  * (missing "type" means CommonJS). Returns `undefined` when no package.json
- * exists or the nearest one is unreadable / not JSON.
+ * exists within the lookup ceiling, or the nearest one is unreadable / not JSON.
  */
 export function resolveNodePackageModuleType(
   filePath: string,
 ): "module" | "commonjs" | undefined {
   let dir = dirname(resolve(filePath));
+  let levels = 0;
   for (;;) {
     const candidate = join(dir, "package.json");
     if (existsSync(candidate)) {
@@ -63,7 +68,7 @@ export function resolveNodePackageModuleType(
       }
     }
     const parent = dirname(dir);
-    if (parent === dir) return undefined;
+    if (parent === dir || ++levels >= MAX_PACKAGE_JSON_LOOKUP_LEVELS) return undefined;
     dir = parent;
   }
 }
