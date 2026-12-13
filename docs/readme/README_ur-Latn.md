@@ -146,12 +146,12 @@ BLA modeled projections ko live measurements se alag rakhta hai. Neeche `main` (
 | **6. Local SQLite Entitlement Database (.sqlite)** (`sqlite`) | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ Pass |
 | **7. Proprietary Edge AI Model (.safetensors)** (`model-safetensors`) | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Pass |
 | **8. Android Dalvik Bytecode (classes.dex)** (`android-dex`) | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ Pass |
-| **9. Apple Bundle PropertyList (Info.plist)** (`apple-plist`) | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Pass |
+| **9. Apple Bundle PropertyList (Info.plist)** (`apple-plist`) | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **170.8×** | ✅ Pass |
 | **10. .NET Managed CLR Assembly (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ Pass |
 | **11. Erlang/OTP BEAM Module (.beam)** (`erlang-beam`) | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Pass |
 | **12. EVM Contract Bytecode (Solidity metadata)** (`evm-bytecode`) | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Pass |
 | **13. libpcap Network Capture (.pcap)** (`pcap-capture`) | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |
-| **14. NVIDIA PTX Text Module (.ptx)** (`gpu-ptx`) | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ Pass |
+| **14. NVIDIA PTX Text Module (.ptx)** (`gpu-ptx`) | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.1×** | ✅ Pass |
 | **15. JavaScript Entitlement String Table (.js)** (`javascript`) | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ Pass |
 | **16. GGUF Model Metadata (.gguf)** (`model-gguf`) | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ Pass |
 

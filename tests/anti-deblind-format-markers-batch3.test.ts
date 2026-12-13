@@ -24,6 +24,7 @@ import {
 } from "../src/shields/formats/mobile-game.js";
 import { inspectJvmClass, protectJvmClassBuffer } from "../src/shields/formats/jvm-bytecode.js";
 import { protectDotnetManagedBuffer } from "../src/shields/formats/dotnet-managed.js";
+import { buildPeFixture } from "./helpers/managed-pe.js";
 
 /**
  * Batch 3 of the anti static de-blinding work: the remaining fixed, BLA-branded
@@ -121,10 +122,16 @@ describe("anti static de-blinding — batch 3 format markers", () => {
     expect(inspectApplePlistRegion(a.xmlPlist).blaProtected).toBe(true);
     expect(a.xmlPlist).not.toBe(b.xmlPlist);
 
-    // Legacy artifact bearing the fixed BLA* keys stays recognized.
+    // Legacy artifact bearing the fixed BLA* keys with the real enclave
+    // entitlement composition stays recognized (a bare BLA* key count is a
+    // spoofable self-assertion, so the composition — the authority VALUE prefix
+    // and the canary/transport/diagnostic entries — is required).
     const legacyRegion =
-      "<key>BLAEnclaveAttestationAuthority</key><key>BLACanaryCredential_0</key>" +
-      "<key>BLATransportEndpoint_0</key><key>BLASystemDiagnostic_0</key>";
+      "<key>BLAEnclaveAttestationAuthority</key><string>com.apple.security.secure-enclave.ring0.abcd</string>" +
+      "<key>BLAEnclaveVsockDelegationCID</key><integer>16</integer>" +
+      "<key>BLACanaryCredential_0</key><string>AKIAIOSFODNN7EXAMPLE</string>" +
+      "<key>BLATransportEndpoint_0</key><string>https:/user:secret@host</string>" +
+      "<key>BLASystemDiagnostic_0</key><string>[AuthError] (0x1) unseal failed</string>";
     expect(inspectApplePlistRegion(legacyRegion).blaProtected).toBe(true);
   });
 
@@ -165,12 +172,7 @@ describe("anti static de-blinding — batch 3 format markers", () => {
   });
 
   it(".NET: no fixed BLA_DOTNET_CLR_SHIELD_V1 banner; >=8 decoy P/Invoke imports remain", () => {
-    const pe = Buffer.concat([
-      Buffer.from("MZ", "ascii"),
-      Buffer.alloc(64, 0),
-      Buffer.from("BSJB", "ascii"),
-      Buffer.alloc(32, 0),
-    ]);
+    const pe = buildPeFixture({ managed: true });
     const res = protectDotnetManagedBuffer(pe, { intensity: "balanced", seed: "dn-a" });
     const text = res.buffer.toString("latin1");
     expect(text).not.toContain("BLA_DOTNET_CLR_SHIELD_V1");

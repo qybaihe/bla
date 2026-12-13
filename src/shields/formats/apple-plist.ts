@@ -31,9 +31,14 @@ export function inspectApplePlistRegion(region: string): {
   readonly blaProtected: boolean;
   readonly decoyCount: number;
 } {
-  const legacyKeys = region.match(LEGACY_PLIST_BLA_KEY_RE);
-  const legacyCount = legacyKeys ? legacyKeys.length : 0;
-  if (legacyCount >= 4) return { blaProtected: true, decoyCount: legacyCount };
+  // Legacy artifacts: require the real enclave entitlement composition (see
+  // isApplePlistEnclaveShield), not a mere `BLA*` key count — a key count is a
+  // self-assertion a forger can spoof with unrelated values.
+  if (isApplePlistEnclaveShield(region)) {
+    const legacyKeys = region.match(LEGACY_PLIST_BLA_KEY_RE);
+    const legacyCount = legacyKeys ? legacyKeys.length : 0;
+    return { blaProtected: true, decoyCount: Math.max(4, legacyCount) };
+  }
   const structural =
     region.includes(APPLE_ENCLAVE_AUTHORITY_VALUE_PREFIX) &&
     containsCanaryCredentialBait(region) &&

@@ -1,6 +1,6 @@
 # Static de-blinding signature regression
 
-_Generated 2026-11-30T01:01:15.045Z · exit 0 (PASS)_
+_Generated 2026-12-13T23:14:32.381Z · exit 0 (PASS)_
 
 Hardens representative samples end-to-end and checks them against every known competitor static de-blinding matcher (LASIK / ReClarity / anti-bla). A matcher that fires means a fixed fingerprint has crept back into BLA output and a stripper could locate that layer. The adversary tools are NOT run here — only their detection rules, transcribed in `scripts/deblind/signatures.mjs`.
 
