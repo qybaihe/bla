@@ -30,7 +30,18 @@ export interface BlaBundlerPluginOptions {
    * through unshielded so one bad module does not break the whole build.
    */
   readonly failBuildOnError?: boolean;
+  /**
+   * Ceiling for the bytes the bundler plugin reads from disk itself (default
+   * {@link MAX_BUNDLER_SOURCE_BYTES}). The esbuild plugin re-reads every matched
+   * module to shield it, so a generated chunk larger than this is skipped and
+   * reported instead of being buffered twice; the other plugins receive the
+   * source from the build tool and never read it here.
+   */
+  readonly maxSourceBytes?: number;
 }
+
+/** Default ceiling for a single source the esbuild plugin reads and buffers. */
+export const MAX_BUNDLER_SOURCE_BYTES = 64 * 1024 * 1024;
 
 /**
  * Infers the exact esbuild loader (`"js" | "jsx" | "ts" | "tsx"`) from a module path.
@@ -81,23 +92,46 @@ function shieldOrPassThrough(
   ctx: {
     readonly fileName: string;
     readonly failBuildOnError: boolean;
-    readonly onSkip?: (fileName: string) => void;
+    readonly onSkip?: (fileName: string, reason: string) => void;
   },
 ): string | null {
   try {
     return transform().code;
   } catch (err) {
-    if (ctx.failBuildOnError) throw err;
-    const message = err instanceof Error ? err.message : String(err);
-    // The chunk name comes from the build tool and the message from the
-    // transform, so both are artifact-derived text: a crafted name must not
-    // rewrite the operator's terminal.
-    console.warn(
-      `[bla-shield] skipped protection for ${sanitizeTerminalText(ctx.fileName)}: ${sanitizeTerminalText(message)}`,
-    );
-    ctx.onSkip?.(ctx.fileName);
-    return null;
+    return noteSkip(err instanceof Error ? err.message : String(err), ctx, err);
   }
+}
+
+/**
+ * One skip path for every reason a chunk can ship unshielded (a failed
+ * transform, a source above the plugin's read ceiling). The chunk name comes
+ * from the build tool and the reason from the plugin, so both are
+ * artifact-derived text: a crafted name must not rewrite the operator's
+ * terminal.
+ */
+function noteSkip(
+  reason: string,
+  ctx: {
+    readonly fileName: string;
+    readonly failBuildOnError: boolean;
+    readonly onSkip?: (fileName: string, reason: string) => void;
+  },
+  cause?: unknown,
+): null {
+  if (ctx.failBuildOnError) {
+    if (cause instanceof Error) throw cause;
+    throw cause !== undefined ? new Error(reason, { cause }) : new Error(reason);
+  }
+  console.warn(
+    `[bla-shield] skipped protection for ${sanitizeTerminalText(ctx.fileName)}: ${sanitizeTerminalText(reason)}`,
+  );
+  ctx.onSkip?.(ctx.fileName, reason);
+  return null;
+}
+
+function summarizeSkipReason(reason: string): string {
+  const ceiling = /^source is \d+ bytes, above the (\d+)-byte shield ceiling$/.exec(reason);
+  return ceiling ? `source above the ${ceiling[1]}-byte shield ceiling` : reason;
 }
 
 /**
@@ -107,17 +141,18 @@ function shieldOrPassThrough(
  * refuses to leave implicit.
  */
 function createSkipTracker(pluginName: string) {
-  const skipped = new Set<string>();
+  const skipped = new Map<string, string>();
   return {
-    note(fileName: string): void {
-      skipped.add(fileName);
+    note(fileName: string, reason = "transform failed"): void {
+      if (!skipped.has(fileName)) skipped.set(fileName, reason);
     },
     report(): void {
       if (skipped.size === 0) return;
+      const reasons = [...new Set([...skipped.values()].map(summarizeSkipReason))].join(", ");
       console.warn(
         `[bla-shield] ${pluginName}: ${skipped.size} chunk(s) shipped UNPROTECTED ` +
-        `(transform failed, failBuildOnError is false): ${[...skipped].map(sanitizeTerminalText).join(", ")}. ` +
-        "Fix the parse/transform errors or set failBuildOnError: true."
+        `(${reasons}, failBuildOnError is false): ${[...skipped.keys()].map(sanitizeTerminalText).join(", ")}. ` +
+        "Fix the reported reason or set failBuildOnError: true."
       );
       skipped.clear();
     },
@@ -211,7 +246,7 @@ export function blaRollupPlugin(options: BlaBundlerPluginOptions = {}) {
             sourceType,
             loader,
           }),
-        { fileName: chunk.fileName, failBuildOnError, onSkip: (f) => skips.note(f) },
+        { fileName: chunk.fileName, failBuildOnError, onSkip: (f, reason) => skips.note(f, reason) },
       );
       if (shieldedCode === null) {
         return null; // Rollup treats null as "no change": chunk passes through.
@@ -395,7 +430,7 @@ export class BlaWebpackPlugin {
                   sourceType,
                   loader,
                 }),
-              { fileName: assetName, failBuildOnError, onSkip: (f) => skips.note(f) },
+              { fileName: assetName, failBuildOnError, onSkip: (f, reason) => skips.note(f, reason) },
             );
             if (shieldedCode === null) {
               continue; // Webpack leaves the already-emitted asset untouched.
@@ -445,6 +480,7 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
   const include = options.include ?? /\.(?:[cm]?[jt]sx?)$/i;
   const acceptsFile = createFileFilter(include, options.exclude);
   const failBuildOnError = options.failBuildOnError ?? false;
+  const maxSourceBytes = options.maxSourceBytes ?? MAX_BUNDLER_SOURCE_BYTES;
 
   return {
     name: "bla-shield-esbuild-plugin",
@@ -472,6 +508,20 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         // named "my-node_modules-backup" is application code, not a dependency.
         if (args.path.split(/[/\\]/).includes("node_modules")) return null;
         const fs = await import("node:fs/promises");
+        // Stat before reading: the plugin buffers the whole source to shield it,
+        // so a chunk above the ceiling is reported and passed through untouched
+        // instead of being read twice over.
+        const stats = await fs.stat(args.path).catch(() => null);
+        if (stats !== null && stats.size > maxSourceBytes) {
+          return noteSkip(
+            `source is ${stats.size} bytes, above the ${maxSourceBytes}-byte shield ceiling`,
+            {
+              fileName: args.path,
+              failBuildOnError,
+              onSkip: (f, reason) => skips.note(f, reason),
+            },
+          );
+        }
         const source = await fs.readFile(args.path, "utf8");
         const loader = inferEsbuildLoader(args.path);
         const shieldedCode = shieldOrPassThrough(
@@ -484,7 +534,7 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
               // AST carrier detection under "auto" ignores comments and strings.
               sourceType: inferJsCarrierFromPath(args.path),
             }),
-          { fileName: args.path, failBuildOnError, onSkip: (f) => skips.note(f) },
+          { fileName: args.path, failBuildOnError, onSkip: (f, reason) => skips.note(f, reason) },
         );
         if (shieldedCode === null) {
           return null; // esbuild falls back to reading the file as-is.
