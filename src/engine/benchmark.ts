@@ -846,11 +846,14 @@ export async function runShowcaseBenchmark(
   const totalAfterTokens = cases.reduce((acc, c) => acc + c.after.estimatedTokens, 0);
   const totalBeforeCost = cases.reduce((acc, c) => acc + c.before.estimatedCostUsd, 0);
   const totalAfterCost = cases.reduce((acc, c) => acc + c.after.estimatedCostUsd, 0);
+  const failedCaseIds = cases.filter((c) => !c.functionalCheckPassed).map((c) => c.id);
 
   return {
     timestamp: new Date().toISOString(),
     blaVersion: BLA_IDENTITY.version,
     cases,
+    overallPassed: failedCaseIds.length === 0,
+    failedCaseIds,
     aggregateTokenMultiplier: Number((totalAfterTokens / Math.max(1, totalBeforeTokens)).toFixed(1)),
     aggregateCostMultiplier: Number((totalAfterCost / Math.max(0.01, totalBeforeCost)).toFixed(1)),
   };
