@@ -379,6 +379,18 @@ export function defendTarget(
     });
   }
 
+  // The CLI exit code and the MCP `isError` flag key on `overallSuccess` alone.
+  // Stage 4 proves structural checks only, so a shield that refused to touch the
+  // artifact (`protectionSkipped`) must not leave that verdict true: every other
+  // consumer of the field already acts on it, and `bla protect` treats the same
+  // signal as a partial run (cli.ts).
+  //
+  // `protectionWarnings` deliberately stays out of this verdict. `harden.ts`
+  // counts a member as hardened from the per-artifact defend report, and an
+  // advisory warning (a dropped browser binding, a sibling glob that stopped at
+  // its limit) is not a refusal to protect anything.
+  const protectionPartial = protection.protectionSkipped !== undefined;
+
   return {
     blaVersion: BLA_IDENTITY.version,
     inputPath: absInput,
@@ -387,7 +399,7 @@ export function defendTarget(
     weaveDecoys: options.weaveDecoys === true,
     selfSeal: protection.selfSeal === true,
     sidecarEntangle: protection.sidecarEntangle === true,
-    overallSuccess: verification.overallPassed,
+    overallSuccess: verification.overallPassed && !protectionPartial,
     overallSuccessScope: "hardening-and-structural-checks",
     runtimeEquivalence: verification.runtimeEquivalence,
     stages,

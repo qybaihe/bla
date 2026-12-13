@@ -64,5 +64,8 @@ describe("defend stage summary honesty", () => {
     expect(shieldStage).toBeDefined();
     expect(shieldStage!.status).toBe("warn");
     expect(shieldStage!.headline).toMatch(/skipped/i);
+    // The headline verdict is what the CLI exit code and the MCP `isError` flag
+    // read, so a skipped shield must not leave it true.
+    expect(report.overallSuccess).toBe(false);
   });
 });
