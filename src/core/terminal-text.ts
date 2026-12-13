@@ -37,6 +37,16 @@ export function sanitizeTerminalText(text: string): string {
  * stays valid JSON and round-trips exactly, which is the same rule the read-only
  * package applies to its own JSON (`packages/bla-readonly/src/cli.mjs`).
  */
+/**
+ * Escape every non-printable, non-ASCII code unit as `\uXXXX`, leaving
+ * structural spaces/newlines. Shared by {@link stringifySanitizedJson} and any
+ * caller that prints a bare string (an MCP error message) rather than a JSON
+ * value, so a C1 byte cannot reach a host terminal.
+ */
+export function escapeNonAsciiForTerminal(text: string): string {
+  return text.replace(/[^\x20-\x7e\n]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function stringifySanitizedJson(
   value: unknown,
   replacer?: ((key: string, value: unknown) => unknown) | null,
@@ -48,5 +58,5 @@ export function stringifySanitizedJson(
       : JSON.stringify(value, replacer, space);
   // `\n` is excluded on purpose: it is the structural newline `space` indentation
   // emits, and a newline inside a string value is already escaped by JSON.stringify.
-  return json?.replace(/[^\x20-\x7e\n]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return json === undefined ? undefined : escapeNonAsciiForTerminal(json);
 }

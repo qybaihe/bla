@@ -1,4 +1,5 @@
 import { BLA_IDENTITY } from "../identity.js";
+import { escapeNonAsciiForTerminal, stringifySanitizedJson } from "../core/terminal-text.js";
 import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
@@ -3411,7 +3412,10 @@ export async function handleMcpRequest(
             content: [
               {
                 type: "text",
-                text: JSON.stringify(payload, null, 2),
+                // Same rule as the CLI: artifact-derived names must not carry
+                // C1 control bytes into host-rendered output. JSON.stringify
+                // leaves U+0080-U+009F intact; stringifySanitizedJson escapes them.
+                text: stringifySanitizedJson(payload, null, 2),
               },
             ],
             structuredContent: payload,
@@ -3440,7 +3444,9 @@ export async function handleMcpRequest(
         content: [
           {
             type: "text",
-            text: error,
+            // Redaction collapses absolute paths but leaves C1 controls; escape
+            // them the way the CLI does so the error text is terminal-safe.
+            text: escapeNonAsciiForTerminal(error),
           },
         ],
         // docs/cli-and-mcp.md promises every tool result carries the JSON in
