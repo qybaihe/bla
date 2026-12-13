@@ -916,16 +916,28 @@ const PUBLIC_KEY_BASE64_PREFIXES: readonly string[] = [
 ];
 const PUBLIC_KEY_PEM_BLOCK =
   /-----BEGIN (?:PUBLIC KEY|RSA PUBLIC KEY|EC PUBLIC KEY|CERTIFICATE)-----/;
+const PRIVATE_KEY_PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const BASE64_LITERAL = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export function classifySensitiveLiteral(
   literal: string,
 ): PlaintextSecretFindingId | null {
   if (literal.length < 8) return null;
-  if (PUBLIC_KEY_PEM_BLOCK.test(literal)) return null;
-  if (PUBLIC_KEY_BASE64_PREFIXES.some((prefix) => literal.startsWith(prefix))) return null;
 
   if (/^FLAG\{[\s\S]*\}$/.test(literal) || /FLAG\{[A-Za-z0-9_\-]{8,}\}/.test(literal)) {
     return "plaintext-flag-literal";
+  }
+  // A bundle literal can carry a certificate or public key alongside a private
+  // key; the public block must never clear the private one.
+  if (PRIVATE_KEY_PEM_BLOCK.test(literal)) {
+    return "plaintext-pem-header";
+  }
+  if (PUBLIC_KEY_PEM_BLOCK.test(literal)) return null;
+  if (
+    BASE64_LITERAL.test(literal) &&
+    PUBLIC_KEY_BASE64_PREFIXES.some((prefix) => literal.startsWith(prefix))
+  ) {
+    return null;
   }
   if (/-----BEGIN [A-Z0-9 ]+-----/.test(literal)) {
     return "plaintext-pem-header";
