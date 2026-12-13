@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.6] — 2026-12-13
+
+Marker-free DEX/IL2CPP trailers, Apple plist entitlement-composition recognition, C1-safe CLI `--json` output, safe `out_dir` admission for mirror-writing tools, post-write PE layout validation, bounded esbuild source reads with honest skip summaries, truthful trailer-only/native section counters, streamed SQLite and apply/restore hashing, and an executable ASAR consumer contract, integrating 11 verified community PRs (thanks @DeryFerd; 401 test files / 2,342 tests passing).
+
+### Security
+- **Marker-free DEX and IL2CPP trailers (#588):** `protectAndroidDexBuffer` and `protectIl2cppMetadataBuffer` stop emitting the fixed `[BLA-DEX-SHIELD-V1]` / `[BLA-IL2CPP-SHIELD]` literals that let a static stripper drop every injected decoy in one grep; `auditTarget` recognizes hardened IL2CPP metadata structurally (`0xFAB11BAF` magic plus at least 16 `Enclave.Ring0.Tarpit_` literals), and the README benchmark tables reflect the shorter DEX trailer.
+- **Apple plist entitlement-composition recognition (#593):** `isApplePlistEnclaveShield` requires the real enclave authority value prefix (`com.apple.security.secure-enclave.ring0.`), vsock delegation CID, and canary credential, transport endpoint, and system diagnostic entries before XML or binary plists report `BLA_PROTECTED`, closing four-key marker spoofing in `bla audit` and `bla verify`.
+- **C1-safe CLI `--json` output (#595):** `stringifySanitizedJson` escapes characters outside printable ASCII as `\uXXXX` across all JSON emissions in `src/cli.ts`, so crafted artifact names carrying C1 controls such as `U+009B` / `U+009D` cannot reach 8-bit terminals while `JSON.parse` still returns the original values.
+- **Safe `out_dir` admission (#597):** `assertSafeOutDir` guards `encryptStrings` and `applyBindScope` before creating mirror trees, refusing filesystem roots, whole `.git` / `.hg` / `.svn` / `node_modules` path segments, and existing non-directory targets across both CLI flags and MCP write tools.
+- **Post-write PE layout validation (#594):** `protectNativeBinary` re-parses rewritten PE headers and section records with `validatePeLayoutAfterProtection` (matching the ELF64 check), refusing outputs whose section count, original section records, raw ranges, or `SizeOfImage` disagree with the emitted image.
+- **Bounded esbuild plugin source reads (#598):** `blaEsbuildPlugin` stats files before reading and skips sources above `MAX_BUNDLER_SOURCE_BYTES` (64 MiB, configurable via `maxSourceBytes`) through a shared `noteSkip` path that reports the real skip reason, rethrows the original transform error when `failBuildOnError` is set, and collapses oversized-file reasons into one ceiling entry in the build-end summary.
+
+### Fixed
+- **Honest trailer-only .NET and IL2CPP counters (#589):** `protectTarget` reports the actual `decoyMembersEmitted` / `decoyEntriesEmitted` returned by the .NET and IL2CPP shields instead of hard-coded `20` / `28`, and sets `binarySectionsPatched` to `0` because neither trailer-only shield patches PE sections.
+- **Honest native patched-section counts (#591):** `protectNativeBinary` counts `binarySectionsPatched` only for successful in-place injections and ELF/PE section headers actually written, so unsigned Mach-O and declined-injection trailer-only passes report `0` instead of format-based constants.
+
+### Performance
+- **Incremental SQLite business-table digest (#590):** `snapshotBusinessDatabase` streams rows (`StatementSync.iterate()` with a Node 22 fallback) into `digestTableRows`, computing a byte-identical SHA-256 over the row JSON without materializing one oversized string that could abort hardening with `RangeError: Invalid string length`.
+- **Chunked apply/restore artifact hashing (#596):** `harden-apply.ts` delegates `sha256OfFile` to the chunked `sha256File` helper in `run-evidence.ts` instead of buffering whole artifacts twice during promotion.
+
+### Tests
+- **Executable ASAR consumer contract (#592):** `tests/asar-consumer-contract.test.ts` packs a CommonJS archive, hardens it with `protectTarget`, unpacks the emitted archive, and executes `main.js` under Node, asserting byte-identical stdout against the original entry alongside a non-passthrough check.
+
 ## [3.10.5] — 2026-12-12
 
 Emitter-pinned WASM sidecar enforcement, descriptor-pinned bounded sidecar reads, format-aware audit and polymorph read ceilings, seal/bind-scope/PCAP truncation honesty, weave prose sanitization with verbatim file locators, reachable deception predicates, self-seal launch and re-pin disclosure, MCP `bla_doctor`/`bla_protect` `isError` parity with CLI exit codes, and public equivalence wording alignment, integrating 24 verified PRs (22 community PRs thanks @DeryFerd, plus Babel and Rollup updates; 390 test files / 2,307 tests passing).
