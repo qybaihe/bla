@@ -309,12 +309,20 @@ export function verifyManifestFile(
 
   const sigOk = verifyManifestSignature(manifest);
   if (!sigOk) {
+    // A manifest signed before `sorted-keys-v1` verifies over its original key
+    // order, so a formatter or a JSON round-trip through a differently ordered
+    // writer invalidates it. Say that, instead of a bare "signature invalid"
+    // that reads like tampering.
+    const legacySignature =
+      (rawSignature as { canonicalization?: unknown }).canonicalization === undefined;
     return {
       ok: false,
       signed: true,
       pinned,
       artifactVerified: false,
-      reason: "signature invalid",
+      reason: legacySignature
+        ? "signature invalid (legacy pre-sorted-keys-v1 signature: it covers the original key order, so re-serialising or reordering the manifest invalidates it)"
+        : "signature invalid",
     };
   }
 
