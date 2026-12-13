@@ -2261,7 +2261,10 @@ export function protectNativeBinary(
     shieldTrailer.length > 0
       ? Buffer.concat([workingInput, shieldTrailer])
       : workingInput;
-  const binarySectionsPatched = 1 + patchedInPlaceCount + (elfBefore ? 2 : 0);
+  // Count the headers and sections actually written. A trailer-only pass
+  // (including every Mach-O, which has no injection branch) patches nothing.
+  const binarySectionsPatched =
+    patchedInPlaceCount + (elfSectionHeaderAdded ? 2 : 0) + (peSectionHeaderAdded ? 1 : 0);
 
   if (elfBefore) {
     const elfAfter = validateElf64Layout(outBytes);
