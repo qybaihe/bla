@@ -92,6 +92,7 @@
     "prepublishOnly": "npm test",
     "verify:rea": "node scripts/verify-rea-constants.mjs",
     "redteam:rea": "node scripts/redteam/run.mjs",
+    "verify:deblind": "node scripts/deblind/verify.mjs",
     "verify:rea:drift": "node scripts/verify-rea-constants.mjs",
     "crackme:build": "node scripts/crackme/build.mjs",
     "crackme:seal": "node scripts/crackme/seal.mjs && node scripts/crackme/v7-seal.mjs && node scripts/crackme/v8-seal.mjs && node scripts/crackme/v9-seal.mjs",

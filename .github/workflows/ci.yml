@@ -68,6 +68,16 @@ jobs:
             exit 1
           fi
 
+      # Periodic static de-blinding regression: harden representative samples
+      # end-to-end and assert no known competitor static de-blinding signature
+      # (LASIK / ReClarity / anti-bla) fires. Self-contained — needs no sibling
+      # REA checkout. `npm test` already gates the same catalogue via
+      # tests/anti-deblind-signature-regression.test.ts; this leg also refreshes
+      # docs/deblind/static-signature-regression.{md,json}.
+      - name: Verify static de-blinding signatures are evaded
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: npm run verify:deblind
+
       # `files` is an allowlist, so a root `.npmignore` cannot filter inside an
       # included directory — the negation in `package.json` is the only thing
       # keeping BLA's own source maps (`tsconfig.json` sets `sourceMap` and
