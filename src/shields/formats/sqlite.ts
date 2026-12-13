@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SeededPrng } from "../../core/prng.js";
 import { getDatabaseSyncClass } from "../../core/sqlite-runtime.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
 import { SQLITE_HONEY_TABLES, SQLITE_HONEY_TABLE_NAME_SET } from "../../core/identifiers.js";
+
+// All temp/cache output stays inside the project under target/tmp so nothing
+// lands in the system temp dir on low-RAM devices.
+const sqlProjectRoot = resolve(fileURLToPath(import.meta.url), "../../../..");
+const sqlTmpRoot = join(sqlProjectRoot, "target", "tmp");
+mkdirSync(sqlTmpRoot, { recursive: true });
 
 /**
  * Thrown when a SQLite database input cannot be proven complete or consistent
@@ -1317,7 +1323,7 @@ function writeSqliteIdentityStorageValue(
 function hashSqliteSidecarLogicalIdentity(input: Buffer): string {
   const identity = readSqliteHeaderIdentity(input);
   const DatabaseSync = getDatabaseSyncClass();
-  const tempDir = mkdtempSync(join(tmpdir(), "bla-sqlite-sidecar-id-"));
+  const tempDir = mkdtempSync(join(sqlTmpRoot, "bla-sqlite-sidecar-id-"));
   const dbPath = join(tempDir, "id.sqlite");
   try {
     writeFileSync(dbPath, input);
