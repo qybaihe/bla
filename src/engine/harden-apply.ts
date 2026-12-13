@@ -42,6 +42,7 @@ import {
   realpathOnDisk,
   writeRawFileAtomicSync,
 } from "./protector.js";
+import { sha256File } from "./run-evidence.js";
 
 export const HARDEN_APPLY_STATE_SCHEMA = "bla-apply-state/v1" as const;
 const STATE_FILE_NAME = "apply-state.json";
@@ -111,7 +112,11 @@ export interface HardenApplyCandidate {
 
 function sha256OfFile(path: string): string {
   requireFile(path);
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  // Chunked through the shared helper: `apply` hashes every promoted file twice
+  // (mirror output and destination), and a multi-gigabyte build output must not be
+  // buffered whole to compute a digest (the same rule applied to the output
+  // registry, manifests and release plans).
+  return sha256File(path);
 }
 
 function toPosix(path: string): string {
