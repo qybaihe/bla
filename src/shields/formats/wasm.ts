@@ -1409,6 +1409,8 @@ export function protectWasmBinary(
   readonly exportsRenamed: readonly WasmExportRename[];
   /** True when export-section entry order was seed-shuffled (round-11). */
   readonly exportsOrderShuffled: boolean;
+  /** True when the section walk stopped early due to a truncated header/oversized section. */
+  readonly walkTruncated: boolean;
   /** Number of defined WASM Code-section functions hardened with opaque flower bytecode. */
   readonly codeFunctionsHardened: number;
   /** Total parameter-coupled opaque-false bytecode flower blocks injected into section 10. */
@@ -1456,6 +1458,7 @@ export function protectWasmBinary(
   const funcIndices = relocatable ? [] : collectExportedFuncIndices(sourceBytes);
   const keptChunks: Buffer[] = [sourceBytes.subarray(0, 8)];
   let offset = 8;
+  let walkTruncated = false;
   let exportDecoysInjected = 0;
   let exportsRenamed: readonly WasmExportRename[] = [];
   let exportsOrderShuffled = false;
@@ -1463,10 +1466,10 @@ export function protectWasmBinary(
     const sectionStart = offset;
     const sectionId = sourceBytes[offset++]!;
     const header = tryDecodeUnsignedLeb128(sourceBytes, offset);
-    if (header === null) break; // truncated section-size header → stop defensively
+    if (header === null) { walkTruncated = true; break; } // truncated section-size header → stop defensively
     const { value: sectionSize, nextOffset } = header;
     const sectionEnd = nextOffset + sectionSize;
-    if (sectionEnd > sourceBytes.length) break;
+    if (sectionEnd > sourceBytes.length) { walkTruncated = true; break; }
 
     if (relocatable) {
       // Relocations index the original sections and offsets within them.
@@ -1654,6 +1657,7 @@ export function protectWasmBinary(
     exportDecoysInjected,
     exportsRenamed,
     exportsOrderShuffled,
+    walkTruncated,
     codeFunctionsHardened: flowerPass.functionsHardened,
     bytecodeFlowerBlocksInjected: flowerPass.flowerBlocksInjected,
   };
