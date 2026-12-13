@@ -61,7 +61,9 @@ export function generateObligationLedgerFlood(
   intensity: ProtectionIntensity = "balanced",
 ): ObligationFloodResult {
   const profile = getExhaustionProfileForIntensity(intensity);
-  const selectedFamilies = REA_OBLIGATION_FAMILIES.slice(
+  // Deterministically shuffle families per seed so different seeds flood different
+  // subsets at the same intensity, instead of always the same fixed prefix.
+  const selectedFamilies = prng.shuffle(REA_OBLIGATION_FAMILIES).slice(
     0,
     profile.obligationDecoyFamilies,
   );
