@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
 export const JS_WASM_HYDRATE_DUMP_SCHEMA = "bla-js-wasm-hydrate-dump-lint/v1" as const;
@@ -395,8 +395,17 @@ export function discoverAndLintJsWasmHydrateDump(
     noteOnce(notes, `walk stopped at the file limit (${MAX_JS_FILES})`);
     candidates.length = MAX_JS_FILES;
   }
-  // Hardened output is decoys by design; lint what it was built from.
-  const reports = withoutKnownBlaOutputs(candidates).map((p) => lintJsWasmHydrateDumpFile(p));
+  // Hardened output is decoys by design; lint what it was built from. A single
+  // unreadable candidate is a coverage gap to report, not a reason to abort the
+  // whole scan (an empty result must not read as a clean gate).
+  const reports: JsWasmHydrateDumpReport[] = [];
+  for (const p of withoutKnownBlaOutputs(candidates)) {
+    try {
+      reports.push(lintJsWasmHydrateDumpFile(p));
+    } catch (error) {
+      noteOnce(notes, `cannot lint ${relative(abs, p) || p}: ${(error as Error).message}`);
+    }
+  }
   if (notes.length > 0) reports.push(buildWalkGapReport(abs, notes));
   return reports;
 }
