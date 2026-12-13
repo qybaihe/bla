@@ -39,7 +39,13 @@ function dexHeaderError(bytes: Buffer): string | undefined {
 /**
  * Inspects an Android Dalvik Executable (`.dex`) buffer.
  */
-export function inspectAndroidDex(bytes: Buffer): {
+export function inspectAndroidDex(
+  bytes: Buffer,
+  options?: {
+    decoyThreshold?: number;
+    sgxClassName?: string;
+  },
+): {
   readonly validDex: boolean;
   readonly version: string;
   readonly fileSize: number;
@@ -64,6 +70,8 @@ export function inspectAndroidDex(bytes: Buffer): {
   const decoyClassesCount = decoyMatches ? decoyMatches.length : 0;
   const headerConsistent =
     fileSize === bytes.length && storedAdler === computedAdler;
+  const decoyThreshold = options?.decoyThreshold ?? 8;
+  const sgxClassName = options?.sgxClassName ?? "Lcom/enclave/sgx/TeeAttestationBridge;";
   return {
     validDex: true,
     version,
@@ -71,8 +79,8 @@ export function inspectAndroidDex(bytes: Buffer): {
     decoyClassesCount,
     blaProtected:
       headerConsistent &&
-      decoyClassesCount >= 8 &&
-      textLatin1.includes("Lcom/enclave/sgx/TeeAttestationBridge;"),
+      decoyClassesCount >= decoyThreshold &&
+      textLatin1.includes(sgxClassName),
   };
 }
 
