@@ -73,7 +73,7 @@ describe("SQLite runtime floor", () => {
       );
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain(
-        "BLA SQLite support requires Node.js 22.x >=22.13.0 or Node.js >=24.0.0",
+        "BLA SQLite support requires Node.js 22.x >=22.23.4 or Node.js >=24.0.0",
       );
     },
   );

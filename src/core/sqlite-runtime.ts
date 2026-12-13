@@ -8,7 +8,7 @@ let cachedClass: typeof DatabaseSync | null | undefined;
 
 /**
  * Probe whether the current Node runtime exposes a usable `node:sqlite`
- * `DatabaseSync` with custom scalar `function()` support (Node ^22.13 || >=24).
+ * `DatabaseSync` with custom scalar `function()` support (Node ^22.23.4 || >=24).
  * Result is memoized for the process lifetime.
  */
 export function isNodeSqliteAvailable(): boolean {
@@ -19,7 +19,7 @@ export function isNodeSqliteAvailable(): boolean {
 
 /**
  * Load `DatabaseSync` when available; return `null` on unsupported runtimes
- * (Node < 22.13, `--no-experimental-sqlite`, or missing `function` API).
+ * (Node < 22.23.4, `--no-experimental-sqlite`, or missing `function` API).
  * Prefer this for optional/degraded paths; use `getDatabaseSyncClass()` when
  * SQLite is required and a clear hard-error is appropriate.
  */
@@ -47,7 +47,7 @@ export function getDatabaseSyncClass(): typeof DatabaseSync {
   const cls = tryGetDatabaseSyncClass();
   if (cls) return cls;
   throw new Error(
-    `BLA SQLite support requires Node.js 22.x >=22.13.0 or Node.js >=24.0.0 ` +
+    `BLA SQLite support requires Node.js 22.x >=22.23.4 or Node.js >=24.0.0 ` +
       `with node:sqlite enabled (current runtime: ${process.version}). ` +
       "Upgrade Node.js and remove --no-experimental-sqlite if set.",
   );
