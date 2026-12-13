@@ -1643,13 +1643,20 @@ function buildPythonSurgicalWorkorder(
       const currentFn =
         [...entryFunctions].reverse().find((f) => f.line <= i + 1)?.name ??
         entryFunctions[entryFunctions.length - 1]!.name;
-      crownJewelCandidates.push({
-        functionName: currentFn,
-        line: i + 1,
-        vulnerabilityKind: "single-point-boolean-gate",
-        riskSummary: `Def \`${currentFn}\` (line ${i + 1}) returns raw \`${boolReturnMatch[1]}\` — vulnerable to trivial branch patching.`,
-        agentRefactorDirective: `Fold a shared-state digest update before line ${i + 1} in \`${currentFn}\` and couple the return condition to the shared state dict.`,
-      });
+      // Skip pure data-accessor functions (get/is/has/contains/...) unless
+      // they are also classified as gate-or-auth security boundaries.
+      const isDataAccessor = /^(get|is|has|contains|can|should|may|will|did|was|are|does|do)_/i.test(currentFn);
+      if (isDataAccessor && role !== "gate-or-auth") {
+        // not a security crown jewel — skip
+      } else {
+        crownJewelCandidates.push({
+          functionName: currentFn,
+          line: i + 1,
+          vulnerabilityKind: "single-point-boolean-gate",
+          riskSummary: `Def \`${currentFn}\` (line ${i + 1}) returns raw \`${boolReturnMatch[1]}\` — vulnerable to trivial branch patching.`,
+          agentRefactorDirective: `Fold a shared-state digest update before line ${i + 1} in \`${currentFn}\` and couple the return condition to the shared state dict.`,
+        });
+      }
     }
     const returnMatch = lineText.match(/^\s+return\s+\S+/);
     if (returnMatch && entryFunctions.length > 0 && branchCandidates.length < 10) {
