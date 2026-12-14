@@ -120,15 +120,22 @@ CrackMe v9 Sovereign red team (round-20261110): **NO PRIZE** — key/FLAG not re
 
 ## Publish checklist (once a GitHub token exists)
 
-1. Confirm `package.json` version === `src/identity.ts` === `CHANGELOG` / `docs/releases/v1.4.0.md` (already 1.4.0)  
-2. Final gate matrix on Node 22.23.4 **and** Node 24.22.1 (+ Wabt for redteam):  
-   `npm run build && npm test && npm run benchmark && npm run verify:rea && npm run redteam:rea`  
-3. Prefer Node **22.23.4** / **24.x** for REA (avoid `~/node22` 22.13.0 — lacks `zstdDecompressSync`)  
-4. `git push origin main` (local commits are ahead; remotes currently untouched)  
-5. `git tag v1.4.0 && git push origin v1.4.0`  
-6. `npm publish` for `bla-agents` (and alias/`bla-shield` dual-pack flow if still used)  
-7. GitHub Release from `docs/releases/v1.4.0.md`  
-8. Smoke: `npx bla-agents@latest setup -y` + `bla harden .` on a fresh machine  
+Version-agnostic on purpose: the steps below must stay correct for every
+release line, so they never name a concrete version. (An earlier revision
+pinned v1.4.0 here and would have cut the wrong release.)
+
+1. Bump with `npm run release:patch` (or `release:minor`): it runs
+   `sync-version.mjs` across every version surface (identity, lockfile,
+   SEALs, READMEs, plugin manifests, website, STATE/NIGHTLY, skills) and
+   commits `chore(release): bla-agents v<version>`.
+2. Final gate matrix on the Node floor (`engines.node`) **and** current LTS
+   (+ Wabt for redteam):
+   `npm run build && npm test && npm run benchmark && npm run verify:rea && npm run redteam:rea`
+3. Push with tags: `git push --follow-tags` (the `package.json`
+   `release:*` scripts already do this; the release workflow then packs,
+   attests, and publishes both tarballs — do not hand-run `npm publish`).
+4. GitHub Release from the `CHANGELOG.md` entry for the new version.
+5. Smoke: `npx bla-agents@latest setup -y` + `bla harden .` on a fresh machine  
 
 ## Honesty red line
 
