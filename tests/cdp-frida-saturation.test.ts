@@ -13,6 +13,9 @@ describe("CDP Shape Budget & Frida Capture Saturation Shields", () => {
     expect(res.exceedsReaShapeAllowance).toBe(true);
     expect(res.jsonNestingDepth).toBeGreaterThanOrEqual(760);
     expect(res.code).toContain("overBudgetJsonEnvelope");
+    expect(res).not.toHaveProperty("consoleDrainBytes");
+    expect(res.code).not.toContain("consoleDrainChunkSize");
+    expect(res.code).not.toContain("console.log");
   });
 
   it("exceeds REA Frida capture limits (MAX_JSON_DEPTH = 64 and MAX_MESSAGE_TEXT_BYTES = 32768)", () => {

@@ -14,7 +14,6 @@ import {
   readSync,
   renameSync,
   rmSync,
-  type Stats,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -341,15 +340,23 @@ function sha256File(filePath: string): string {
   if (!stat.isFile()) {
     throw new Error(`Refusing to hash non-regular file: ${filePath}`);
   }
-  const fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const fd = openSync(
+    filePath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
   try {
     // Snapshot state before hashing (TOCTOU guard).
     const before = fstatSync(fd);
+    if (!before.isFile() || before.dev !== stat.dev || before.ino !== stat.ino) {
+      throw new Error(`File changed before hashing: ${filePath}`);
+    }
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
     let read = 0;
+    let total = 0;
     while ((read = readSync(fd, chunk, 0, chunk.length, null)) > 0) {
       hash.update(chunk.subarray(0, read));
+      total += read;
     }
     // Re-verify the file did not change while hashing.
     const after = fstatSync(fd);
@@ -357,6 +364,7 @@ function sha256File(filePath: string): string {
       before.dev !== after.dev ||
       before.ino !== after.ino ||
       before.size !== after.size ||
+      total !== before.size ||
       before.mtimeMs !== after.mtimeMs ||
       before.ctimeMs !== after.ctimeMs
     ) {

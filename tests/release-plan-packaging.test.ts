@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,6 +57,27 @@ describe("dual release tarball packaging", () => {
         `${result.alias.sha256}  ${basename(result.alias.tarballPath)}`,
       );
       expect(readdirSync(out).filter((name) => name.includes(".bla-tmp-"))).toEqual([]);
+    },
+  );
+
+  it(
+    "refuses to hash a symlinked tarball instead of reporting a digest for a linked file",
+    { timeout: 120_000 },
+    () => {
+      const repo = tempDir("bla-release-repo-");
+      const out = tempDir("bla-release-out-");
+      writeFileSync(
+        join(repo, "package.json"),
+        JSON.stringify({ name: "bla-agents", version: "0.0.0-audit", files: ["index.js"] }),
+        "utf8",
+      );
+      writeFileSync(join(repo, "index.js"), "module.exports = 1;\n", "utf8");
+      const victim = join(out, "victim.bin");
+      writeFileSync(victim, "outside", "utf8");
+      symlinkSync(victim, join(out, "bla-shield-0.0.0-audit.tgz"));
+
+      expect(() => packDualReleaseTarballs(repo, out)).toThrow(/Refusing to hash non-regular file/);
+      expect(existsSync(join(out, "SHA256SUMS.txt"))).toBe(false);
     },
   );
 });
