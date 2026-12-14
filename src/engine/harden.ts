@@ -1503,6 +1503,12 @@ function resolveRuntimeEntries(absDir: string): ReadonlySet<string> {
 export function hardenProject(
   rawOptions: HardenProjectOptions = {},
 ): HardenProjectReport {
+  // Match MCP `bla_harden`, `encryptStrings`, and `applyBindScope`: an empty or
+  // whitespace-only output root means "use the default", not `process.cwd()`.
+  if (rawOptions.outputDirectory !== undefined && rawOptions.outputDirectory.trim().length === 0) {
+    const { outputDirectory: _emptyOutput, ...withoutEmptyOutput } = rawOptions;
+    rawOptions = withoutEmptyOutput;
+  }
   const absDir = resolve(rawOptions.directory ?? process.cwd());
   const projectStat = lstatUnlinkedPath(absDir);
   lstatUnlinkedPath(resolveBlaStateRoot(rawOptions.applyStateRoot));

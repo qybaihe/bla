@@ -264,4 +264,52 @@ describe("protectTarget output path safety", () => {
     ).toThrow(/Refusing an output directory inside \.git/);
     expect(existsSync(hooksDir)).toBe(false);
   });
+
+  it("treats an empty or whitespace-only outputDirectory as unset instead of resolving to process.cwd()", () => {
+    const root = makeTempDir();
+    const project = join(root, "app");
+    const unsafeCwd = join(root, "other", ".git");
+    const stateRoot = join(root, "state");
+    mkdirSync(join(project, "dist"), { recursive: true });
+    mkdirSync(unsafeCwd, { recursive: true });
+    const original = "export const x = 1;\n";
+    writeFileSync(join(project, "dist", "app.js"), original, "utf8");
+    writeFileSync(
+      join(project, "package.json"),
+      JSON.stringify({ name: "empty-output-fixture", main: "dist/app.js" }),
+      "utf8",
+    );
+
+    const previousCwd = process.cwd();
+    process.chdir(unsafeCwd);
+    try {
+      const mirror = hardenProject({
+        directory: project,
+        outputDirectory: "",
+        applyStateRoot: stateRoot,
+        intensity: "stealth",
+        seed: "empty-output",
+      });
+      expect(mirror.outputDirectory).toBe(join(project, ".bla-hardened"));
+      expect(mirror.hardenedCount).toBe(1);
+      expect(existsSync(join(project, ".bla-hardened", "dist", "app.js"))).toBe(true);
+      expect(readFileSync(join(project, "dist", "app.js"), "utf8")).toBe(original);
+      expect(existsSync(join(unsafeCwd, "dist"))).toBe(false);
+
+      const applied = hardenProject({
+        directory: project,
+        apply: true,
+        outputDirectory: "   ",
+        applyStateRoot: stateRoot,
+        intensity: "stealth",
+        seed: "empty-output",
+      });
+      expect(applied.apply?.status).toBe("applied");
+      expect(existsSync(join(unsafeCwd, "dist"))).toBe(false);
+      expect(existsSync(join(unsafeCwd, "bla-harden-summary.json"))).toBe(false);
+      expect(readFileSync(join(project, "dist", "app.js"), "utf8")).not.toBe(original);
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
 });
