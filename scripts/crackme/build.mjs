@@ -22,12 +22,14 @@ import {
   templateDigests,
   writeJson,
 } from "./lib.mjs";
+import { resolveOutArg } from "./out-dir.mjs";
 
 const argv = process.argv.slice(2);
 const fixture = argv.includes("--fixture");
 const outIdx = argv.indexOf("--out");
 const secrets = resolveSecrets({ fixture });
-const outDir = outIdx >= 0 ? resolve(argv[outIdx + 1]) : secrets.mode === "release" ? HARDENED_DIR : FIXTURE_DIR;
+const outArg = resolveOutArg(argv);
+const outDir = outArg !== undefined ? resolve(outArg) : secrets.mode === "release" ? HARDENED_DIR : FIXTURE_DIR;
 
 const result = await hardenChallenge({ key: secrets.key, flag: secrets.flag, outDir });
 const seal = {

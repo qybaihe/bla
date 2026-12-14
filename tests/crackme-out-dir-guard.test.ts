@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertSafeChallengeOutDir } from "../scripts/crackme/out-dir.mjs";
+import { assertSafeChallengeOutDir, resolveOutArg } from "../scripts/crackme/out-dir.mjs";
 
 /**
  * `--out` reaches `rmSync(outDir, { recursive: true, force: true })` in the
@@ -58,6 +58,13 @@ describe("CrackMe --out guard", () => {
   it("accepts a dedicated challenge output directory", () => {
     const target = join(REPO_ROOT, "challenge", "v9", ".fixture");
     expect(assertSafeChallengeOutDir(target)).toBe(target);
+  });
+
+  it("resolveOutArg names a missing --out value instead of feeding undefined to resolve()", () => {
+    expect(resolveOutArg(["--fixture"])).toBeUndefined();
+    expect(resolveOutArg(["--fixture", "--out", "some/dir"])).toBe("some/dir");
+    expect(() => resolveOutArg(["--fixture", "--out"])).toThrow(/needs a directory/);
+    expect(() => resolveOutArg(["--out", "--fixture"])).toThrow(/needs a directory/);
   });
 
   it("stops a real build before it deletes anything", () => {

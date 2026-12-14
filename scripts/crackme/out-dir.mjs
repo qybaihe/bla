@@ -21,6 +21,22 @@ function isAncestorOrSelf(candidate, target) {
  * the repository, the home directory, the working directory, or a filesystem root
  * with it.
  */
+/**
+ * Value following `flag` in a builder argv, or `undefined` when the flag is
+ * absent. A flag present without a value (last argv entry, or followed by
+ * another flag) is a usage error worth naming — feeding `undefined` to
+ * `resolve()` instead surfaces a raw ERR_INVALID_ARG_TYPE stack.
+ */
+export function resolveOutArg(argv, flag = "--out") {
+  const idx = argv.indexOf(flag);
+  if (idx < 0) return undefined;
+  const value = argv[idx + 1];
+  if (value === undefined || value.startsWith("-")) {
+    throw new Error(`${flag} needs a directory`);
+  }
+  return value;
+}
+
 export function assertSafeChallengeOutDir(outDir, flag = "--out") {
   if (typeof outDir !== "string" || outDir.trim().length === 0) {
     throw new Error(`${flag} needs a directory`);
