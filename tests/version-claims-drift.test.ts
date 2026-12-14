@@ -26,6 +26,11 @@ describe("version and public-claim drift", () => {
     expect(read("STATE.md")).toMatch(
       new RegExp(`\\*\\*Version:\\*\\*\\s*${escape(version)}`),
     );
+    // NIGHTLY.md states the latest release in prose; it drifted to 3.10.4
+    // while the package moved to 3.10.9 because sync-version never touched it.
+    expect(read("NIGHTLY.md")).toMatch(
+      new RegExp(`Latest release:\\s*\\*\\*${escape(version)}\\*\\*`),
+    );
     expect(read(".agents/skills/blind-llm-agents/SKILL.md")).toMatch(
       new RegExp(`\\n\\s{2}version:\\s*"${escape(version)}"`),
     );

@@ -176,9 +176,9 @@ for (const [rel, rewrites] of [
 }
 
 // Human-facing version surfaces outside the badge/docs pair. A partial bump
-// used to leave STATE.md and the shipped agent skill advertising an older
-// release; keep them in lockstep with package.json.
-for (const rel of ["STATE.md", ".agents/skills/blind-llm-agents/SKILL.md"]) {
+// used to leave STATE.md, NIGHTLY.md, and the shipped agent skill advertising
+// an older release; keep them in lockstep with package.json.
+for (const rel of ["STATE.md", "NIGHTLY.md", ".agents/skills/blind-llm-agents/SKILL.md"]) {
   const docPath = resolve(root, rel);
   try {
     const docText = readFileSync(docPath, "utf8");
@@ -188,7 +188,12 @@ for (const rel of ["STATE.md", ".agents/skills/blind-llm-agents/SKILL.md"]) {
             new RegExp(`^(\\*\\*Version:\\*\\*\\s*)${SEMVER_TOKEN.source}`, "m"),
             `$1${version}`,
           )
-        : docText.replace(/(\n\s{2}version:\s*")[^"]+(")/, `$1${version}$2`);
+        : rel === "NIGHTLY.md"
+          ? docText.replace(
+              new RegExp(`(Latest release:\\s*\\*\\*)${SEMVER_TOKEN.source}(\\*\\*)`),
+              `$1${version}$2`,
+            )
+          : docText.replace(/(\n\s{2}version:\s*")[^"]+(")/, `$1${version}$2`);
     if (next !== docText) {
       writeFileSync(docPath, next, "utf8");
       console.log(`Synced ${rel} version -> ${version}`);
