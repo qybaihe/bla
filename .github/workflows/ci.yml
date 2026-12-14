@@ -46,7 +46,12 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        # --ignore-scripts: this workflow runs on pull_request events, so a
+        # PR-added dependency must not get lifecycle-script execution in CI
+        # before any test runs. The root deps are pure-JS or optional-binary
+        # packages with no install-script requirement (readonly-package.yml
+        # already installs scriptless).
+        run: npm ci --ignore-scripts
 
       - name: TypeScript typecheck
         run: npm run typecheck
