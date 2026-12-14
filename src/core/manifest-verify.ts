@@ -133,6 +133,14 @@ export interface ManifestVerifyResult {
   readonly signed: boolean;
   /** The caller supplied a trusted public key that matched the embedded key. */
   readonly pinned: boolean;
+  /**
+   * Machine-readable authentication verdict for release gates: true only
+   * when a caller-pinned trusted key matched **and** the signature
+   * verified. `ok: true` with `authenticated: false` means "signed by the
+   * embedded key only" — anyone can re-sign their own edits with a fresh
+   * keypair, so gates must key on this field, not on `ok` or the reason.
+   */
+  readonly authenticated: boolean;
   /** True when the protected artifact file's SHA-256 was checked and matched `protectedSha256`. */
   readonly artifactVerified: boolean;
   readonly reason: string;
@@ -230,6 +238,7 @@ export function verifyManifestFile(
         ok: false,
         signed: false,
         pinned: false,
+        authenticated: false,
         artifactVerified: false,
         reason: "manifest must be a JSON object",
       };
@@ -241,6 +250,7 @@ export function verifyManifestFile(
       ok: false,
       signed: false,
       pinned: false,
+      authenticated: false,
       artifactVerified: false,
       reason: `cannot read manifest: ${message}`,
     };
@@ -259,6 +269,7 @@ export function verifyManifestFile(
       ok: false,
       signed: false,
       pinned: false,
+      authenticated: false,
       artifactVerified: false,
       reason: "manifest is unsigned",
     };
@@ -272,6 +283,7 @@ export function verifyManifestFile(
         ok: false,
         signed: true,
         pinned: false,
+        authenticated: false,
         artifactVerified: false,
         reason: "manifest signature has no public key",
       };
@@ -290,6 +302,7 @@ export function verifyManifestFile(
           ok: false,
           signed: true,
           pinned: false,
+          authenticated: false,
           artifactVerified: false,
           reason: "manifest public key does not match the pinned --public-key",
         };
@@ -301,6 +314,7 @@ export function verifyManifestFile(
         ok: false,
         signed: true,
         pinned: false,
+        authenticated: false,
         artifactVerified: false,
         reason: `cannot read pinned public key: ${message}`,
       };
@@ -319,6 +333,7 @@ export function verifyManifestFile(
       ok: false,
       signed: true,
       pinned,
+      authenticated: false,
       artifactVerified: false,
       reason: legacySignature
         ? "signature invalid (legacy pre-sorted-keys-v1 signature: it covers the original key order, so re-serialising or reordering the manifest invalidates it)"
@@ -331,6 +346,7 @@ export function verifyManifestFile(
       ok: false,
       signed: true,
       pinned: false,
+      authenticated: false,
       artifactVerified: false,
       reason:
         "manifest signature is not authenticated: a pinned public key is required (pass --public-key <pem>)",
@@ -363,6 +379,7 @@ export function verifyManifestFile(
       ok: false,
       signed: true,
       pinned,
+      authenticated: false,
       artifactVerified: false,
       reason:
         "artifact verification required but no protected artifact was found; pass --artifact <path> or place the artifact next to the manifest",
@@ -375,6 +392,7 @@ export function verifyManifestFile(
         ok: false,
         signed: true,
         pinned,
+        authenticated: false,
         artifactVerified: false,
         reason: "manifest is missing a valid 64-hex protectedSha256 field for artifact verification",
       };
@@ -393,6 +411,7 @@ export function verifyManifestFile(
           ok: false,
           signed: true,
           pinned,
+          authenticated: false,
           artifactVerified: false,
           reason: `artifact SHA-256 mismatch (expected ${expectedSha.toLowerCase()}, got ${actualSha})`,
         };
@@ -404,6 +423,7 @@ export function verifyManifestFile(
         ok: false,
         signed: true,
         pinned,
+        authenticated: false,
         artifactVerified: false,
         reason: `cannot read artifact: ${message}`,
       };
@@ -422,6 +442,7 @@ export function verifyManifestFile(
     ok: true,
     signed: true,
     pinned,
+    authenticated: pinned,
     artifactVerified,
     reason: `signature valid (${keyNote}${artifactNote})`,
     ...(verificationPassed !== undefined ? { verificationPassed } : {}),
