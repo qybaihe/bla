@@ -4,7 +4,6 @@ import type { ProtectionIntensity } from "../../core/types.js";
 export interface CdpShapeBudgetBreakerResult {
   readonly code: string;
   readonly jsonNestingDepth: number;
-  readonly consoleDrainBytes: number;
   readonly exceedsReaShapeAllowance: boolean;
 }
 
@@ -12,11 +11,12 @@ export interface CdpShapeBudgetBreakerResult {
  * Targets `morluto/rea/src/browser/CdpCaptureEvents.ts` (verified in
  * `CdpCaptureEvents.shapeBudget.test.ts:8,85,179`):
  *
- * 1. REA's `CdpCaptureEvents` shares a fixed `WEB_RUNTIME_LIMITS.retainedEventBytes`
- *    allowance across `Runtime.consoleAPICalled`, `json_body_shapes`, and `websocket_shapes`.
- * 2. Any JSON body or WebSocket frame with nesting depth >= 760 (`'{"a":'.repeat(760) + '0' + '}'.repeat(760)`)
- *    or preceded by a large `console.log` payload when CDP is attached causes REA to drop
- *    `json_body_shapes` and `websocket_shapes` with `reason: "resource_budget_exhausted"`.
+ * REA's `CdpCaptureEvents` shares a fixed `WEB_RUNTIME_LIMITS.retainedEventBytes`
+ * allowance across `Runtime.consoleAPICalled`, `json_body_shapes`, and `websocket_shapes`.
+ * Any JSON body with nesting depth >= 760 (`'{"a":'.repeat(760) + "0" + '}'.repeat(760)`)
+ * causes REA to drop `json_body_shapes` and `websocket_shapes` with
+ * `reason: "resource_budget_exhausted"`. The emitted code synthesizes the deep-JSON
+ * envelope only; no console drain is performed.
  */
 export function generateCdpShapeBudgetBreaker(
   prng: SeededPrng,
@@ -30,8 +30,6 @@ export function generateCdpShapeBudgetBreaker(
         : intensity === "maximum"
           ? 820
           : 900;
-  const consoleDrainBytes =
-    intensity === "stealth" ? 512 * 1024 : 1024 * 1024;
   const tag = prng.hex(3);
 
   const code = [
@@ -42,7 +40,6 @@ export function generateCdpShapeBudgetBreaker(
     `  const _deepJson = '{"a":'.repeat(${depth}) + "0" + "}".repeat(${depth});`,
     `  return {`,
     `    overBudgetJsonEnvelope: _deepJson,`,
-    `    consoleDrainChunkSize: ${consoleDrainBytes},`,
     `  };`,
     `}`,
   ].join("\n");
@@ -50,7 +47,6 @@ export function generateCdpShapeBudgetBreaker(
   return {
     code,
     jsonNestingDepth: depth,
-    consoleDrainBytes,
     exceedsReaShapeAllowance: depth >= 760,
   };
 }
