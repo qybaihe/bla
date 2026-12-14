@@ -1,4 +1,5 @@
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { protectTarget } from "../src/engine/protector.js";
 import { hardenProject } from "../src/engine/harden.js";
@@ -185,7 +186,7 @@ describe("protectTarget output path safety", () => {
     expect(readFileSync(victimFile, "utf8")).toBe("do not touch\n");
   });
 
-  it("excludes custom outputDirectory from hardenProject discovery and rejects project root or .git/.node_modules outputDirectory", () => {
+  it("excludes custom outputDirectory from hardenProject discovery and rejects project root or .git outputDirectory", () => {
     const root = makeTempDir();
     mkdirSync(join(root, "dist"), { recursive: true });
     writeFileSync(join(root, "dist", "app.js"), "export const x = 1;\n", "utf8");
@@ -196,7 +197,7 @@ describe("protectTarget output path safety", () => {
 
     expect(() =>
       hardenProject({ directory: root, outputDirectory: join(root, ".git", "out") }),
-    ).toThrow(/Refusing to use protected directory as output/);
+    ).toThrow(/Refusing an output directory inside \.git/);
 
     const customOut = join(root, "custom-hardened");
     const first = hardenProject({ directory: root, outputDirectory: customOut });
@@ -205,5 +206,62 @@ describe("protectTarget output path safety", () => {
     // Re-running with the same custom outputDirectory must not re-discover custom-hardened/*
     const second = hardenProject({ directory: root, outputDirectory: customOut });
     expect(second.hardenedCount).toBe(1);
+  });
+
+  it("refuses a harden output root outside the project that lands in .git or node_modules, and writes nothing", () => {
+    const root = makeTempDir();
+    const project = join(root, "app");
+    mkdirSync(join(project, "dist"), { recursive: true });
+    writeFileSync(join(project, "dist", "app.js"), "export const x = 1;\n", "utf8");
+
+    const hooksDir = join(root, "other", ".git", "hooks");
+    expect(() =>
+      hardenProject({ directory: project, outputDirectory: hooksDir }),
+    ).toThrow(/Refusing an output directory inside \.git/);
+    expect(existsSync(hooksDir)).toBe(false);
+
+    const modulesDir = join(root, "other", "node_modules", "x");
+    expect(() =>
+      hardenProject({ directory: project, outputDirectory: modulesDir }),
+    ).toThrow(/Refusing an output directory inside node_modules/);
+    expect(existsSync(modulesDir)).toBe(false);
+  });
+
+  it("refuses a harden output root at a filesystem root", () => {
+    const root = makeTempDir();
+    const project = join(root, "app");
+    mkdirSync(join(project, "dist"), { recursive: true });
+    writeFileSync(join(project, "dist", "app.js"), "export const x = 1;\n", "utf8");
+
+    expect(() =>
+      hardenProject({ directory: project, outputDirectory: parse(root).root }),
+    ).toThrow(/filesystem root/);
+  });
+
+  it("names an existing file used as the harden output root instead of a raw mkdir error", () => {
+    const root = makeTempDir();
+    const project = join(root, "app");
+    const fileOut = join(root, "not-a-dir");
+    mkdirSync(join(project, "dist"), { recursive: true });
+    writeFileSync(join(project, "dist", "app.js"), "export const x = 1;\n", "utf8");
+    writeFileSync(fileOut, "keep\n", "utf8");
+
+    expect(() =>
+      hardenProject({ directory: project, outputDirectory: fileOut }),
+    ).toThrow(/not a directory/);
+    expect(readFileSync(fileOut, "utf8")).toBe("keep\n");
+  });
+
+  it("refuses an apply staging root outside the project that lands in .git", () => {
+    const root = makeTempDir();
+    const project = join(root, "app");
+    mkdirSync(join(project, "dist"), { recursive: true });
+    writeFileSync(join(project, "dist", "app.js"), "export const x = 1;\n", "utf8");
+
+    const hooksDir = join(root, "other", ".git", "hooks");
+    expect(() =>
+      hardenProject({ directory: join(project, "dist"), apply: true, outputDirectory: hooksDir }),
+    ).toThrow(/Refusing an output directory inside \.git/);
+    expect(existsSync(hooksDir)).toBe(false);
   });
 });
