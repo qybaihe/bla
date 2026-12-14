@@ -101,7 +101,14 @@ export function readZipEntries(bytes: Buffer): readonly ZipEntryInfo[] {
     const compressedSize = bytes.readUInt32LE(central + 20);
     const uncompressedSize = bytes.readUInt32LE(central + 24);
     const nameLen = bytes.readUInt16LE(central + 28);
-    if (flags !== 0) reject("flags (including encryption, data descriptors, or alternate filename encodings)");
+    // Admission widening, tightly bounded: GP bit 3 (data descriptor —
+    // streaming writers defer CRC/sizes to after the data) and bit 11
+    // (UTF-8 filename flag, set even for ASCII names by common writers).
+    // Every other flag bit — encryption, strong encryption, reserved —
+    // still rejects, and the descriptor itself must match the central
+    // directory below before any byte is trusted.
+    const hasDataDescriptor = (flags & 0x0008) !== 0;
+    if ((flags & ~0x0808) !== 0) reject("flags (including encryption or reserved bits)");
     if (method !== 0 && method !== 8) reject("unsupported compression method");
     if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) reject("ZIP64 sizes");
     if (bytes.readUInt16LE(central + 6) > 20 || bytes.readUInt32LE(central + 12) ||
@@ -113,12 +120,38 @@ export function readZipEntries(bytes: Buffer): readonly ZipEntryInfo[] {
     if (local + 30 > start || bytes.readUInt32LE(local) !== 0x04034b50) reject("missing local header or unrepresented data");
     if (bytes.readUInt16LE(local + 4) !== bytes.readUInt16LE(central + 6) ||
         bytes.readUInt16LE(local + 6) !== flags || bytes.readUInt16LE(local + 8) !== method ||
-        bytes.readUInt32LE(local + 10) || bytes.readUInt32LE(local + 14) !== crc ||
-        bytes.readUInt32LE(local + 18) !== compressedSize || bytes.readUInt32LE(local + 22) !== uncompressedSize ||
         bytes.readUInt16LE(local + 26) !== nameLen || bytes.readUInt16LE(local + 28)) reject("local/central header mismatch or local metadata");
+    if (hasDataDescriptor) {
+      // Streaming form: local CRC/sizes MUST be the deferred zeros; the
+      // authoritative values live in the descriptor + central directory.
+      if (bytes.readUInt32LE(local + 14) !== 0 ||
+          bytes.readUInt32LE(local + 18) !== 0 ||
+          bytes.readUInt32LE(local + 22) !== 0) reject("local/central header mismatch or local metadata");
+    } else if (
+      bytes.readUInt32LE(local + 10) || bytes.readUInt16LE(local + 12) ||
+      bytes.readUInt32LE(local + 14) !== crc ||
+      bytes.readUInt32LE(local + 18) !== compressedSize || bytes.readUInt32LE(local + 22) !== uncompressedSize
+    ) {
+      reject("local/central header mismatch or local metadata");
+    }
     const dataStart = local + 30 + nameLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > start) reject("truncated entry data");
+    // Data descriptor (12 bytes, or 16 with the PK\x07\x08 signature)
+    // immediately after the data must restate the central CRC/sizes.
+    let nextLocal = dataEnd;
+    if (hasDataDescriptor) {
+      const signed = dataEnd + 16 <= start && bytes.readUInt32LE(dataEnd) === 0x08074b50;
+      const descLen = signed ? 16 : 12;
+      const descAt = dataEnd + (signed ? 4 : 0);
+      if (dataEnd + descLen > start ||
+          bytes.readUInt32LE(descAt) !== crc ||
+          bytes.readUInt32LE(descAt + 4) !== compressedSize ||
+          bytes.readUInt32LE(descAt + 8) !== uncompressedSize) {
+        reject("data descriptor does not match central directory");
+      }
+      nextLocal = dataEnd + descLen;
+    }
     const nameBytes = bytes.subarray(local + 30, dataStart);
     if (!nameBytes.equals(bytes.subarray(central + 46, central + 46 + nameLen)) ||
         nameBytes.length === 0 || nameBytes.some((v) => v < 32 || v > 126)) reject("unsupported or inconsistent filenames");
@@ -146,7 +179,7 @@ export function readZipEntries(bytes: Buffer): readonly ZipEntryInfo[] {
     }
     if (data.length !== uncompressedSize || crc32(data) !== crc) reject("decoded size or CRC mismatch");
     entries.push({ name, compressedSize, uncompressedSize, compressionMethod: method, data });
-    local = dataEnd;
+    local = nextLocal;
     central += 46 + nameLen;
   }
   if (central !== end || local !== start) reject("unrepresented entries, signing structures, or gaps");
