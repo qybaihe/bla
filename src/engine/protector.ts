@@ -29,6 +29,7 @@ import {
   releaseHygieneRefuseMessage,
 } from "./release-hygiene-lint.js";
 import type {
+  NativeProtectionOutcome,
   ProtectionMetrics,
   ProtectionOptions,
   ProtectionResult,
@@ -1030,6 +1031,9 @@ function protectTargetInner(
   let chaffPayloadsEmbedded = 0;
   let honeySourceMapsGenerated = 0;
   let binarySectionsPatched = 0;
+  let nativeOutcome: NativeProtectionOutcome | undefined;
+  let nativeTrailerBytes = 0;
+  let sidecarDecoyFunctionsInjected = 0;
   let protectionSkipped: string | undefined;
   const protectionWarnings: string[] = [];
   let weaveSkipReason: string | undefined;
@@ -1641,7 +1645,9 @@ function protectTargetInner(
     const rawBin = readFileSync(absInput);
     const res = protectNativeBinary(rawBin, { intensity, seed });
     writeProtectedOutput(absOutput, res.buffer);
-    const passthrough = res.binarySectionsPatched === 0;
+    nativeOutcome = res.nativeOutcome;
+    nativeTrailerBytes = res.nativeTrailerBytes;
+    const passthrough = res.nativeBinaryPreserved;
     decoyFunctionsInjected = passthrough ? 0 : res.decoyFunctionIslandsInjected;
     fakeCrossReferencesCreated =
       passthrough || res.decoyFunctionIslandsInjected === 0
@@ -1668,9 +1674,15 @@ function protectTargetInner(
         intensity,
       );
       writeProtectedOutput(`${absOutput}.bunfs-snapshot`, decoy.buffer);
-      decoyFunctionsInjected += decoy.moduleCount;
+      // The snapshot graph is a sidecar artifact, not content of the binary:
+      // count it separately and do not claim the binary countered the Bun
+      // module-graph vector. (A trailer-carrying Bun binary that was NOT
+      // preserved keeps the vector via the !passthrough branch above.)
+      sidecarDecoyFunctionsInjected += decoy.moduleCount;
       chaffPayloadsEmbedded += decoy.chaffPayloadsEmbedded;
-      counteredVectors.add("bun-standalone-module-graph");
+      if (!passthrough) {
+        counteredVectors.add("bun-standalone-module-graph");
+      }
       // Opt-in sidecarEntangle: bind the byte-exact binary to its
       // `.bunfs-snapshot` (and any explicit sidecarEntanglePaths) via a sibling
       // `.bla-sidecar.v1.json` companion note — never rewrite the binary.
@@ -2022,6 +2034,10 @@ function protectTargetInner(
     originalBytes: beforeAudit.byteSize,
     protectedBytes: afterAudit.byteSize,
     decoyFunctionsInjected,
+    ...(sidecarDecoyFunctionsInjected > 0
+      ? { sidecarDecoyFunctionsInjected }
+      : {}),
+    ...(nativeTrailerBytes > 0 ? { nativeTrailerBytes } : {}),
     fakeCrossReferencesCreated,
     primitiveCandidateBranchesCreated,
     aliasSelectionStatesCreated,
@@ -2059,6 +2075,7 @@ function protectTargetInner(
     seed,
     originalSha256: beforeAudit.sha256,
     protectedSha256: afterAudit.sha256,
+    ...(nativeOutcome !== undefined ? { nativeOutcome } : {}),
     ...(protectionSkipped ? { protectionSkipped } : {}),
     ...(protectionWarnings.length > 0 ? { protectionWarnings } : {}),
     metrics,

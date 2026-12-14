@@ -277,10 +277,30 @@ export interface ProtectionOptions {
   readonly sqliteEvalTrap?: boolean;
 }
 
+/**
+ * Which outcome a native (ELF/Mach-O/PE) protect produced — the three
+ * cases `binarySectionsPatched: 0` used to collapse into one another:
+ * the binary was returned byte-exact, had an EOF trailer appended, or had
+ * a decoy segment/section mapped in place.
+ */
+export type NativeProtectionOutcome =
+  | "byte-exact-passthrough"
+  | "trailer-only"
+  | "mapped-injection";
+
 export interface ProtectionMetrics {
   readonly originalBytes: number;
   readonly protectedBytes: number;
   readonly decoyFunctionsInjected: number;
+  /**
+   * Decoy functions planted in a **sidecar** artifact (e.g. the Bun
+   * `.bunfs-snapshot` graph), not in the protected binary itself. Kept
+   * separate so a byte-exact passthrough never reports the binary as
+   * carrying decoys it does not hold.
+   */
+  readonly sidecarDecoyFunctionsInjected?: number;
+  /** Bytes appended at EOF by a trailer-only native protect (0 otherwise). */
+  readonly nativeTrailerBytes?: number;
   readonly fakeCrossReferencesCreated: number;
   readonly primitiveCandidateBranchesCreated: number;
   readonly aliasSelectionStatesCreated: number;
@@ -339,6 +359,14 @@ export interface ProtectionResult {
   readonly wasmExportOrderShuffled?: boolean;
   /** Count of long-name decoy export aliases injected (red-blue round-10/12 hygiene). */
   readonly wasmExportDecoysInjected?: number;
+  /**
+   * Native formats only: which protect outcome occurred (byte-exact
+   * passthrough / trailer-only append / mapped injection). Absent for
+   * non-native artifacts. A passthrough is not "nothing happened": it is
+   * reported here, and never via `protectionSkipped` (the shield ran; it
+   * deliberately left the bytes alone and planted a sidecar instead).
+   */
+  readonly nativeOutcome?: NativeProtectionOutcome;
   readonly seed: string;
   readonly originalSha256: string;
   readonly protectedSha256: string;

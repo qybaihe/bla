@@ -2114,6 +2114,18 @@ export function protectNativeBinary(
   readonly bunStandaloneGraphPreserved: boolean;
   readonly nativeAppendHazard: NativeEofAppendHazard;
   readonly nativeBinaryPreserved: boolean;
+  /**
+   * Which of the three native outcomes this run produced, named so reports
+   * stop collapsing them into one `binarySectionsPatched: 0`:
+   * - `byte-exact-passthrough`: input returned untouched (Bun EOF trailer
+   *   or EOF-append hazard); any decoys live in a sidecar, not the binary.
+   * - `trailer-only`: bytes were appended at EOF, no section was patched
+   *   (every Mach-O, and ELF/PE where injection declined).
+   * - `mapped-injection`: a decoy segment/section was mapped in place.
+   */
+  readonly nativeOutcome: "byte-exact-passthrough" | "trailer-only" | "mapped-injection";
+  /** Bytes appended at EOF beyond the input (0 for mapped/passthrough). */
+  readonly nativeTrailerBytes: number;
 } {
   const bunCarrier = detectBunStandaloneGraph(bytes);
   if (
@@ -2138,6 +2150,8 @@ export function protectNativeBinary(
       bunStandaloneGraphPreserved: true,
       nativeAppendHazard: "none",
       nativeBinaryPreserved: true,
+      nativeOutcome: "byte-exact-passthrough",
+      nativeTrailerBytes: 0,
     };
   }
   const appendHazard = options.electronHardeningContext
@@ -2162,6 +2176,8 @@ export function protectNativeBinary(
       bunStandaloneGraphPreserved: false,
       nativeAppendHazard: appendHazard,
       nativeBinaryPreserved: true,
+      nativeOutcome: "byte-exact-passthrough",
+      nativeTrailerBytes: 0,
     };
   }
   const isElfMagic =
@@ -2495,6 +2511,10 @@ export function protectNativeBinary(
     bunStandaloneGraphPreserved: bunCarrier.kind !== "none",
     nativeAppendHazard: "none",
     nativeBinaryPreserved: false,
+    nativeOutcome: fullyMappedInSection || patchedInPlaceCount > 0
+      ? "mapped-injection"
+      : "trailer-only",
+    nativeTrailerBytes: shieldTrailer.length,
   };
 }
 
