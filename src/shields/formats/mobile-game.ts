@@ -128,7 +128,14 @@ export function protectAndroidDexBuffer(
   ].join("\0")}\0`;
 
   const outDex = Buffer.concat([bytes, Buffer.from(trailerText, "utf8")]);
-  // Update file_size at offset 32
+  // Update file_size at offset 32 only. The decoy trailer intentionally
+  // lives OUTSIDE the declared data region (data_off@108 + data_size@104):
+  // parseDexLayout defines `trailer` as exactly the bytes past that
+  // region and rebuildDex re-appends them after the structured end, so
+  // extending data_size to EOF would swallow the trailer into the
+  // structured pool and destroy that round-trip. What admission must
+  // guarantee instead is that the *input* declared region itself is
+  // sane — dexHeaderError already bounds-checks the @104 pair.
   outDex.writeUInt32LE(outDex.length, 32);
   return {
     buffer: recomputeDexChecksums(outDex),
@@ -167,6 +174,21 @@ export function protectIl2cppMetadataBuffer(
     throw new Error(
       "Invalid Unity IL2CPP metadata: expected the 0xFAB11BAF magic with at least 256 bytes; refusing to synthesize a replacement container.",
     );
+  }
+  // Header sanity (v29 layout: version@4, then offset/size pairs from @8):
+  // a section whose declared extent runs past EOF means the input is
+  // truncated or corrupt — appending a trailer would launder it into a
+  // longer corrupt file reported as protected. Zeroed pairs (the
+  // historical header-only fixtures) declare no extent and stay admitted.
+  for (let at = 8; at + 8 <= 256; at += 8) {
+    const sectionOffset = bytes.readUInt32LE(at);
+    const sectionSize = bytes.readUInt32LE(at + 4);
+    if (sectionSize === 0) continue;
+    if (sectionOffset > bytes.length || sectionSize > bytes.length - sectionOffset) {
+      throw new Error(
+        "Invalid Unity IL2CPP metadata: a declared section extent runs past the end of the file; refusing to append a trailer to a truncated container.",
+      );
+    }
   }
   const header = Buffer.from(bytes);
 
