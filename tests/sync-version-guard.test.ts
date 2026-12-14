@@ -134,6 +134,22 @@ describe("sync-version.mjs semver guard", () => {
     );
   });
 
+  it("fails loudly when identity.ts version format stops matching the rewrite", () => {
+    const root = makeSandbox("9.9.9");
+    // Single-quoted literal: the double-quote regex cannot match, so the old
+    // behaviour logged "already at 9.9.9" and exited 0 with identity stale.
+    writeFileSync(
+      join(root, "src", "identity.ts"),
+      `export const BLA_IDENTITY = {\n  version: '0.0.0',\n};\n`,
+      "utf8",
+    );
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(1);
+    expect(`${run.stderr}${run.stdout}`).toContain("src/identity.ts");
+  });
+
   it("fails loudly when a version surface is present but cannot be updated", () => {
     const root = makeSandbox("9.9.9");
     // Present but unparseable: not a missing optional file, so it must not be
