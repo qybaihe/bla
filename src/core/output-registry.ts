@@ -21,22 +21,88 @@
  * must never fail a hardening run.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { walkBounded } from "./walk.js";
 
 const OUTPUTS_DIR_NAME = "outputs";
+/** Local HMAC secret file inside the state root; never leaves this machine. */
+const REGISTRY_KEY_FILE_NAME = "registry.key";
+
+/**
+ * How a file's registry marker classified:
+ * - `authenticated`: marker contents are a valid HMAC under the state-root
+ *   secret — written by a BLA run on this machine.
+ * - `legacy-unverified`: the pre-HMAC empty marker. Still honored for
+ *   compatibility (existing registries), but anyone who could write the
+ *   state dir could have planted it — reports name these instead of
+ *   skipping silently.
+ * - `unknown`: no marker, unreadable marker, or contents that are neither
+ *   empty nor a valid HMAC.
+ */
+export type BlaOutputClassification = "authenticated" | "legacy-unverified" | "unknown";
+
+const registryKeyCache = new Map<string, Buffer>();
+
+function markerHmac(stateRootAbs: string, size: number, sha256: string): string {
+  return createHmac("sha256", registryKey(stateRootAbs))
+    .update(`${size}:${sha256}`, "utf8")
+    .digest("hex");
+}
+
+/**
+ * Load (or mint) the state-root-local HMAC secret. Best effort like the
+ * rest of the registry: returns a zero key when the state dir is
+ * unwritable, which makes fresh markers classify as legacy-grade rather
+ * than failing the run.
+ */
+function registryKey(stateRootAbs: string): Buffer {
+  const cached = registryKeyCache.get(stateRootAbs);
+  if (cached) return cached;
+  const keyPath = join(stateRootAbs, REGISTRY_KEY_FILE_NAME);
+  try {
+    const existing = readFileSync(keyPath);
+    if (existing.length >= 16) {
+      registryKeyCache.set(stateRootAbs, existing);
+      return existing;
+    }
+  } catch {
+    /* mint below */
+  }
+  try {
+    mkdirSync(stateRootAbs, { recursive: true });
+    const minted = randomBytes(32);
+    writeFileSync(keyPath, minted, { flag: "wx", mode: 0o600 });
+    registryKeyCache.set(stateRootAbs, minted);
+    return minted;
+  } catch {
+    try {
+      const existing = readFileSync(keyPath);
+      if (existing.length >= 16) {
+        registryKeyCache.set(stateRootAbs, existing);
+        return existing;
+      }
+    } catch {
+      /* fall through to the zero key */
+    }
+    const zero = Buffer.alloc(32);
+    registryKeyCache.set(stateRootAbs, zero);
+    return zero;
+  }
+}
 /** Prune only once the registry is large; markers are empty files. */
 const PRUNE_THRESHOLD_DIRS = 4096;
 const PRUNE_MAX_AGE_MS = 120 * 24 * 60 * 60 * 1000;
@@ -149,12 +215,29 @@ export function registerBlaOutput(path: string, stateRoot?: string): void {
     // tick (NTFS `ChangeTime`). Always hash the written bytes fresh instead of
     // trusting the stat-keyed read cache.
     const sha256 = storeHash(abs, stat, sha256OfFile(abs));
-    const outputsRoot = join(resolveBlaStateRoot(stateRoot), OUTPUTS_DIR_NAME);
+    const stateRootAbs = resolveBlaStateRoot(stateRoot);
+    const outputsRoot = join(stateRootAbs, OUTPUTS_DIR_NAME);
     const sizeDir = join(outputsRoot, String(stat.size));
     const marker = join(sizeDir, sha256);
-    if (existsSync(marker)) return;
+    const mac = markerHmac(stateRootAbs, stat.size, sha256);
+    if (existsSync(marker)) {
+      // Upgrade a legacy empty marker in place: we just wrote these bytes,
+      // so the marker can now carry authorship proof.
+      try {
+        const current = readFileSync(marker, "utf8").trim();
+        if (current !== mac) writeFileSync(marker, mac, "utf8");
+      } catch {
+        /* raced with another writer; either form classifies no worse */
+      }
+      return;
+    }
     mkdirSync(sizeDir, { recursive: true });
-    closeSync(openSync(marker, "w"));
+    const fd = openSync(marker, "wx");
+    try {
+      writeFileSync(fd, mac, "utf8");
+    } finally {
+      closeSync(fd);
+    }
     pruneOutputs(outputsRoot);
   } catch {
     /* best effort — an unwritable cache must not fail the run */
@@ -162,20 +245,43 @@ export function registerBlaOutput(path: string, stateRoot?: string): void {
 }
 
 /**
- * `true` while `path` still holds exactly the bytes a BLA run on this machine
- * wrote. Never throws; an unreadable file or registry answers `false`.
+ * Classify `path` against the registry (see {@link BlaOutputClassification}).
+ * Never throws; an unreadable file or registry answers `"unknown"`.
  */
-export function isKnownBlaOutput(path: string, stateRoot?: string): boolean {
+export function classifyBlaOutput(
+  path: string,
+  stateRoot?: string,
+): BlaOutputClassification {
   try {
     const abs = resolve(path);
     const stat = statSync(abs);
-    if (!stat.isFile()) return false;
-    const sizeDir = join(resolveBlaStateRoot(stateRoot), OUTPUTS_DIR_NAME, String(stat.size));
-    if (!existsSync(sizeDir)) return false;
-    return existsSync(join(sizeDir, sha256Cached(abs, stat)));
+    if (!stat.isFile()) return "unknown";
+    const stateRootAbs = resolveBlaStateRoot(stateRoot);
+    const sizeDir = join(stateRootAbs, OUTPUTS_DIR_NAME, String(stat.size));
+    if (!existsSync(sizeDir)) return "unknown";
+    const sha256 = sha256Cached(abs, stat);
+    const marker = join(sizeDir, sha256);
+    if (!existsSync(marker)) return "unknown";
+    const contents = readFileSync(marker, "utf8").trim();
+    if (contents.length === 0) return "legacy-unverified";
+    const expected = Buffer.from(markerHmac(stateRootAbs, stat.size, sha256), "utf8");
+    const actual = Buffer.from(contents, "utf8");
+    const valid =
+      actual.length === expected.length && timingSafeEqual(actual, expected);
+    return valid ? "authenticated" : "unknown";
   } catch {
-    return false;
+    return "unknown";
   }
+}
+
+/**
+ * `true` while `path` still holds exactly the bytes a BLA run on this machine
+ * wrote. Never throws; an unreadable file or registry answers `false`.
+ * Legacy empty markers count (compatibility); callers that report skips
+ * should use {@link classifyBlaOutput} to name them.
+ */
+export function isKnownBlaOutput(path: string, stateRoot?: string): boolean {
+  return classifyBlaOutput(path, stateRoot) !== "unknown";
 }
 
 /**

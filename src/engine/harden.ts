@@ -19,7 +19,7 @@ import { compileExcludeMatcher } from "../core/exclude.js";
 
 export { compileExcludeMatcher };
 import { classifyBrowserBundlesWithStatus } from "./browser-bundle.js";
-import { isKnownBlaOutput, registerBlaOutput, resolveBlaStateRoot } from "../core/output-registry.js";
+import { classifyBlaOutput, isKnownBlaOutput, registerBlaOutput, resolveBlaStateRoot } from "../core/output-registry.js";
 import { lintPlaintextSecretsFile } from "./plaintext-secret-lint.js";
 import {
   BLA_BUILD_OUTPUT_DIR_NAMES,
@@ -259,6 +259,12 @@ interface DiscoverySkipLedger {
   sourceFiles: number;
   /** Files that still hold the bytes an earlier BLA run wrote. */
   readonly hardenedOutputs: string[];
+  /**
+   * Subset of `hardenedOutputs` recognized only by a legacy empty registry
+   * marker (no HMAC authorship proof). Still skipped for compatibility, but
+   * named so a planted marker cannot exempt a file in silence.
+   */
+  readonly legacyHardenedOutputs: string[];
   /** Protectable files the caller's `exclude` list left out. */
   readonly excluded: string[];
 }
@@ -576,6 +582,12 @@ export interface HardenProjectReport {
   readonly skippedSourceFiles?: number;
   /** Files discovery left out because they are already BLA output (see `HardenDiscoveryResult`). */
   readonly skippedHardenedOutputs?: readonly string[];
+  /**
+   * Subset of `skippedHardenedOutputs` recognized only by a legacy empty
+   * registry marker (no HMAC authorship proof). Named so a planted marker
+   * cannot exempt an unhardened file in silence.
+   */
+  readonly skippedLegacyRegistryOutputs?: readonly string[];
   /** Protectable files left out by the `exclude` list: they ship unprotected. */
   readonly excluded?: readonly string[];
   /**
@@ -672,6 +684,13 @@ export interface HardenDiscoveryResult {
    * never hardened twice. Rebuild to get fresh, unprotected output.
    */
   readonly skippedHardenedOutputs?: readonly string[];
+  /**
+   * Subset of `skippedHardenedOutputs` recognized only by a legacy empty
+   * registry marker (no HMAC authorship proof). Still skipped for
+   * compatibility, but named here: anyone able to write the state dir
+   * could have planted such a marker for an unhardened file.
+   */
+  readonly skippedLegacyRegistryOutputs?: readonly string[];
   /**
    * Protectable files left out because they match the caller's `exclude` list
    * (project-relative, capped). They ship unprotected.
@@ -814,9 +833,19 @@ function collectRootArtifacts(
       // Output of an earlier run written anywhere else (`bla_defend` with an
       // explicit output path, build output promoted by `apply`): hardening it
       // again hardens the decoys, and the packaging gates then refuse them.
-      if (isKnownBlaOutput(full, stateRoot)) {
+      // Legacy empty markers still skip (compatibility) but are bucketed
+      // separately so the report names everything left out on registry
+      // recognition alone — an unauthenticated marker must never be silent.
+      const blaClassification = classifyBlaOutput(full, stateRoot);
+      if (blaClassification !== "unknown") {
         if (skipped.hardenedOutputs.length < MAX_REPORTED_SKIPPED_TOOLING) {
           skipped.hardenedOutputs.push(relOf(full));
+        }
+        if (
+          blaClassification === "legacy-unverified" &&
+          skipped.legacyHardenedOutputs.length < MAX_REPORTED_SKIPPED_TOOLING
+        ) {
+          skipped.legacyHardenedOutputs.push(relOf(full));
         }
         return false;
       }
@@ -915,6 +944,9 @@ export function discoverHardenTargets(
     ...(skipped.hardenedOutputs.length > 0
       ? { skippedHardenedOutputs: skipped.hardenedOutputs.slice() }
       : {}),
+    ...(skipped.legacyHardenedOutputs.length > 0
+      ? { skippedLegacyRegistryOutputs: skipped.legacyHardenedOutputs.slice() }
+      : {}),
     ...(skipped.excluded.length > 0 ? { excluded: skipped.excluded.slice() } : {}),
   };
 }
@@ -938,6 +970,7 @@ function collectHardenableArtifacts(
     devTooling: [],
     sourceFiles: 0,
     hardenedOutputs: [],
+    legacyHardenedOutputs: [],
     excluded: [],
   };
   if (stats.isFile()) {
@@ -2170,6 +2203,15 @@ function withNextSteps(
       `${already.length} file(s) were left alone because they are already BLA output from an earlier run (${already.slice(0, 3).join(", ")}${already.length > 3 ? ", …" : ""}); hardened output is never hardened twice. Do not edit or lint them — work on the files they were built from.`,
     );
   }
+  if (
+    report.skippedLegacyRegistryOutputs !== undefined &&
+    report.skippedLegacyRegistryOutputs.length > 0
+  ) {
+    const legacy = report.skippedLegacyRegistryOutputs;
+    steps.push(
+      `${legacy.length} file(s) were left alone on the strength of a legacy empty registry marker with no authorship proof (${legacy.slice(0, 3).join(", ")}${legacy.length > 3 ? ", …" : ""}). Anyone able to write the BLA state directory could have planted such a marker for an unhardened file. If these are not hardened output you produced, rebuild them and re-run; fresh registrations now carry an HMAC marker.`,
+    );
+  }
   if (report.notPromoted !== undefined && report.notPromoted.length > 0) {
     steps.push(
       `${report.notPromoted.length} protectable file(s) outside the build output were left alone (${report.notPromoted.slice(0, 3).join(", ")}). If they ship, harden them without apply and package the hardened copies.`,
@@ -2696,6 +2738,9 @@ function hardenProjectCore(
       : {}),
     ...(discovery.skippedHardenedOutputs !== undefined
       ? { skippedHardenedOutputs: discovery.skippedHardenedOutputs }
+      : {}),
+    ...(discovery.skippedLegacyRegistryOutputs !== undefined
+      ? { skippedLegacyRegistryOutputs: discovery.skippedLegacyRegistryOutputs }
       : {}),
     ...(discovery.excluded !== undefined ? { excluded: discovery.excluded } : {}),
     wouldOverwrite,
