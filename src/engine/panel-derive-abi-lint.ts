@@ -23,8 +23,18 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { parse } from "@babel/parser";
+import _traverse from "@babel/traverse";
 import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
+
+// Handle ESM/CJS default export interop in NodeNext (Babel 7 & Babel 8),
+// mirroring src/shields/javascript/ast-shield.ts.
+type UnwrapDefault<T> = T extends { readonly default: infer D } ? D : T;
+const traverse: UnwrapDefault<typeof _traverse> =
+  typeof _traverse === "function"
+    ? (_traverse as UnwrapDefault<typeof _traverse>)
+    : (_traverse as unknown as { readonly default: UnwrapDefault<typeof _traverse> }).default;
 
 export const PANEL_DERIVE_ABI_SCHEMA = "bla-panel-derive-abi-lint/v1" as const;
 
@@ -69,6 +79,23 @@ const STABLE_PANEL_DERIVE = /__vaultPanelDerive(?:_[A-Za-z0-9]+)?/g;
 /** Stable local panel derive name that survived R3 global rewrite. */
 const LOCAL_DERIVE_DECL =
   /\bfunction\s+deriveLocal\b|\b(?:const|let|var)\s+deriveLocal\s*=/;
+
+/**
+ * Destructured or declared-without-initializer aliases of the local derive:
+ * `const { derive: deriveLocal } = impl`, `let deriveLocal;`. Both declare a
+ * real local binding named deriveLocal that the old decl regex missed, so
+ * the stable ABI survived a maximum/bankrupt rewrite that claimed to hide it.
+ */
+const LOCAL_DERIVE_ALIAS_DECL =
+  /:\s*deriveLocal\b|\b(?:const|let|var)\s+deriveLocal\s*(?:;|,|\))/;
+
+function declaresLocalDerive(text: string): boolean {
+  return (
+    LOCAL_DERIVE_DECL.test(text) ||
+    LOCAL_DERIVE_ALIAS_DECL.test(text) ||
+    /\bfunction\s+deriveLocal\b/.test(text)
+  );
+}
 
 const PANEL_TOKEN_SHA = /\bpanelTokenSha256\b/;
 
@@ -161,7 +188,7 @@ export function lintPanelDeriveAbiSource(
     );
   }
 
-  const hasLocalDecl = /\bfunction\s+deriveLocal\b/.test(text) || LOCAL_DERIVE_DECL.test(text);
+  const hasLocalDecl = declaresLocalDerive(text);
   if (hasLocalDecl) {
     localSymbols.add("deriveLocal");
     findings.push(
@@ -303,47 +330,167 @@ export interface PanelDeriveRewriteResult {
   readonly renames: ReadonlyArray<{ readonly from: string; readonly to: string }>;
 }
 
+interface IdentifierSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly from: string;
+  readonly to: string;
+}
+
 /**
- * Rewrite stable `__vaultPanelDerive*` and `deriveLocal` tokens to seed-stable
- * `_blaPd_<hex>` / `_blaPdLocal_<hex>`. Same seedRoot + original → same
- * replacement (cross JS/HTML under one protect seed).
+ * Collect identifier spans for the rewrite targets from a parsed AST.
+ *
+ * - `__vaultPanelDerive*` globals: every Identifier node with that name
+ *   (declaration, reference, or property key) — the same surface the old
+ *   split/join touched, minus string literals and comments, which Babel
+ *   never surfaces as identifiers.
+ * - `deriveLocal` with a local declaration: only that binding's declaration
+ *   identifiers and its reference paths, so `helpers.deriveLocal(9)` (a
+ *   property access on another object) keeps its name — renaming it would
+ *   change behavior, not just hide the ABI.
+ * - `deriveLocal` without a local declaration: free references only (never
+ *   member properties or object keys), matching the old lookbehind intent.
+ */
+function collectPanelDeriveSpans(
+  source: string,
+  globals: ReadonlyMap<string, string>,
+  localTo: string | undefined,
+): IdentifierSpan[] {
+  const ast = parse(source, {
+    sourceType: "unambiguous",
+    // HTML inline-script snippets legitimately carry a top-level return
+    // (they run inside a wrapper); without this, such snippets fail to
+    // parse and the AST rewrite would refuse work the textual one did.
+    allowReturnOutsideFunction: true,
+    plugins: ["typescript", "jsx", "decorators-legacy"],
+  });
+  const spans: IdentifierSpan[] = [];
+  const localBindingPaths: Array<{ start: number; end: number }> = [];
+
+  const isGlobalName = (name: string): boolean => globals.has(name);
+
+  traverse(ast, {
+    Program(path) {
+      for (const [name, binding] of Object.entries(path.scope.bindings)) {
+        if (name !== "deriveLocal") continue;
+        for (const id of binding.identifier ? [binding.identifier] : []) {
+          if (id.start !== undefined && id.end !== undefined) {
+            localBindingPaths.push({ start: id.start, end: id.end });
+          }
+        }
+        for (const ref of binding.referencePaths) {
+          if (ref.node.start !== undefined && ref.node.end !== undefined) {
+            localBindingPaths.push({ start: ref.node.start, end: ref.node.end });
+          }
+        }
+      }
+    },
+    Identifier(idPath) {
+      const node = idPath.node;
+      const name = node.name;
+      if (node.start === undefined || node.end === undefined) return;
+      const globalTo = globals.get(name);
+      if (globalTo !== undefined) {
+        // Object literal shorthand `{ __vaultPanelDerive_r3 }` has one node
+        // serving as key+value; renaming the span renames both, which keeps
+        // the shorthand valid.
+        spans.push({ start: node.start, end: node.end, from: name, to: globalTo });
+        return;
+      }
+      if (name === "deriveLocal" && localTo !== undefined) {
+        // Free references (no local declaration): skip member properties
+        // (`x.deriveLocal`) and non-computed object/class keys.
+        const parent = idPath.parent;
+        const isMemberProperty =
+          (parent.type === "MemberExpression" || parent.type === "OptionalMemberExpression") &&
+          idPath.key === "property" &&
+          !(parent as { computed?: boolean }).computed;
+        const isObjectKey =
+          (parent.type === "ObjectProperty" || parent.type === "ObjectMethod") &&
+          idPath.key === "key" &&
+          !(parent as { computed?: boolean }).computed;
+        const isClassKey =
+          (parent.type === "ClassMethod" ||
+            parent.type === "ClassProperty" ||
+            parent.type === "ClassAccessorProperty") &&
+          idPath.key === "key" &&
+          !(parent as { computed?: boolean }).computed;
+        if (isMemberProperty || isObjectKey || isClassKey) return;
+        spans.push({ start: node.start, end: node.end, from: name, to: localTo });
+      }
+    },
+  });
+
+  if (localTo !== undefined) {
+    for (const span of localBindingPaths) {
+      spans.push({ start: span.start, end: span.end, from: "deriveLocal", to: localTo });
+    }
+  }
+
+  // Dedupe identical spans (binding identifier is also visited as Identifier).
+  const seen = new Set<string>();
+  return spans.filter((s) => {
+    const key = `${s.start}:${s.end}:${s.to}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Rewrite stable `__vaultPanelDerive*` and `deriveLocal` identifiers to
+ * seed-stable `_blaPd_<hex>` / `_blaPdLocal_<hex>`. Same seedRoot + original
+ * → same replacement (cross JS/HTML under one protect seed).
+ *
+ * AST-based: only identifier nodes are renamed, so string literals,
+ * comments, template text, and regexes containing the same words are
+ * preserved verbatim. Unparseable source is returned untouched rather than
+ * rewritten textually — a textual fallback cannot tell code from prose.
  */
 export function rewriteStablePanelDeriveSymbols(
   source: string,
   seed: string,
 ): PanelDeriveRewriteResult {
   const seedRoot = panelDeriveSeedRoot(seed);
-  const symbols = new Set<string>();
   STABLE_PANEL_DERIVE.lastIndex = 0;
+  const globalNames = new Set<string>();
   let m: RegExpExecArray | null;
+  // Detection stays textual (cheap gate); the rewrite itself is AST-based.
   while ((m = STABLE_PANEL_DERIVE.exec(source)) !== null) {
-    symbols.add(m[0]!);
+    globalNames.add(m[0]!);
   }
-  const hasLocal = LOCAL_DERIVE_DECL.test(source) || /\bfunction\s+deriveLocal\b/.test(source);
-  if (symbols.size === 0 && !hasLocal) {
+  const hasLocal = declaresLocalDerive(source);
+  if (globalNames.size === 0 && !hasLocal) {
     return { code: source, rewrote: false, renames: [] };
   }
-  const renames = [...symbols]
+  const renames = [...globalNames]
     .sort()
     .map((from) => ({ from, to: panelDeriveReplacementName(seedRoot, from) }));
-  if (hasLocal) {
-    renames.push({
-      from: "deriveLocal",
-      to: panelLocalDeriveReplacementName(seedRoot, "deriveLocal"),
-    });
+  const localTo = hasLocal
+    ? panelLocalDeriveReplacementName(seedRoot, "deriveLocal")
+    : undefined;
+  if (localTo !== undefined) {
+    renames.push({ from: "deriveLocal", to: localTo });
   }
-  // Replace longer names first to avoid partial overlap (none expected, but safe).
+
+  let spans: IdentifierSpan[];
+  try {
+    spans = collectPanelDeriveSpans(
+      source,
+      new Map(renames.filter((r) => r.from !== "deriveLocal").map((r) => [r.from, r.to])),
+      localTo,
+    );
+  } catch {
+    return { code: source, rewrote: false, renames: [] };
+  }
+  if (spans.length === 0) {
+    return { code: source, rewrote: false, renames: [] };
+  }
+  // Splice from the end so earlier offsets stay valid.
+  spans.sort((a, b) => b.start - a.start);
   let code = source;
-  for (const { from, to } of [...renames].sort((a, b) => b.from.length - a.from.length)) {
-    if (from === "deriveLocal") {
-      // Word-boundary safe replace for the local identifier. A preceding dot is
-      // a property access on some other object — legal alongside a local
-      // function of the same name — and renaming it would change the program's
-      // behavior instead of just hiding the stable ABI.
-      code = code.replace(/(?<![\w$.])deriveLocal\b/g, to);
-    } else {
-      code = code.split(from).join(to);
-    }
+  for (const span of spans) {
+    code = code.slice(0, span.start) + span.to + code.slice(span.end);
   }
   return { code, rewrote: true, renames };
 }
