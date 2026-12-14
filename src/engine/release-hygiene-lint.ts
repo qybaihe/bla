@@ -258,6 +258,12 @@ export function discoverAndLintReleaseHygiene(
     onError: (gapPath) => {
       walkGaps.push(gapPath);
     },
+    // The file cap is reported only here (walk.ts): without it a tree with
+    // more candidates than the budget silently drops the tail and a leaked
+    // file sorting last reads as a clean tree.
+    onTruncated: (gapPath) => {
+      walkGaps.push(gapPath);
+    },
     accept: (fullPath, name) => {
       const lower = name.toLowerCase();
       const ext = extname(lower);
