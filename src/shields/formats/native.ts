@@ -118,10 +118,52 @@ export function validateElf64Layout(bytes: Buffer): Elf64LayoutSummary {
   const shoffBig = bytes.readBigUInt64LE(40);
   const ehsize = bytes.readUInt16LE(52);
   const phentsize = bytes.readUInt16LE(54);
-  const phnum = bytes.readUInt16LE(56);
+  const phnumField = bytes.readUInt16LE(56);
   const shentsize = bytes.readUInt16LE(58);
-  const shnum = bytes.readUInt16LE(60);
-  const shstrndx = bytes.readUInt16LE(62);
+  const shnumField = bytes.readUInt16LE(60);
+  const shstrndxField = bytes.readUInt16LE(62);
+
+  // Extended numbering (gABI): PN_XNUM in e_phnum, 0 in e_shnum (with
+  // e_shoff != 0), and SHN_XINDEX in e_shstrndx mean the true values live
+  // in section header 0 (sh_info / sh_size / sh_link). Reading the
+  // sentinels literally misparses a valid extended-numbered binary as a
+  // tiny/empty header — validation passes on garbage and the injector
+  // can relocate the wrong table. Resolve them before anything else;
+  // a missing/unreadable section header 0 is a malformed file, not zero.
+  let phnum = phnumField;
+  let shnum = shnumField;
+  let shstrndx = shstrndxField;
+  const needsShdr0 =
+    phnumField === 0xffff || shnumField === 0 || shstrndxField === 0xffff;
+  if (needsShdr0 && shoffBig > 0n) {
+    if (shoffBig > MAX_SAFE_BIGINT || Number(shoffBig) + 64 > bytes.length) {
+      throw new InvalidNativeBinaryError(
+        "ELF64 extended numbering needs section header 0, which is out of bounds",
+      );
+    }
+    const shdr0 = Number(shoffBig);
+    if (phnumField === 0xffff) {
+      const truePhnum = bytes.readUInt32LE(shdr0 + 44); // sh_info
+      if (truePhnum > Number.MAX_SAFE_INTEGER) {
+        throw new InvalidNativeBinaryError("ELF64 extended e_phnum exceeds safe integer range");
+      }
+      phnum = truePhnum;
+    }
+    if (shnumField === 0) {
+      const trueShnumBig = bytes.readBigUInt64LE(shdr0 + 32); // sh_size
+      if (trueShnumBig > MAX_SAFE_BIGINT) {
+        throw new InvalidNativeBinaryError("ELF64 extended e_shnum exceeds safe integer range");
+      }
+      shnum = Number(trueShnumBig);
+    }
+    if (shstrndxField === 0xffff) {
+      shstrndx = bytes.readUInt32LE(shdr0 + 40); // sh_link
+    }
+  } else if (phnumField === 0xffff || shstrndxField === 0xffff) {
+    throw new InvalidNativeBinaryError(
+      "ELF64 extended numbering sentinel without a section header table to resolve it from",
+    );
+  }
 
   if (ehsize !== 0 && (ehsize < 64 || ehsize > bytes.length)) {
     throw new InvalidNativeBinaryError(`Invalid ELF64 e_ehsize: ${ehsize}`);
@@ -372,10 +414,31 @@ export function validateElfLayout(bytes: Buffer): {
   const shoff = bytes.readUInt32LE(32);
   const ehsize = bytes.readUInt16LE(40);
   const phentsize = bytes.readUInt16LE(42);
-  const phnum = bytes.readUInt16LE(44);
+  const phnumField = bytes.readUInt16LE(44);
   const shentsize = bytes.readUInt16LE(46);
-  const shnum = bytes.readUInt16LE(48);
-  const shstrndx = bytes.readUInt16LE(50);
+  const shnumField = bytes.readUInt16LE(48);
+  const shstrndxField = bytes.readUInt16LE(50);
+
+  // Extended numbering, ELF32 twin of the ELF64 resolution above.
+  let phnum = phnumField;
+  let shnum = shnumField;
+  let shstrndx = shstrndxField;
+  const needsShdr0 =
+    phnumField === 0xffff || shnumField === 0 || shstrndxField === 0xffff;
+  if (needsShdr0 && shoff > 0) {
+    if (shoff + 40 > bytes.length) {
+      throw new InvalidNativeBinaryError(
+        "ELF32 extended numbering needs section header 0, which is out of bounds",
+      );
+    }
+    if (phnumField === 0xffff) phnum = bytes.readUInt32LE(shoff + 28); // sh_info
+    if (shnumField === 0) shnum = bytes.readUInt32LE(shoff + 20); // sh_size
+    if (shstrndxField === 0xffff) shstrndx = bytes.readUInt32LE(shoff + 24); // sh_link
+  } else if (phnumField === 0xffff || shstrndxField === 0xffff) {
+    throw new InvalidNativeBinaryError(
+      "ELF32 extended numbering sentinel without a section header table to resolve it from",
+    );
+  }
 
   if (ehsize !== 0 && (ehsize < 52 || ehsize > bytes.length)) {
     throw new InvalidNativeBinaryError(`Invalid ELF32 e_ehsize: ${ehsize}`);
@@ -1049,6 +1112,17 @@ function injectMappedElf64DecoySegment(
   }
   const eType = working.readUInt16LE(16);
   const eMachine = working.readUInt16LE(18);
+  // Extended-numbered inputs keep their true counts in section header 0;
+  // writing `e_phnum + 1` back as a plain u16 would corrupt the sentinel
+  // encoding. Decline cleanly (trailer path) instead of relocating tables
+  // under a header we cannot faithfully rewrite.
+  if (
+    working.readUInt16LE(56) === 0xffff ||
+    (working.readUInt16LE(60) === 0 && working.readBigUInt64LE(40) > 0n) ||
+    working.readUInt16LE(62) === 0xffff
+  ) {
+    return { buffer: working, segmentAdded: false, sectionAdded: false };
+  }
   if (
     eType !== 3 ||
     (eMachine !== 0x3e && eMachine !== 0xb7) ||
@@ -1261,6 +1335,11 @@ function injectMappedElf32DecoySegment(
   const shentsize = working.readUInt16LE(46);
   const shnum = working.readUInt16LE(48);
   const shstrndx = working.readUInt16LE(50);
+  // Extended numbering (see the ELF64 guard): never rewrite sentinel
+  // header fields as plain u16 counts.
+  if (phnum === 0xffff || (shnum === 0 && shoff > 0) || shstrndx === 0xffff) {
+    return { buffer: working, segmentAdded: false, sectionAdded: false };
+  }
 
   if (
     eType !== 3 ||
