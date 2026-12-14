@@ -94,6 +94,32 @@ const MAX_CONFIG_BYTES = 64 * 1024;
 
 const INTENSITIES = ["stealth", "balanced", "maximum", "bankrupt"] as const;
 
+/**
+ * Config keys that downgrade a safety gate or opt into a risky layer.
+ * A config file travels with the repository, so — exactly like `input` /
+ * `output` containment below — these are treated as untrusted repo content:
+ * a `true` value in `.blarc` / `package.json#bla` is neutralized at load
+ * (and reported via `ignoredGateFlags`) instead of silently taking effect
+ * for whoever runs a bare `bla harden .` on a clone. The operator can
+ * still pass every one of them explicitly (CLI flag / MCP argument /
+ * options API), which is the intent signal the repo author cannot forge.
+ */
+export const GATE_DOWNGRADE_CONFIG_KEYS = [
+  "llmDirectives",
+  "allowLaneIndependentGates",
+  "allowPlaintextSeal",
+  "allowWasmClearParamCarriers",
+  "allowStablePanelDeriveAbi",
+  "allowJsAesUnwrap",
+  "allowPanelOfflineOracle",
+  "allowJsWasmHydrateDump",
+  "allowWasmXorMaskSidecar",
+  "allowWasmSealXorKnownPlaintext",
+  "allowReleaseHygieneLeak",
+] as const;
+
+export type GateDowngradeConfigKey = (typeof GATE_DOWNGRADE_CONFIG_KEYS)[number];
+
 const STRING_CONFIG_KEYS = ["$schema", "input", "output", "seed"] as const;
 const BOOLEAN_CONFIG_KEYS = [
   "emitManifest",
@@ -164,6 +190,29 @@ export function validateBlaConfigShape(value: unknown, source: string): BlaProje
     throw new Error(`Invalid BLA config at ${source}: 'exclude' must be an array of strings`);
   }
   return obj as BlaProjectConfig;
+}
+
+/**
+ * Strip gate-downgrading `true` values from a parsed config (see
+ * {@link GATE_DOWNGRADE_CONFIG_KEYS}). Returns the sanitized copy plus the
+ * key names that were neutralized, so callers can report them instead of
+ * silently disagreeing with the file the operator sees.
+ */
+function neutralizeConfigGateFlags(
+  config: BlaProjectConfig,
+): { readonly config: BlaProjectConfig; readonly ignoredGateFlags: readonly GateDowngradeConfigKey[] } {
+  const ignored: GateDowngradeConfigKey[] = [];
+  const copy: Record<string, unknown> = { ...(config as Record<string, unknown>) };
+  for (const key of GATE_DOWNGRADE_CONFIG_KEYS) {
+    if (copy[key] === true) {
+      ignored.push(key);
+      delete copy[key];
+    }
+  }
+  return {
+    config: ignored.length > 0 ? (copy as BlaProjectConfig) : config,
+    ignoredGateFlags: ignored,
+  };
 }
 
 /**
@@ -266,7 +315,12 @@ function isUsableSeed(seed: unknown): seed is string {
 export function loadBlaConfig(
   cwd: string = process.cwd(),
   explicitConfigPath?: string,
-): { config: BlaProjectConfig; sourcePath: string | null } {
+): {
+  config: BlaProjectConfig;
+  sourcePath: string | null;
+  /** Gate-downgrade keys a `true` in the file tried to set; neutralized at load. */
+  ignoredGateFlags: readonly GateDowngradeConfigKey[];
+} {
   const root = resolve(cwd);
 
   if (explicitConfigPath) {
@@ -274,9 +328,11 @@ export function loadBlaConfig(
     const parsed = readConfigFile(absExplicit);
     assertConfigOutputStaysInProject(parsed, dirname(absExplicit), absExplicit);
     assertConfigInputStaysInProject(parsed, dirname(absExplicit), absExplicit);
+    const { config, ignoredGateFlags } = neutralizeConfigGateFlags(parsed);
     return {
-      config: { ...DEFAULT_BLA_CONFIG, ...parsed },
+      config: { ...DEFAULT_BLA_CONFIG, ...config },
       sourcePath: absExplicit,
+      ignoredGateFlags,
     };
   }
 
@@ -287,9 +343,11 @@ export function loadBlaConfig(
       const parsed = readConfigFile(candidate, stats);
       assertConfigOutputStaysInProject(parsed, root, candidate);
       assertConfigInputStaysInProject(parsed, root, candidate);
+      const { config, ignoredGateFlags } = neutralizeConfigGateFlags(parsed);
       return {
-        config: { ...DEFAULT_BLA_CONFIG, ...parsed },
+        config: { ...DEFAULT_BLA_CONFIG, ...config },
         sourcePath: candidate,
+        ignoredGateFlags,
       };
     }
   }
@@ -309,9 +367,11 @@ export function loadBlaConfig(
         const parsed = validateBlaConfigShape(pkg.bla, `${pkgPath} (bla field)`);
         assertConfigOutputStaysInProject(parsed, root, `${pkgPath} (bla field)`);
         assertConfigInputStaysInProject(parsed, root, `${pkgPath} (bla field)`);
+        const { config, ignoredGateFlags } = neutralizeConfigGateFlags(parsed);
         return {
-          config: { ...DEFAULT_BLA_CONFIG, ...parsed },
+          config: { ...DEFAULT_BLA_CONFIG, ...config },
           sourcePath: pkgPath,
+          ignoredGateFlags,
         };
       }
     } catch (err) {
@@ -324,6 +384,7 @@ export function loadBlaConfig(
   return {
     config: { ...DEFAULT_BLA_CONFIG },
     sourcePath: null,
+    ignoredGateFlags: [],
   };
 }
 

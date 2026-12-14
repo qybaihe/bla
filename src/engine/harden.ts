@@ -545,6 +545,13 @@ export interface HardenProjectReport {
    */
   readonly browserBundleHtmlScanTruncated?: boolean;
   /**
+   * Gate-downgrade keys (`llmDirectives`, `allow*`) the project config set to
+   * `true` that were neutralized at load: repo config is untrusted, so those
+   * switches require explicit operator intent (CLI flag / MCP argument).
+   * Present only when the config tried to set at least one.
+   */
+  readonly ignoredConfigGateFlags?: readonly string[];
+  /**
    * Python module that now checks its hardened sibling files when it is
    * imported (sidecar entanglement). The check needs those files as shipped:
    * loose on disk or inside a zipapp. A bytecode-only tree or a frozen bundle
@@ -1555,9 +1562,9 @@ export function hardenProject(
   // so a caller-supplied root must clear the shared gate first.
   if (rawOptions.outputDirectory !== undefined) assertSafeOutDir(stagingRoot);
   lstatUnlinkedPath(stagingRoot);
-  const projectConfig = loadProjectConfigFor(absDir);
+  const projectConfig = loadProjectConfigFor(absDir)?.config;
   const configuredRoot = configuredBuildRoot(absDir, projectConfig);
-  const parentRoot = configuredBuildRoot(dirname(absDir), loadProjectConfigFor(dirname(absDir)));
+  const parentRoot = configuredBuildRoot(dirname(absDir), loadProjectConfigFor(dirname(absDir))?.config);
   const buildRoots = configuredRoot === undefined ? [] : [relOfProject(configuredRoot)];
   const buildDirNames: readonly string[] = parentRoot === absDir
     ? [...BLA_BUILD_OUTPUT_DIR_NAMES, basename(absDir)]
@@ -1984,9 +1991,9 @@ function withNextSteps(
       'To undo: bla_harden { "directory": ".", "restore": true } (CLI: bla harden . --restore) puts the original build output back.',
     );
   } else if (report.overallSuccess) {
-    const configured = configuredBuildRoot(absDir, loadProjectConfigFor(absDir));
+    const configured = configuredBuildRoot(absDir, loadProjectConfigFor(absDir)?.config);
     const buildRoots = configured ? [relative(absDir, configured).split(sep).join("/")] : [];
-    const parentConfiguredRoot = configuredBuildRoot(dirname(absDir), loadProjectConfigFor(dirname(absDir)));
+    const parentConfiguredRoot = configuredBuildRoot(dirname(absDir), loadProjectConfigFor(dirname(absDir))?.config);
     const rootIsBuildOutput = hardenRootIsBuildOutput(absDir, parentConfiguredRoot);
     const allInBuildOutput = report.artifacts.every((a) =>
       isInsideBuildOutput(a.relativePath.split(sep).join("/"), BLA_BUILD_OUTPUT_DIR_NAMES, {
@@ -2059,6 +2066,36 @@ function withNextSteps(
     const skipped = report.integrityBindingSkipped;
     steps.push(
       `The integrity binding (self_seal / sidecar_entangle) does not cover ${skipped.length} artifact(s) — ${skipped.slice(0, 3).map((b) => b.relativePath).join(", ")}${skipped.length > 3 ? ", …" : ""}; integrityBindingSkipped gives the reason for each. They are still hardened, but tampering with them is not detected at load time (for a web build use server-side checks and Subresource Integrity).`,
+    );
+  }
+  // Only nag about switches the operator did not already pass explicitly:
+  // an explicit option wins resolution anyway, so the config value being
+  // neutralized is then a no-op worth reporting, not advice to act on.
+  const operatorPassedGateFlags = new Set(
+    (
+      [
+        ["llmDirectives", options.llmDirectives],
+        ["allowLaneIndependentGates", options.allowLaneIndependentGates],
+        ["allowPlaintextSeal", options.allowPlaintextSeal],
+        ["allowWasmClearParamCarriers", options.allowWasmClearParamCarriers],
+        ["allowStablePanelDeriveAbi", options.allowStablePanelDeriveAbi],
+        ["allowJsAesUnwrap", options.allowJsAesUnwrap],
+        ["allowPanelOfflineOracle", options.allowPanelOfflineOracle],
+        ["allowJsWasmHydrateDump", options.allowJsWasmHydrateDump],
+        ["allowWasmXorMaskSidecar", options.allowWasmXorMaskSidecar],
+        ["allowWasmSealXorKnownPlaintext", options.allowWasmSealXorKnownPlaintext],
+        ["allowReleaseHygieneLeak", options.allowReleaseHygieneLeak],
+      ] as const
+    )
+      .filter(([, v]) => v === true)
+      .map(([k]) => k),
+  );
+  const unpassedIgnoredGateFlags = (report.ignoredConfigGateFlags ?? []).filter(
+    (k) => !operatorPassedGateFlags.has(k),
+  );
+  if (unpassedIgnoredGateFlags.length > 0) {
+    steps.push(
+      `The project config tried to enable gate-downgrade switch(es) [${unpassedIgnoredGateFlags.join(", ")}], but repo config is untrusted, so they were ignored. Pass them explicitly yourself (CLI flag / MCP argument) if you intend them.`,
     );
   }
   if (report.browserBundleHtmlScanTruncated === true) {
@@ -2206,15 +2243,24 @@ function withNextSteps(
   return steps.length > 0 ? { ...report, nextSteps: steps } : report;
 }
 
-/** The project config that applies to a harden target (its directory, or the project above a build dir). */
-function loadProjectConfigFor(absDir: string): BlaProjectConfig | undefined {
+/**
+ * The project config that applies to a harden target (its directory, or the
+ * project above a build dir), plus any gate-downgrade keys the config file
+ * set to `true` that load-time neutralization stripped — surfaced on the
+ * report so the operator sees what the repo config tried to switch on.
+ */
+function loadProjectConfigFor(
+  absDir: string,
+): { readonly config: BlaProjectConfig; readonly ignoredGateFlags: readonly string[] } | undefined {
   if (!existsSync(absDir)) return undefined;
   const configDir = statSync(absDir).isDirectory() ? absDir : dirname(absDir);
   for (const name of ["bla.config.json", ".blarc.json", ".blarc", "package.json"]) {
     lstatUnlinkedPath(join(configDir, name));
   }
   const directLoaded = loadBlaConfig(configDir);
-  if (directLoaded.sourcePath !== null) return directLoaded.config;
+  if (directLoaded.sourcePath !== null) {
+    return { config: directLoaded.config, ignoredGateFlags: directLoaded.ignoredGateFlags };
+  }
   if ((BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(configDir))) {
     const parentLoaded = loadProjectConfigFor(dirname(configDir));
     if (parentLoaded !== undefined) return parentLoaded;
@@ -2250,7 +2296,8 @@ function hardenProjectCore(
   internal: { readonly buildOutputOnly?: boolean; readonly writtenOutputPaths?: Set<string> },
 ): HardenProjectReport {
   const absDir = resolve(rawOptions.directory ?? process.cwd());
-  const projectCfg = loadProjectConfigFor(absDir);
+  const loadedProjectConfig = loadProjectConfigFor(absDir);
+  const projectCfg = loadedProjectConfig?.config;
   const mergedExclude = mergedExcludeList(rawOptions, projectCfg);
   const resolvedSeed: string | number =
     rawOptions.seed !== undefined && String(rawOptions.seed).length > 0
@@ -2684,6 +2731,9 @@ function hardenProjectCore(
       : {}),
     ...(browserClassification.htmlScanTruncated
       ? { browserBundleHtmlScanTruncated: true as const }
+      : {}),
+    ...(loadedProjectConfig !== undefined && loadedProjectConfig.ignoredGateFlags.length > 0
+      ? { ignoredConfigGateFlags: loadedProjectConfig.ignoredGateFlags }
       : {}),
     ...(discovery.readErrors.length > 0
       ? { discoveryReadErrors: discovery.readErrors }
