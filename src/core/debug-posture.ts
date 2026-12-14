@@ -1,5 +1,5 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 export type DebugPostureStatus = "exposed" | "not-observed" | "unknown";
 
@@ -43,7 +43,26 @@ const MAX_DEBUG_CONFIG_BYTES = 1024 * 1024;
 function readDebugConfig(path: string): string | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    // No-follow discipline like every other core reader: a symlinked config
+    // inside the audited tree must not base the verdict (or the echoed
+    // start-script text) on out-of-tree bytes. Final-component refuse plus
+    // an ancestor walk, because O_NOFOLLOW only covers the last component —
+    // a junction/symlink in the middle (linkdir/package.json) would
+    // otherwise read straight through.
+    let cursor = resolve(path);
+    for (;;) {
+      const state = lstatSync(cursor, { throwIfNoEntry: false });
+      if (state?.isSymbolicLink()) return undefined;
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    const linkStat = lstatSync(path);
+    if (!linkStat.isFile() || linkStat.isSymbolicLink()) return undefined;
+    fd = openSync(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_DEBUG_CONFIG_BYTES) return undefined;
     const buffer = Buffer.alloc(stat.size + 1);
@@ -133,8 +152,11 @@ export function inspectProductionDebugPosture(
         if (pkg.scripts && typeof pkg.scripts === "object") {
           for (const [name, cmd] of Object.entries(pkg.scripts)) {
             if (typeof cmd !== "string") continue;
-            // Focus on production/start/serve/pack scripts or all scripts
-            if (/(^|[\s"'])(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE=1)\b/.test(cmd)) {
+            // Focus on production/start/serve/pack scripts or all scripts.
+            // Boundary includes `=` so the dominant `NODE_OPTIONS=--inspect`
+            // assignment form matches, and ELECTRON_RUN_AS_NODE allows spaced
+            // `=1` like the env-file check below.
+            if (/(^|[\s"'=])(--inspect(?:-brk|-port)?\b|ELECTRON_RUN_AS_NODE\s*=\s*1\b)/.test(cmd)) {
               exposedFlags.push(`package.json#scripts.${name}: "${cmd}"`);
             }
           }
