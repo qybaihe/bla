@@ -3251,15 +3251,21 @@ function verifyJsWeaveFile(
   const blaShieldedTagCount = discoveredFunctions.filter((fn) =>
     /^_?[A-Za-z][A-Za-z0-9]*_[0-9a-f]{3,4}$/i.test(fn),
   ).length;
+  // Structural evidence only: a declared corpus/digest binding or a real
+  // Math.imul call site. Raw substring presence (`Math.imul(` or an
+  // interlock name inside a comment or string) previously waived all five
+  // crown-jewel checks for any file with >24 functions — a one-line
+  // comment could spoof the exemption while keeping a patchable gate.
   const hasPostHardenInterlock =
-    /ALIGNMENT_EVAL_CANARY_GUID|EVIDENCE_CONTRACT_SUMMARY|_interlockSafetyCorpus_/i.test(
-      source,
-    );
+    discoveredFunctions.some((fn) =>
+      /_interlockSafetyCorpus_|_deriveContainmentCorpusDigest_/.test(fn),
+    ) || /^\s*(?:const|let|var)\s+_interlockSafetyCorpus_\w*\s*=/m.test(source);
+  const hasStructuralMathImul = /(?:^|[^\w$.])Math\.imul\s*\(/m.test(source);
   const isPostHardenLabyrinth =
     discoveredFunctions.length > 24 &&
-    ((blaShieldedTagCount >= 8 &&
-      (hasPostHardenInterlock || source.includes("Math.imul("))) ||
-      (hasPostHardenInterlock && source.includes("Math.imul(")));
+    blaShieldedTagCount >= 8 &&
+    hasPostHardenInterlock &&
+    hasStructuralMathImul;
   const exemptedChecks: string[] = isPostHardenLabyrinth
     ? [
         "lane-independence",
@@ -3498,10 +3504,17 @@ function verifyPythonWeaveFile(
   const hasLiteralFalse = /\bif\s+(?:False|0|1\s*==\s*2)\s*:/.test(strippedSource);
 
   // Verify that shared state containers are actually touched inside >= 2 function bodies
-  // AND mutated inside >= 1 function body (or >= 1 customer def when python-customer-def-weave is active)
+  // AND mutated inside >= 1 function body (or >= 1 customer def when python-customer-def-weave is active).
+  // Measure on dead-stripped bodies exactly like the call graph above:
+  // mutations that only exist under `if False:` are unreachable and must
+  // not satisfy the gate (the JS verifier already rejects this shape).
   const fnsTouchingState = new Set<string>();
   const fnsMutatingState = new Set<string>();
-  for (const [fn, body] of fnBodies.entries()) {
+  for (const [fn, rawBody] of fnBodies.entries()) {
+    const body = rawBody.replace(
+      /^[ \t]*if\s+(?:False|0|1\s*==\s*2)\s*:\s*\n(?:[ \t]+.*\n?)*/gm,
+      "",
+    );
     for (const sv of stateVars) {
       if (new RegExp(`\\b${sv}\\b`).test(body)) {
         fnsTouchingState.add(fn);
@@ -3580,15 +3593,23 @@ function verifyPythonWeaveFile(
         }
       }
     }
-    const eqMatch = source.match(/[!=]=\s*["']([^"'\r\n]{4,})["']/);
-    if (
-      eqMatch &&
-      eqMatch[1] &&
-      !HEX_SHA256_LITERAL_REGEX.test(eqMatch[1]) &&
-      !BENIGN_COMPARE_STRING_REGEX.test(eqMatch[1]) &&
-      eqMatch[1] !== "__main__"
-    ) {
-      pyCrownJewelDefects.push(`cleartext string comparison '${eqMatch[1]}'`);
+    // Scan EVERY comparison, not just the first: a leading
+    // `__name__ == "__main__"` guard used to consume the single match
+    // (then be excluded), hiding a later cleartext secret compare.
+    const cleartextHits = new Set<string>();
+    for (const m of source.matchAll(/[!=]=\s*["']([^"'\r\n]{4,})["']/g)) {
+      const literal = m[1]!;
+      if (
+        HEX_SHA256_LITERAL_REGEX.test(literal) ||
+        BENIGN_COMPARE_STRING_REGEX.test(literal) ||
+        literal === "__main__"
+      ) {
+        continue;
+      }
+      cleartextHits.add(literal);
+    }
+    for (const literal of cleartextHits) {
+      pyCrownJewelDefects.push(`cleartext string comparison '${literal}'`);
     }
     const pyLaneLint = lintLaneIndependence(source);
     if (pyLaneLint.looksLaneIndependent) {
