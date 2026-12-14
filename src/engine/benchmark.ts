@@ -306,6 +306,21 @@ function runElectronAsarClipboardHarness(
 const BENCHMARK_SHOWCASE_SEED = "bla-benchmark-showcase-v1";
 
 /**
+ * Resolve the showcase WASM module's public ABI export by name. Deliberately
+ * has no "any function will do" fallback: decoy aliases share func indexes
+ * with the real export, so accepting the first function found would keep
+ * the case green through an ABI rename/drop regression.
+ */
+export function resolveBenchmarkWasmExport(
+  exportsTable: Record<string, unknown>,
+): ((a: number, b: number) => number) | undefined {
+  const candidate = exportsTable.computeDigest;
+  return typeof candidate === "function"
+    ? (candidate as (a: number, b: number) => number)
+    : undefined;
+}
+
+/**
  * Runs the Counter-REA Showcase Benchmark (`bla benchmark`), including BEAM/EVM/PCAP/PTX.
  *
  * `seed` overrides the fixed showcase seed; the default keeps the published
@@ -429,7 +444,18 @@ export async function runShowcaseBenchmark(
       const outWasmPath = join(tempDir, "crypto-core.shielded.wasm");
       const rawWasm = buildSampleWasmModule();
       writeFileSync(wasmPath, rawWasm);
-      const res = protectTarget({ inputPath: wasmPath, outputPath: outWasmPath, intensity: "bankrupt", seed });
+      // `computeDigest` is this module's public ABI: preserve it explicitly
+      // (the way real consumers do) instead of letting bankrupt rename it
+      // and then accepting any surviving function export as proof. A
+      // fallback to "some function exists" would stay green through a
+      // regression that drops the real ABI name.
+      const res = protectTarget({
+        inputPath: wasmPath,
+        outputPath: outWasmPath,
+        intensity: "bankrupt",
+        seed,
+        wasmPreserveExports: ["computeDigest"],
+      });
 
       const protWasmBytes = readFileSync(outWasmPath);
       const validWasm = WebAssembly.validate(protWasmBytes);
@@ -438,13 +464,8 @@ export async function runShowcaseBenchmark(
       const origInst = new WebAssembly.Instance(origMod);
       const protInst = new WebAssembly.Instance(protMod);
       const origFn = origInst.exports.computeDigest as (a: number, b: number) => number;
-      // Bankrupt renames non-preserved ABI by default (red-blue round-1); resolve
-      // the live export (decoy aliases share the same func index).
-      const protExportTable = protInst.exports as Record<string, unknown>;
-      const protFn = (
-        typeof protExportTable.computeDigest === "function"
-          ? protExportTable.computeDigest
-          : Object.values(protExportTable).find((v) => typeof v === "function")
+      const protFn = resolveBenchmarkWasmExport(
+        protInst.exports as Record<string, unknown>,
       ) as ((a: number, b: number) => number) | undefined;
       const functionalOk =
         validWasm &&
