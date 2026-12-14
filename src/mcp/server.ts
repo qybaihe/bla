@@ -3114,6 +3114,10 @@ export async function handleMcpRequest(
             ...(maxFiles !== undefined ? { maxFiles } : {}),
             ...(maxTotalBytes !== undefined ? { maxTotalBytes } : {}),
           });
+          // Mirror the CLI: `bla inspect-release` exits 2 unless the scan is
+          // complete. A partial scan must not read as clean to an agent that
+          // only checks isError.
+          if (payload.status !== "complete") refused = true;
         } else if (name === "bla_init") {
           const initDir =
             typeof args.directory === "string" && args.directory.trim().length > 0
