@@ -142,18 +142,34 @@ function summarizeSkipReason(reason: string): string {
  */
 function createSkipTracker(pluginName: string) {
   const skipped = new Map<string, string>();
+  const summaryText = (): string | null => {
+    if (skipped.size === 0) return null;
+    const reasons = [...new Set([...skipped.values()].map(summarizeSkipReason))].join(", ");
+    return (
+      `[bla-shield] ${pluginName}: ${skipped.size} chunk(s) shipped UNPROTECTED ` +
+      `(${reasons}, failBuildOnError is false): ${[...skipped.keys()].map(sanitizeTerminalText).join(", ")}. ` +
+      "Fix the reported reason or set failBuildOnError: true."
+    );
+  };
   return {
     note(fileName: string, reason = "transform failed"): void {
       if (!skipped.has(fileName)) skipped.set(fileName, reason);
     },
+    /** The one honest summary line, or null when nothing was skipped. */
+    summary(): string | null {
+      return summaryText();
+    },
+    /** Per-file entries for structured host diagnostics (esbuild results). */
+    entries(): ReadonlyArray<{ readonly fileName: string; readonly reason: string }> {
+      return [...skipped.entries()].map(([fileName, reason]) => ({ fileName, reason }));
+    },
     report(): void {
-      if (skipped.size === 0) return;
-      const reasons = [...new Set([...skipped.values()].map(summarizeSkipReason))].join(", ");
-      console.warn(
-        `[bla-shield] ${pluginName}: ${skipped.size} chunk(s) shipped UNPROTECTED ` +
-        `(${reasons}, failBuildOnError is false): ${[...skipped.keys()].map(sanitizeTerminalText).join(", ")}. ` +
-        "Fix the reported reason or set failBuildOnError: true."
-      );
+      const text = summaryText();
+      if (text === null) return;
+      console.warn(text);
+      skipped.clear();
+    },
+    clear(): void {
       skipped.clear();
     },
   };
@@ -260,7 +276,10 @@ export function blaRollupPlugin(options: BlaBundlerPluginOptions = {}) {
       };
     },
     generateBundle(
-      this: { emitFile(asset: { type: "asset"; fileName: string; source: string }): string },
+      this: {
+        emitFile(asset: { type: "asset"; fileName: string; source: string }): string;
+        warn?: (warning: string) => void;
+      },
       outputOptions: RollupOutputOptions = defaultOutput,
       bundle: RollupOutputBundle,
     ) {
@@ -293,7 +312,16 @@ export function blaRollupPlugin(options: BlaBundlerPluginOptions = {}) {
         }
       }
       outputs.delete(outputOptions);
-      skips.report();
+      // Host diagnostic channel first (Rollup/Vite `this.warn` renders in
+      // the tool's own warning stream), console summary as the fallback
+      // for structural doubles without a warn hook.
+      const summary = skips.summary();
+      if (summary !== null && typeof this.warn === "function") {
+        this.warn(summary);
+        skips.clear();
+      } else {
+        skips.report();
+      }
     },
   };
 }
@@ -462,9 +490,19 @@ export class BlaWebpackPlugin {
               else compilation.emitAsset?.(mapName, honeySource);
             }
           }
-          // Same honest build-end summary the Rollup plugin prints; webpack only
-          // exposes the asset stage to a structural plugin type.
-          skips.report();
+          // Same honest build-end summary the Rollup plugin prints, routed
+          // through webpack's own warning channel when available so CI
+          // diagnostic pipelines see unshielded chunks as warnings.
+          const summary = skips.summary();
+          if (summary !== null) {
+            const warnings = (compilation as { warnings?: unknown[] }).warnings;
+            if (Array.isArray(warnings)) {
+              warnings.push(summary);
+              skips.clear();
+            } else {
+              skips.report();
+            }
+          }
         },
       );
     });
@@ -492,13 +530,34 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
           namespace?: string;
         }) => Promise<{ contents: string; loader: JsLoaderType } | null>,
       ) => void;
-      onEnd?: (cb: () => void) => void;
+      onEnd?: (
+        cb: (result: {
+          warnings: Array<{
+            text: string;
+            location?: { file: string; lineText?: string } | null;
+          }>;
+        }) => void,
+      ) => void;
     }) {
       const skips = createSkipTracker("esbuild");
       // Real esbuild always provides onEnd; tolerate structural test doubles.
+      // Route the summary into the structured build result so esbuild's own
+      // diagnostics surface unshielded files instead of only console text.
       if (typeof build.onEnd === "function") {
-        build.onEnd(() => {
-          skips.report();
+        build.onEnd((result) => {
+          if (result && Array.isArray(result.warnings)) {
+            for (const entry of skips.entries()) {
+              result.warnings.push({
+                text:
+                  `[bla-shield] esbuild: skipped protection for ${sanitizeTerminalText(entry.fileName)}: ` +
+                  `${sanitizeTerminalText(summarizeSkipReason(entry.reason))} (failBuildOnError is false).`,
+                location: { file: entry.fileName },
+              });
+            }
+            skips.clear();
+          } else {
+            skips.report();
+          }
         });
       }
       // esbuild's Go regex engine does not implement all JavaScript flags or syntax.
