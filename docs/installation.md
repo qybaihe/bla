@@ -149,7 +149,10 @@ npx bla-agents uninstall
 If you are shipping a native binary compiled with `clang`, `gcc`, `rustc`, or `go build`, you can embed BLA's compile-time counters directly into `.rodata` before linking:
 
 ```bash
-npx bla-agents emit-headers ./include/shield --seed my-release-v1
+# -o/--output is required to write a file; without it the header is printed to stdout.
+npx bla-agents emit-headers --lang c -o ./include/shield/bla_shield.h --seed my-release-v1
+npx bla-agents emit-headers --lang rust -o ./include/shield/bla_shield.rs --seed my-release-v1
+npx bla-agents emit-headers --lang go -o ./include/shield/bla_shield.go --seed my-release-v1
 ```
 
 - **C / C++**: `#include "bla_shield.h"` and call `BLA_ANCHOR_SHIELD();` inside `main()`.
