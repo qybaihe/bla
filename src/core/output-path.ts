@@ -79,6 +79,30 @@ export function assertSafeOutDir(directory: string): void {
       throw new Error(`Refusing an output directory inside ${segment}: ${resolved}`);
     }
   }
+  // Lexical segments lie: an in-tree junction `link -> /elsewhere/.git`
+  // contains no forbidden segment lexically. Check the physical segments
+  // too, and refuse symlinked existing ancestors (the discipline
+  // assertSafeOutputPath already applies to file outputs), so a mirror
+  // root cannot be smuggled into a VCS or dependency tree via a link.
+  const physical = physicalPath(resolved);
+  for (const segment of physical.split(sep)) {
+    if (FORBIDDEN_OUTPUT_DIR_SEGMENTS.has(segment.toLowerCase())) {
+      throw new Error(`Refusing an output directory inside ${segment}: ${resolved}`);
+    }
+  }
+  for (let current = resolved; ; current = dirname(current)) {
+    const state = lstatSync(current, { throwIfNoEntry: false });
+    if (state?.isSymbolicLink()) {
+      const macSystemAlias = process.platform === "darwin" &&
+        ["/var", "/tmp", "/etc"].includes(current) &&
+        realpath(current) === `/private${current}`;
+      if (!macSystemAlias) {
+        throw new Error(`Refusing an output directory with a symlinked ancestor: ${current}`);
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+  }
   const state = lstatSync(resolved, { throwIfNoEntry: false });
   if (state && !state.isDirectory()) {
     throw new Error(`Refusing an output directory that is not a directory: ${resolved}`);

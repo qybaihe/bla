@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProtectionIntensity } from "./types.js";
+import { physicalPath } from "./output-path.js";
 
 export interface BlaProjectConfig {
   readonly $schema?: string;
@@ -177,6 +178,18 @@ export function validateBlaConfigShape(value: unknown, source: string): BlaProje
  * An explicit `--output` on the command line is operator intent, not repository
  * content, and is deliberately left unconstrained here.
  */
+/**
+ * Physical containment, companion to the lexical checks below: an in-tree
+ * junction/symlink (`escape -> /outside`) makes a destination read as
+ * lexically inside while it physically lands outside. Compare the
+ * realpath-resolved ancestor chains instead; `physicalPath` resolves the
+ * existing prefix and appends the not-yet-created suffix unchanged.
+ */
+function escapesProjectPhysically(root: string, target: string): boolean {
+  const rel = relative(physicalPath(root), physicalPath(target));
+  return isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+}
+
 function assertConfigOutputStaysInProject(
   config: BlaProjectConfig,
   configDir: string,
@@ -186,7 +199,13 @@ function assertConfigOutputStaysInProject(
   if (output === undefined) return;
   const root = resolve(configDir);
   const rel = relative(root, resolve(root, output));
-  if (rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
+  if (
+    rel === "" ||
+    isAbsolute(rel) ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    escapesProjectPhysically(root, resolve(root, output))
+  ) {
     throw new Error(
       `Invalid BLA config at ${source}: 'output' must stay inside ${root} (got '${output}'). ` +
         "Pass --output on the command line to write somewhere else.",
@@ -210,7 +229,12 @@ function assertConfigInputStaysInProject(
   if (input === undefined) return;
   const root = resolve(configDir);
   const rel = relative(root, resolve(root, input));
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
+  if (
+    isAbsolute(rel) ||
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    escapesProjectPhysically(root, resolve(root, input))
+  ) {
     throw new Error(
       `Invalid BLA config at ${source}: 'input' must stay inside ${root} (got '${input}'). ` +
         "Pass the target path on the command line to read somewhere else.",
