@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BLA_MCP_TOOLS } from "../src/mcp/server.js";
 
@@ -226,6 +229,30 @@ describe("MCP ↔ engine capability parity (agent-facing)", () => {
       for (const param of expected.params) {
         expect(props, `${expected.tool} missing param ${param}`).toContain(param);
       }
+    }
+  });
+
+  it("keeps headline tool/format counts equal to the registries", () => {
+    // Derived, never hard-coded: the next tool/format addition must either
+    // update every surface below or fail here instead of silently
+    // invalidating badges, manifests, and llms.txt.
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const read = (rel: string): string => readFileSync(join(root, rel), "utf8");
+    const toolCount = BLA_MCP_TOOLS.length;
+    const formatUnion = /export type ArtifactFormat =([^;]+);/.exec(read("src/core/types.ts"));
+    expect(formatUnion, "ArtifactFormat union not found").not.toBeNull();
+    const formatCount = (formatUnion![1]!.match(/"[a-z0-9-]+"/g) ?? []).length - 2; // directory + unknown
+
+    // Phrasing differs per surface; pin each surface's own headline form.
+    const surfaces: ReadonlyArray<readonly [string, string, string]> = [
+      ["README.md", `${toolCount}-Tool`, `${formatCount} format shields`],
+      ["website/llms.txt", `${toolCount} tools`, `${formatCount} software`],
+      ["website/site.webmanifest", `${toolCount} tools`, `${formatCount} software`],
+    ];
+    for (const [rel, toolNeedle, formatNeedle] of surfaces) {
+      const text = read(rel);
+      expect(text, `${rel} tool count`).toContain(toolNeedle);
+      expect(text, `${rel} format count`).toContain(formatNeedle);
     }
   });
 
