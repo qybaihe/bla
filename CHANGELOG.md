@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.9] — 2026-12-14
+
+Shared safe output-root admission for harden mirrors and apply staging across out-of-project paths, plus consistent empty-output-root fallback, integrating 1 verified community PR (thanks @DeryFerd; 410 test files / 2,375 tests passing).
+
+### Security
+- **Safe harden output-root and apply staging admission (#637):** `hardenProjectCore` and `hardenProject` (`apply: true`) route caller-supplied `outputDirectory` / `output_directory` roots through the shared `assertSafeOutDir` gate (`src/core/output-path.ts`) instead of checking only in-project relative segments or `basename(outputRoot)`, refusing filesystem roots, whole `.git` / `.hg` / `.svn` / `node_modules` path segments (case-insensitively), and existing non-directory targets even when the output lies outside the project.
+
+### Fixed
+- **Empty `outputDirectory` fallback parity:** `hardenProject` treats an empty or whitespace-only `outputDirectory` (`--output ""`) as unset — matching MCP `bla_harden`, `encryptStrings`, and `applyBindScope` — instead of resolving `""` to `process.cwd()`, skipping the output-root admission and input-directory equality guards, and writing the mirror or apply staging tree into the working directory.
+
 ## [3.10.8] — 2026-12-14
 
 Symlink-safe release tarball hashing with descriptor TOCTOU re-checks, truthful JVM decoy metrics, removal of the unimplemented CDP console-drain claim, exception-safe red-team probe temp-directory cleanup, and shared build-output ignore rules, integrating 5 verified community PRs (thanks @DeryFerd; 410 test files / 2,370 tests passing).
