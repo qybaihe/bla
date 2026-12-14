@@ -80,6 +80,14 @@ export interface JsShieldTransformResult {
   readonly ipcAmbiguitySitesInjected: number;
   readonly decoyRoutesInjected: number;
   readonly chaffPayloadsEmbedded: number;
+  /**
+   * Exact deception-suite total (`totalDeceptionNodesInjected`): every
+   * family's injected nodes, including the ones no narrower counter
+   * above maps (prompt-poison symbols, diff-noise blocks, crash signals,
+   * canary tokens, diagnostics, cognitive-armor triggers, hypothesis
+   * revision chains/sinks).
+   */
+  readonly deceptionNodesInjected: number;
   readonly shadowHeapSlotsChurned: number;
   readonly electronProtocolsProtected?: number;
   /**
@@ -4419,6 +4427,7 @@ export function transformJavaScriptWithBlaShield(
       deceptionSuite.architectureMirage.decoyRpcMethods.length,
     chaffPayloadsEmbedded:
       chaffPayloads.length + deceptionSuite.evidencePoison.lures.length,
+    deceptionNodesInjected: deceptionSuite.totalDeceptionNodesInjected,
     shadowHeapSlotsChurned: memoryDiffShield.mutableSlotsCount,
     electronProtocolsProtected,
     ...(renameSkippedBindings.length > 0
