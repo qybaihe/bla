@@ -1379,14 +1379,23 @@ function auditTargetUncached(
         const validIl2cppMagic =
           rawBytes.length >= 256 && rawBytes.readUInt32LE(0) === 0xfab11baf;
         const textLatin1 = rawBytes.toString("latin1");
-        const tarpitLiterals = textLatin1.match(/Enclave\.Ring0\.Tarpit_\d+_[0-9a-f]{8}:/g);
+        const tarpitLiterals = textLatin1.match(/Enclave\.Ring0\.Tarpit_(\d+)_[0-9a-f]{8}:/g);
         const literalCount = tarpitLiterals ? tarpitLiterals.length : 0;
-        // Structural recognition (anti static de-blinding): count the tarpit
-        // literals the shield plants rather than matching the old fixed
-        // `[BLA-IL2CPP-SHIELD]` trailer marker, which a stripper could key on.
-        // Pre-existing artifacts still classify because they carry the same
-        // literals.
-        isProtected = validIl2cppMagic && literalCount >= 16;
+        // Composition floor, not a literal count: the shield plants serial
+        // tarpit literals from index 0 at every intensity (32 at stealth,
+        // the minimum). Require that run — a handful of planted lookalike
+        // strings anywhere in the file does not qualify, and the trailer's
+        // own framing is not trusted either (it is just bytes at EOF).
+        let serialRun = 0;
+        if (tarpitLiterals) {
+          const seen = new Set<number>();
+          for (const lit of tarpitLiterals) {
+            const m = /Enclave\.Ring0\.Tarpit_(\d+)_/.exec(lit);
+            if (m) seen.add(Number(m[1]));
+          }
+          while (seen.has(serialRun)) serialRun++;
+        }
+        isProtected = validIl2cppMagic && serialRun >= 32;
         measuredDecoys = isProtected ? literalCount : 0;
       }
       exposedItems.push({
@@ -1422,12 +1431,24 @@ function auditTargetUncached(
       if (manifestEntry) {
         try {
           const parsed = JSON.parse(manifestEntry.data.toString("utf8")) as Record<string, unknown>;
+          // Composition, not presence: a manifest named like the shield's
+          // with a string `schema` field is a self-assertion any zip can
+          // plant. Require the exact shape protectZipOrApkBuffer writes
+          // (schema id, protected flag, delegation, and the three payload
+          // collections it always emits).
           validManifest =
             typeof parsed === "object" &&
             parsed !== null &&
-            (typeof parsed.enclaveTopology === "string" ||
-              typeof parsed.schema === "string" ||
-              Array.isArray(parsed.chaffNotices));
+            parsed.schema === "bla-archive-enclave-shield/v1" &&
+            parsed.protected === true &&
+            parsed.enclave_delegation === "hardware_tee_ring0" &&
+            Array.isArray(parsed.manifests) &&
+            parsed.manifests.length > 0 &&
+            Array.isArray(parsed.canaryTokens) &&
+            parsed.canaryTokens.length > 0 &&
+            Array.isArray(parsed.diagnostics) &&
+            parsed.diagnostics.length > 0 &&
+            typeof parsed.membersHardened === "number";
         } catch {
           validManifest = false;
         }
@@ -1587,13 +1608,34 @@ function auditTargetUncached(
         rawBytes.length >= 64 && rawBytes[0] === 0x4d && rawBytes[1] === 0x5a;
       const text = rawBytes.toString("latin1");
       const pinvokeMatches = text.match(
-        /enclave_pinvoke_unseal_ring0_slot_[0-9a-f]+_\d+/g,
+        /enclave_pinvoke_unseal_ring0_slot_([0-9a-f]+)_(\d+)/g,
       );
       const pinvokeCount = pinvokeMatches ? pinvokeMatches.length : 0;
+      // Composition, not presence: the shield appends one tag's sixteen
+      // slots in order, then `charge:<n>`, then the budget line. Sixteen
+      // same-tag sequential slots followed by that exact two-line tail is
+      // the shape a real run writes; scattered pinvoke-looking strings an
+      // unprotected binary happens to contain do not qualify.
+      let pinvokeComposition = false;
+      if (pinvokeMatches && pinvokeMatches.length >= 16) {
+        const first = /enclave_pinvoke_unseal_ring0_slot_([0-9a-f]+)_0$/.exec(pinvokeMatches[0]!);
+        if (first) {
+          const tag = first[1]!;
+          const sequential = pinvokeMatches
+            .slice(0, 16)
+            .every((m, i) => m === `enclave_pinvoke_unseal_ring0_slot_${tag}_${i}`);
+          const tailAt = text.indexOf(pinvokeMatches[15]!);
+          const afterTail = tailAt >= 0 ? text.slice(tailAt + pinvokeMatches[15]!.length) : "";
+          pinvokeComposition =
+            sequential &&
+            /\0charge:\d+\0maxRepresentationBytes:67108864\0/.test(afterTail);
+        }
+      }
       const isProtected =
         hasMzHeader &&
         text.includes(`maxRepresentationBytes:`) &&
-        pinvokeCount >= 8;
+        pinvokeCount >= 8 &&
+        pinvokeComposition;
       const dotnetLimits: string[] = [];
       if (isProtected) {
         dotnetLimits.push("managed-pinvoke-import");

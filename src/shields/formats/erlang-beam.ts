@@ -172,14 +172,23 @@ export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
   const parsed = parseBeamChunks(bytes);
   const exactFraming = parsed.valid && 8 + parsed.formSize === bytes.length;
   const marker = Buffer.from("[BLA-BEAM-SHIELD]", "utf8");
+  const markerAtom = "[BLA-BEAM-SHIELD]";
   let atomCount = 0;
   let validAtoms = true;
   let decoyChunkCount = 0;
+  // Composition, not presence: the shield plants the marker as an append
+  // to a *decoded atom table* (preserving original atom indices) and as
+  // payload text in the Bla* decoy chunks. Marker-coloured bytes in chunk
+  // payloads alone — trivially planted by any container — do not qualify;
+  // require a valid atom table that actually carries the marker atom.
+  let hasDecodedMarkerAtom = false;
   for (const chunk of parsed.chunks) {
     if (chunk.name === "AtU8" || chunk.name === "Atom") {
       const table = decodeAtomTable(chunk);
-      if (table) atomCount = table.names.length;
-      else validAtoms = false;
+      if (table) {
+        atomCount = table.names.length;
+        if (table.names.includes(markerAtom)) hasDecodedMarkerAtom = true;
+      } else validAtoms = false;
     }
     if (chunk.payload.includes(marker)) {
       decoyChunkCount += 1;
@@ -191,7 +200,8 @@ export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
     chunkCount: parsed.chunks.length,
     chunkNames: parsed.chunks.map((c) => c.name),
     atomCount,
-    blaProtected: exactFraming && validAtoms && decoyChunkCount >= 4,
+    blaProtected:
+      exactFraming && validAtoms && hasDecodedMarkerAtom && decoyChunkCount >= 4,
   };
 }
 
