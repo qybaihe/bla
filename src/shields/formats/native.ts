@@ -1644,7 +1644,7 @@ export function validatePeLayoutAfterProtection(
       section.virtualAddress + section.virtualSize,
       after.sectionAlignment,
     );
-    if (!Number.isSafeInteger(virtualEnd)) {
+    if (!Number.isSafeInteger(virtualEnd) || virtualEnd > 0xffffffff) {
       throw new InvalidNativeBinaryError("PE section virtual range overflows during protection");
     }
     if (virtualEnd > required) required = virtualEnd;
@@ -1868,6 +1868,13 @@ function injectMappedWindowsPeDecoySection(
     }
     const vSpan = Math.max(virtualSize, sizeOfRawData);
     const vEnd = alignUpU32(virtualAddress + vSpan, sectionAlignment);
+    // u32 overflow guard (mirrors the ELF64 BigInt bound): past 2^32 the
+    // aligned end no longer fits VirtualAddress/SizeOfImage, and writing
+    // it back would throw ERR_OUT_OF_RANGE or wrap the new section onto
+    // existing ones. Decline the injection instead.
+    if (!Number.isSafeInteger(vEnd) || vEnd > 0xffffffff) {
+      return { buffer: working, sectionAdded: false, slackPlanted: false };
+    }
     if (vEnd > maxVirtualEnd) {
       maxVirtualEnd = vEnd;
     }
@@ -1922,6 +1929,9 @@ function injectMappedWindowsPeDecoySection(
     maxVirtualEnd + Math.max(pePayload.length, rawSize),
     sectionAlignment,
   );
+  if (!Number.isSafeInteger(newSizeOfImage) || newSizeOfImage > 0xffffffff) {
+    return { buffer: working, sectionAdded: false, slackPlanted: false };
+  }
   out.writeUInt32LE(newSizeOfImage, optOff + 56);
   out.writeUInt32LE(0, optOff + 64); // CheckSum = 0
 
