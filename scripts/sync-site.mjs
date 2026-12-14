@@ -56,6 +56,28 @@ export function syncSite(options = {}) {
         !fs.lstatSync(source).isSymbolicLink(),
     });
 
+    // Prune deletions: cpSync only overlays, so a page removed from
+    // website/ would stay published forever. Delete tracked clone files
+    // (everything except .git) that no longer exist in websiteDir, so the
+    // staged `git add -A` below records the removal.
+    const pruneCloneDeletions = (cloneDir, sourceDir) => {
+      for (const entry of fs.readdirSync(cloneDir, { withFileTypes: true })) {
+        if (entry.name === ".git") continue;
+        const clonePath = path.join(cloneDir, entry.name);
+        const sourcePath = path.join(sourceDir, entry.name);
+        if (entry.isDirectory()) {
+          pruneCloneDeletions(clonePath, sourcePath);
+          const sourceIsDir = fs.existsSync(sourcePath) && fs.statSync(sourcePath).isDirectory();
+          if (!sourceIsDir && fs.readdirSync(clonePath).length === 0) {
+            fs.rmdirSync(clonePath);
+          }
+        } else if (entry.isFile() && !fs.existsSync(sourcePath)) {
+          fs.rmSync(clonePath);
+        }
+      }
+    };
+    pruneCloneDeletions(tmpDir, websiteDir);
+
     // Stage in the throwaway clone before checking status so Git applies
     // line-ending normalization (e.g. core.autocrlf=true on Windows) and
     // `git status --porcelain` matches what `git commit` will actually commit.
