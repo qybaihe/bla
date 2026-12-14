@@ -177,7 +177,11 @@ export class ReferenceTenantAuthorizationService {
       revoked: false,
     };
     this.sessions.set(sessionId, record);
-    return record;
+    // Hand out a copy: the stored record drives handleRequest's role /
+    // revocation / expiry decisions, so returning itunder aliasing would let
+    // any holder mutate those fields (e.g. role -> "admin") on the live
+    // session. Mirrors seedDocument's copy-in discipline.
+    return { ...record };
   }
 
   public revokeSession(sessionId: string): boolean {
