@@ -3870,6 +3870,23 @@ export function transformJavaScriptWithBlaShield(
         try {
           renameBindingAtSites(binding, name, fresh, injectedRenameSites);
           generatedNames.add(fresh);
+          // The binding rename does not touch string contents, but some
+          // injected families embed their own name as a data value (the
+          // prompt-poison `symbol: "$…"` field). Leaving the raw name in
+          // the string keeps the fingerprint greppable even after the
+          // binding is scrubbed, so rewrite exact-value literals too.
+          progPath.traverse({
+            StringLiteral(strPath) {
+              if (strPath.node.value === name) {
+                strPath.node.value = fresh;
+                strPath.node.extra = {
+                  ...(strPath.node.extra ?? {}),
+                  rawValue: fresh,
+                  raw: JSON.stringify(fresh),
+                };
+              }
+            },
+          });
         } catch {
           /* keep original if scope refuses; name it for the report */
           renameSkippedBindings.push(name);
