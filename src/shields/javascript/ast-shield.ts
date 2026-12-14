@@ -1641,10 +1641,13 @@ const JSX_PRAGMA_COMMENT_RE = /@jsx(?:Frag|ImportSource|Runtime)?\b/;
  * scrambled `@ts-expect-error` turns the suppressed type error back on, a lost
  * `eslint-disable` changes lint results, `istanbul`/`c8`/`v8 ignore` changes
  * coverage, and `#__PURE__` or a webpack magic comment changes what a bundler
- * drops. They carry no business logic, so keep them verbatim.
+ * drops. They carry no business logic, so keep them verbatim. Also preserved:
+ * `prettier-ignore` (formatter protection), ESLint `global`/`exported`
+ * definitions (scrambling undeclares the globals), `deno-lint-ignore`, and
+ * JSDoc `@type` annotations read by checkJs.
  */
 const TOOLING_DIRECTIVE_COMMENT_RE =
-  /@ts-(?:expect-error|ignore|nocheck|check)\b|eslint-(?:disable|enable)(?:-next-line|-line)?\b|\b(?:istanbul|c8|v8) ignore\b|#?__PURE__|@vite-ignore\b|webpack(?:ChunkName|Ignore|Prefetch|Preload|Mode)\b/i;
+  /@ts-(?:expect-error|ignore|nocheck|check)\b|eslint-(?:disable|enable)(?:-next-line|-line)?\b|\b(?:istanbul|c8|v8) ignore\b|#?__PURE__|@vite-ignore\b|webpack(?:ChunkName|Ignore|Prefetch|Preload|Mode)\b|prettier-ignore\b|deno-lint-ignore\b|\*\s*@type\b|^\*?\s*(?:global|exported)\b/i;
 
 function isLegalNoticeComment(comment: t.Comment): boolean {
   return (
