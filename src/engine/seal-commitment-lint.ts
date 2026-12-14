@@ -157,12 +157,22 @@ function looksLikeSealFileName(fileName: string): boolean {
   return false;
 }
 
+/** Suffixes that may follow a one-way algorithm name (`sha256:hex64`). */
+const ONE_WAY_SUFFIX = /^(?:hex|hex64|hex128|base64|b64)$/i;
+
 function declaredOneWay(algorithm: string | undefined): boolean {
   if (!algorithm) return false;
   const trimmed = algorithm.trim();
   if (ONE_WAY_ALGO.test(trimmed)) return true;
-  // Allow "sha256:" / "hmac-sha256:" prefixes on digest fields.
-  if (ONE_WAY_ALGO.test(trimmed.replace(/:.*$/, ""))) return true;
+  // Allow "sha256:" / "hmac-sha256:" prefixes on digest fields — but only
+  // with a known shaped suffix. `sha256:custom-reversible-arx` must not
+  // launder a reversible commitment behind a one-way prefix.
+  const colon = trimmed.indexOf(":");
+  if (colon > 0) {
+    const prefix = trimmed.slice(0, colon);
+    const suffix = trimmed.slice(colon + 1);
+    if (ONE_WAY_ALGO.test(prefix) && ONE_WAY_SUFFIX.test(suffix)) return true;
+  }
   return false;
 }
 
