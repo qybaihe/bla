@@ -35,6 +35,11 @@ jobs:
             # package.json) so CI proves the minimum supported Node rather than
             # whatever the floating `22` alias resolves to on the day it runs.
             node: "22.23.4"
+          - os: ubuntu-latest
+            # Engines promises `>=24.0.0` with no upper bound, so prove the
+            // current LTS trajectory too (the readonly-package workflow
+            // already runs a Node 26 leg).
+            node: 26
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
