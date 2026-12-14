@@ -61,6 +61,49 @@ function walkFiles(root, exts, out = []) {
   return out;
 }
 
+/**
+ * Blank out comments and string/template literals (offsets preserved) so a
+ * constant mentioned only in prose (`// OLD_MAX = 64`) can never satisfy —
+ * or break — a value assertion. Regex literals are not specially handled:
+ * a `//`-style sequence inside one could theoretically blank real code,
+ * but assignment lines for numeric limits do not contain regexes.
+ */
+function stripCommentsAndStrings(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1] ?? "";
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") { out += " "; i++; }
+    } else if (ch === "/" && next === "*") {
+      out += "  "; i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        out += text[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < text.length) { out += "  "; i += 2; }
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += " "; i++;
+      while (i < text.length && text[i] !== quote) {
+        if (text[i] === "\\") { out += "  "; i += 2; continue; }
+        out += text[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < text.length) { out += " "; i++; }
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+function readStripped(file) {
+  return stripCommentsAndStrings(readFileSync(file, "utf8"));
+}
+
 function findAssignments(files, name) {
   const hits = [];
   // Match: export const NAME = … / const NAME = … / NAME = … (Python)
@@ -71,7 +114,7 @@ function findAssignments(files, name) {
   for (const file of files) {
     let text;
     try {
-      text = readFileSync(file, "utf8");
+      text = readStripped(file);
     } catch {
       continue;
     }
@@ -84,9 +127,12 @@ function findAssignments(files, name) {
         file: file.slice(REA_ROOT.length + 1),
         expr: m[1].trim(),
         isTest,
+        exported: /^export\s+(?:const|let|var)\s+/.test(m[0]),
       });
     }
   }
+  // Prefer production declarations (exported first) over incidental hits.
+  hits.sort((a, b) => Number(b.exported) - Number(a.exported));
   return hits;
 }
 
@@ -150,26 +196,26 @@ const NUMERIC_EXPECTATIONS = [
   // JS semantic limits moved to JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS object — see OBJECT_PROP section.
   // WASM representation budget renamed.
   { name: "WASM_INTERFACE_REPRESENTATION_BYTES", altNames: ["DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES"], expected: 32 * 1024 * 1024 },
-  { name: "MODEL_JSON_NESTING", expected: 32 },
-  { name: "MODEL_METADATA_NESTING", expected: 32 },
+  { name: "MODEL_JSON_NESTING", expected: 32, identityKey: "MODEL_MAX_JSON_NESTING" },
+  { name: "MODEL_METADATA_NESTING", expected: 32, identityKey: "MODEL_MAX_METADATA_NESTING" },
   // Frida capture MAX_JSON_DEPTH / MAX_MESSAGE_TEXT_BYTES are schema defaults now —
   // see SCHEMA_DEFAULT_EXPECTATIONS. (REA's global MAX_JSON_DEPTH in jsonValue.ts is
   // a different, larger bound: the ceiling a caller may raise the capture depth to.)
   { name: "DEFAULT_ASAR_MAX_HEADER_BYTES", expected: 16 * 1024 * 1024 },
   { name: "DEFAULT_REGEX_MATCHING_DEADLINE_MS", expected: 5_000 },
   // Native call capture limits moved to NATIVE_CALL_CAPTURE_DEFAULTS — see OBJECT_PROP section.
-  { name: "MAX_COMMAND_OUTPUT_RECORDS", expected: 16_384, fileHint: "GdbSessionManager" },
-  { name: "MAX_COMMAND_FRAMES", expected: 4096, fileHint: "RizinDebugSessionManager" },
-  { name: "STEP_DIFFERENCE_LIMIT", expected: 20 },
+  { name: "MAX_COMMAND_OUTPUT_RECORDS", expected: 16_384, fileHint: "GdbSessionManager", identityKey: "GDB_MAX_COMMAND_OUTPUT_RECORDS" },
+  { name: "MAX_COMMAND_FRAMES", expected: 4096, fileHint: "RizinDebugSessionManager", identityKey: "RIZIN_MAX_COMMAND_FRAMES" },
+  { name: "STEP_DIFFERENCE_LIMIT", expected: 20, identityKey: "ENVIRONMENT_COMPARE_STEP_DIFF_LIMIT" },
   // Rust hash limit renamed.
-  { name: "MAX_RUSTC_HASHES", altNames: ["DEFAULT_RUSTC_HASH_LIMIT"], expected: 64 },
-  { name: "MAX_SNAPSHOT_HASH_CANDIDATES", expected: 64 },
+  { name: "MAX_RUSTC_HASHES", altNames: ["DEFAULT_RUSTC_HASH_LIMIT"], expected: 64, identityKey: "RUST_MAX_COMMIT_HASHES" },
+  { name: "MAX_SNAPSHOT_HASH_CANDIDATES", expected: 64, identityKey: "DART_MAX_SNAPSHOT_HASH_CANDIDATES" },
   { name: "PYTHON_PYC_CONST_PREVIEW_LIMIT", expected: 80 },
   // Go limits moved to GO_ANALYSIS_BUDGET_DEFAULTS — see OBJECT_PROP section.
   // Flutter pool limits moved to DART_POOL_DEFAULTS — see OBJECT_PROP section.
-  { name: "MAX_INSPECT_ERLANG_BEAM_CHUNKS", expected: 256 },
-  { name: "MAX_INSPECT_ERLANG_BEAM_ATOMS", expected: 65_536 },
-  { name: "TSHARK_JSON_MAX_BYTES", expected: 8 * 1024 * 1024 },
+  { name: "MAX_INSPECT_ERLANG_BEAM_CHUNKS", expected: 256, identityKey: "BEAM_MAX_CHUNKS" },
+  { name: "MAX_INSPECT_ERLANG_BEAM_ATOMS", expected: 65_536, identityKey: "BEAM_MAX_ATOMS" },
+  { name: "TSHARK_JSON_MAX_BYTES", expected: 8 * 1024 * 1024, identityKey: "PCAP_TSHARK_JSON_MAX_BYTES" },
   { name: "GPU_REPORT_BYTES", expected: 16 * 1024 * 1024 },
   { name: "GPU_OBJECT_BYTES", expected: 128 * 1024 * 1024 },
   { name: "MAX_FIRMWARE_STAGING_BYTES", expected: 512 * 1024 * 1024 },
@@ -178,12 +224,12 @@ const NUMERIC_EXPECTATIONS = [
   { name: "MAX_NATIVE_EXPORT_ROWS", expected: 262_144 },
   // Bun standalone module graph reader (REA #6998).
   // REA #8154 — external DEX invoke inventories (ReaJadxBridge.java)
-  { name: "MAX_XREF_TEXT_BYTES", expected: 8 * 1024 * 1024 - 1024 },
+  { name: "MAX_XREF_TEXT_BYTES", expected: 8 * 1024 * 1024 - 1024, identityKey: "ANDROID_XREF_TEXT_BYTES" },
   { name: "BUN_RECORD_BYTES_1_3_3", expected: 36 },
   { name: "BUN_RECORD_BYTES_1_3_9", expected: 52 },
   // Bun/Deno path limits renamed.
-  { name: "MAX_LOGICAL_PATH_PARTS", altNames: ["MAX_DENO_LOGICAL_PATH_PARTS"], expected: 256 },
-  { name: "MAX_LOGICAL_PATH_NODES", altNames: ["MAX_DENO_LOGICAL_PATH_NODES"], expected: 250_000 },
+  { name: "MAX_LOGICAL_PATH_PARTS", altNames: ["MAX_DENO_LOGICAL_PATH_PARTS"], expected: 256, identityKey: "BUN_MAX_LOGICAL_PATH_PARTS" },
+  { name: "MAX_LOGICAL_PATH_NODES", altNames: ["MAX_DENO_LOGICAL_PATH_NODES"], expected: 250_000, identityKey: "BUN_MAX_LOGICAL_PATH_NODES" },
   // UF2 firmware container (REA #8230)
   { name: "UF2_BLOCK_BYTES", expected: 512 },
   { name: "UF2_MAX_REGIONS", expected: 65_536 },
@@ -227,6 +273,7 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "trace_frames",
     expected: 65_536,
     label: "MAX_TRACE_FRAMES",
+    identityKey: "LLDB_MAX_TRACE_FRAMES",
   },
   {
     objectName: "NATIVE_CALL_CAPTURE_DEFAULTS",
@@ -239,6 +286,7 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "trace_bytes",
     expected: 8 * 1024 * 1024,
     label: "MAX_TRACE_BYTES",
+    identityKey: "LLDB_MAX_TRACE_BYTES",
   },
   // Go analysis budget defaults (renamed from standalone MAX_BUILD_INFO_BYTES etc.).
   {
@@ -246,12 +294,14 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "max_build_info_bytes",
     expected: 1_048_576,
     label: "MAX_BUILD_INFO_BYTES",
+    identityKey: "GO_MAX_BUILD_INFO_BYTES",
   },
   {
     objectName: "GO_ANALYSIS_BUDGET_DEFAULTS",
     propName: "max_header_search_bytes",
     expected: 256 * 1024 * 1024,
     label: "MAX_HEADER_SEARCH_BYTES",
+    identityKey: "GO_MAX_HEADER_SEARCH_BYTES",
   },
   // Dart / Flutter pool defaults (renamed from standalone MAX_POOL_* constants).
   {
@@ -259,12 +309,14 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "uri_limit",
     expected: 500,
     label: "MAX_POOL_URIS",
+    identityKey: "DART_MAX_POOL_URIS",
   },
   {
     objectName: "DART_POOL_DEFAULTS",
     propName: "token_limit",
     expected: 2_000,
     label: "MAX_POOL_TOKENS",
+    identityKey: "DART_MAX_POOL_TOKENS",
   },
   // Bun standalone reader limits (renamed from standalone MAX_BUN_* constants).
   {
@@ -272,12 +324,14 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "module_count",
     expected: 100_000,
     label: "MAX_BUN_MODULE_COUNT",
+    identityKey: "BUN_MAX_MODULE_COUNT",
   },
   {
     objectName: "DEFAULT_BUN_READER_LIMITS",
     propName: "representation_bytes",
     expected: 256 * 1024 * 1024,
     label: "MAX_BUN_RETAINED_BYTES",
+    identityKey: "BUN_MAX_RETAINED_BYTES",
   },
   // EVM limits renamed from EVM_INTERFACE_LIMITS to EVM_PRODUCER_LIMIT_DEFAULTS.
   {
@@ -285,24 +339,28 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "input_bytes",
     expected: 4 * 1024 * 1024,
     label: "EVM_INTERFACE_LIMITS.inputBytes",
+    identityKey: "EVM_INPUT_BYTES",
   },
   {
     objectName: "EVM_PRODUCER_LIMIT_DEFAULTS",
     propName: "output_bytes",
     expected: 16 * 1024 * 1024,
     label: "EVM_INTERFACE_LIMITS.outputBytes",
+    identityKey: "EVM_OUTPUT_BYTES",
   },
   {
     objectName: "EVM_PRODUCER_LIMIT_DEFAULTS",
     propName: "diagnostic_bytes",
     expected: 1 * 1024 * 1024,
     label: "EVM_INTERFACE_LIMITS.diagnosticBytes",
+    identityKey: "EVM_DIAGNOSTIC_BYTES",
   },
   {
     objectName: "WEB_RUNTIME_LIMITS",
     propName: "sourceBytes",
     expected: 32 * 1024 * 1024,
     label: "WEB_RUNTIME_LIMITS.sourceBytes",
+    identityKey: "WEB_RUNTIME_SOURCE_BYTES",
   },
   {
     objectName: "WEB_RUNTIME_LIMITS",
@@ -315,114 +373,133 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "indexBytes",
     expected: 128 * 1024 * 1024,
     label: "PROGUARD_MAPPING_LIMITS.indexBytes",
+    identityKey: "PROGUARD_MAPPING_INDEX_BYTES",
   },
   {
     objectName: "PROGUARD_MAPPING_LIMITS",
     propName: "projectionBytes",
     expected: 8 * 1024 * 1024,
     label: "PROGUARD_MAPPING_LIMITS.projectionBytes",
+    identityKey: "PROGUARD_MAPPING_PROJECTION_BYTES",
   },
   {
     objectName: "PROGUARD_MAPPING_LIMITS",
     propName: "malformedSamples",
     expected: 16,
     label: "PROGUARD_MAPPING_LIMITS.malformedSamples",
+    identityKey: "PROGUARD_MAPPING_MALFORMED_SAMPLES",
   },
   {
     objectName: "PROGUARD_MAPPING_LIMITS",
     propName: "candidates",
     expected: 8,
     label: "PROGUARD_MAPPING_LIMITS.candidates",
+    identityKey: "PROGUARD_MAPPING_CANDIDATES",
   },
   {
     objectName: "ANDROID_MAPPING_LIMITS",
     propName: "fileBytes",
     expected: 64 * 1024 * 1024,
     label: "ANDROID_MAPPING_LIMITS.fileBytes",
+    identityKey: "ANDROID_MAPPING_FILE_BYTES",
   },
   {
     objectName: "ANDROID_JNI_LIBRARY_LIMITS",
     propName: "libraryBytes",
     expected: 64 * 1024 * 1024,
     label: "ANDROID_JNI_LIBRARY_LIMITS.libraryBytes",
+    identityKey: "ANDROID_JNI_LIBRARY_BYTES",
   },
   {
     objectName: "ANDROID_JNI_LIBRARY_LIMITS",
     propName: "totalBytes",
     expected: 256 * 1024 * 1024,
     label: "ANDROID_JNI_LIBRARY_LIMITS.totalBytes",
+    identityKey: "ANDROID_JNI_TOTAL_BYTES",
   },
   {
     objectName: "ANDROID_JNI_LIBRARY_LIMITS",
     propName: "factsBytes",
     expected: 16 * 1024 * 1024,
     label: "ANDROID_JNI_LIBRARY_LIMITS.factsBytes",
+    identityKey: "ANDROID_JNI_FACTS_BYTES",
   },
   {
     objectName: "ANDROID_JNI_LIBRARY_LIMITS",
     propName: "entries",
     expected: 100_000,
     label: "ANDROID_JNI_LIBRARY_LIMITS.entries",
+    identityKey: "ANDROID_JNI_LIBRARY_ENTRIES",
   },
   {
     objectName: "ANDROID_JNI_LIBRARY_LIMITS",
     propName: "libraries",
     expected: 2048,
     label: "ANDROID_JNI_LIBRARY_LIMITS.libraries",
+    identityKey: "ANDROID_JNI_LIBRARIES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "components",
     expected: 512,
     label: "ANDROID_MANIFEST_LIMITS.components",
+    identityKey: "ANDROID_MANIFEST_COMPONENTS",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "intentFilters",
     expected: 32,
     label: "ANDROID_MANIFEST_LIMITS.intentFilters",
+    identityKey: "ANDROID_MANIFEST_INTENT_FILTERS",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "intentValues",
     expected: 64,
     label: "ANDROID_MANIFEST_LIMITS.intentValues",
+    identityKey: "ANDROID_MANIFEST_INTENT_VALUES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "authorities",
     expected: 64,
     label: "ANDROID_MANIFEST_LIMITS.authorities",
+    identityKey: "ANDROID_MANIFEST_AUTHORITIES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "resolvedNameBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.resolvedNameBytes",
+    identityKey: "ANDROID_MANIFEST_RESOLVED_NAME_BYTES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "authorityBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.authorityBytes",
+    identityKey: "ANDROID_MANIFEST_AUTHORITY_BYTES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "permissionBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.permissionBytes",
+    identityKey: "ANDROID_MANIFEST_PERMISSION_BYTES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "processBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.processBytes",
+    identityKey: "ANDROID_MANIFEST_PROCESS_BYTES",
   },
   {
     objectName: "ANDROID_MANIFEST_LIMITS",
     propName: "detailBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.detailBytes",
+    identityKey: "ANDROID_MANIFEST_DETAIL_BYTES",
   },
 ];
 
@@ -524,6 +601,40 @@ function main() {
 
   const rows = [];
   let failures = 0;
+
+  // Cross-check the duplicated expectation tables against the shipped
+  // limits in src/identity.ts — the numbers shields actually size payloads
+  // from. Before this, editing only identity.ts left verify:rea green
+  // while shipped limits silently desynced (and the failure footer told
+  // maintainers to update a file the harness never read).
+  const identityText = readFileSync(join(BLA_ROOT, "src", "identity.ts"), "utf8");
+  const identityValue = (key) => {
+    const m = new RegExp(String.raw`^\s*${key}:\s*([^,\n]+)`, "m").exec(identityText);
+    if (!m) return undefined;
+    try {
+      return evalNumericExpr(m[1].trim());
+    } catch {
+      return undefined;
+    }
+  };
+  const IDENTITY_OVERLAP = [
+    // [harness expectation source, identity key]
+    ...NUMERIC_EXPECTATIONS.map((s) => [s, s.identityKey ?? s.name]),
+    ...OBJECT_PROP_EXPECTATIONS.map((s) => [s, s.identityKey ?? s.label]),
+  ];
+  for (const [spec, identityKey] of IDENTITY_OVERLAP) {
+    if (typeof identityKey !== "string") continue;
+    const shipped = identityValue(identityKey);
+    if (shipped === undefined) continue;
+    if (shipped !== spec.expected) {
+      rows.push({
+        status: "FAIL",
+        label: `identity:${identityKey}`,
+        detail: `harness expects ${spec.expected} but REA_INTERNAL_LIMITS ships ${shipped} — update one of them`,
+      });
+      failures++;
+    }
+  }
 
   for (const spec of NUMERIC_EXPECTATIONS) {
     let hits = findAssignments(files, spec.name).filter((h) => !h.isTest);
