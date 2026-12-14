@@ -565,9 +565,10 @@ export async function probePcap(rea, bytes, phase) {
     );
   }
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-pcap-"));
-  const path = join(dir, `${phase}.pcap`);
-  writeFileSync(path, bytes);
-  const runTshark = (args) =>
+  try {
+    const path = join(dir, `${phase}.pcap`);
+    writeFileSync(path, bytes);
+    const runTshark = (args) =>
     spawnSync(
       tshark.bin,
       [
@@ -613,7 +614,6 @@ export async function probePcap(rea, bytes, phase) {
     : "";
   if (stderrHead) base.metrics.stderrHead = stderrHead;
   if (fieldPass.error || dnsPass.error) {
-    rmSync(dir, { recursive: true, force: true });
     return harnessErrorOutcome(base, fieldPass.error ?? dnsPass.error);
   }
   if (fieldPass.status !== 0) {
@@ -622,7 +622,6 @@ export async function probePcap(rea, bytes, phase) {
       base,
       new Error(`tshark exited ${fieldPass.status}: ${stderrHead}`),
     );
-    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   if (fieldBytes > cap) {
@@ -633,7 +632,6 @@ export async function probePcap(rea, bytes, phase) {
     base.status = "budget_rejected";
     base.redactionOrAmbiguity =
       "REA's tshark field pass exceeds its fixed output allowance; inspect_pcap_capture fails";
-    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   // As REA does: parse the field pass (a failure here fails the analysis),
@@ -652,7 +650,6 @@ export async function probePcap(rea, bytes, phase) {
         : null,
     );
     if (base.budgetHit) base.status = "budget_rejected";
-    rmSync(dir, { recursive: true, force: true });
     return base;
   }
   let dnsLimitation = null;
@@ -680,81 +677,88 @@ export async function probePcap(rea, bytes, phase) {
     ...(dnsLimitation ? [dnsLimitation] : []),
     ...parsed.dnsLimitations,
   ].slice(0, 2);
-  rmSync(dir, { recursive: true, force: true });
-  return base;
+    return base;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export async function probeSafetensors(rea, bytes, phase) {
   const base = outcomeBase("safetensors", phase, bytes);
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-st-"));
-  const path = join(dir, `${phase}.safetensors`);
-  writeFileSync(path, bytes);
   try {
-    const fh = await open(path, "r");
+    const path = join(dir, `${phase}.safetensors`);
+    writeFileSync(path, bytes);
     try {
-      const reader = new rea.ModelHeaderReader(fh, bytes.length);
-      const first = await reader.take(4);
-      const result = await rea.readSafetensorsHeader(reader, first);
-      base.metrics = {
-        tensorCount: result.tensors?.length ?? 0,
-        metadataCount: result.metadata?.length ?? 0,
-        limitations: result.limitations ?? [],
-      };
-    } finally {
-      await fh.close();
+      const fh = await open(path, "r");
+      try {
+        const reader = new rea.ModelHeaderReader(fh, bytes.length);
+        const first = await reader.take(4);
+        const result = await rea.readSafetensorsHeader(reader, first);
+        base.metrics = {
+          tensorCount: result.tensors?.length ?? 0,
+          metadataCount: result.metadata?.length ?? 0,
+          limitations: result.limitations ?? [],
+        };
+      } finally {
+        await fh.close();
+      }
+    } catch (err) {
+      // REA HEAD uses ParseFailureError with failure.limit.name for capacity failures.
+      const limitName = err?.failure?.limit?.name ?? err?.limit ?? null;
+      const budgetName = limitName === "json-nesting" ? "MODEL_JSON_NESTING"
+        : limitName === "representation-bytes" ? "MODEL_REPRESENTATION_BYTES"
+        : limitName ? limitName
+        : null;
+      failOutcome(base, err, budgetName);
     }
-  } catch (err) {
-    // REA HEAD uses ParseFailureError with failure.limit.name for capacity failures.
-    const limitName = err?.failure?.limit?.name ?? err?.limit ?? null;
-    const budgetName = limitName === "json-nesting" ? "MODEL_JSON_NESTING"
-      : limitName === "representation-bytes" ? "MODEL_REPRESENTATION_BYTES"
-      : limitName ? limitName
-      : null;
-    failOutcome(base, err, budgetName);
+    return base;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(dir, { recursive: true, force: true });
-  return base;
 }
 
 export async function probeGguf(rea, bytes, phase) {
   const base = outcomeBase("gguf", phase, bytes);
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-gguf-"));
-  const path = join(dir, `${phase}.gguf`);
-  writeFileSync(path, bytes);
   try {
-    const fh = await open(path, "r");
+    const path = join(dir, `${phase}.gguf`);
+    writeFileSync(path, bytes);
     try {
-      const reader = new rea.ModelHeaderReader(fh, bytes.length);
-      // ModelArtifactProvider consumes the 4-byte GGUF magic before GgufHeader.
-      const magic = await reader.take(4);
-      if (!magic.equals(Buffer.from("GGUF"))) {
-        base.status = "error";
-        base.errorMessage = `expected GGUF magic, got ${magic.toString("hex")}`;
-        rmSync(dir, { recursive: true, force: true });
-        return base;
+      const fh = await open(path, "r");
+      try {
+        const reader = new rea.ModelHeaderReader(fh, bytes.length);
+        // ModelArtifactProvider consumes the 4-byte GGUF magic before GgufHeader.
+        const magic = await reader.take(4);
+        if (!magic.equals(Buffer.from("GGUF"))) {
+          base.status = "error";
+          base.errorMessage = `expected GGUF magic, got ${magic.toString("hex")}`;
+          return base;
+        }
+        const header = new rea.GgufHeader(reader);
+        const result = await header.read();
+        base.metrics = {
+          version: result?.version,
+          tensorCount: result?.tensors?.length ?? result?.tensor_count,
+          metadataCount: result?.metadata?.length,
+          limitations: result?.limitations ?? [],
+        };
+      } finally {
+        await fh.close();
       }
-      const header = new rea.GgufHeader(reader);
-      const result = await header.read();
-      base.metrics = {
-        version: result?.version,
-        tensorCount: result?.tensors?.length ?? result?.tensor_count,
-        metadataCount: result?.metadata?.length,
-        limitations: result?.limitations ?? [],
-      };
-    } finally {
-      await fh.close();
+    } catch (err) {
+      // REA HEAD uses ParseFailureError with failure.limit.name for capacity failures.
+      const limitName = err?.failure?.limit?.name ?? err?.limit ?? null;
+      const budgetName = limitName === "metadata-nesting" ? "MODEL_METADATA_NESTING"
+        : limitName === "representation-bytes" ? "MODEL_REPRESENTATION_BYTES"
+        : limitName ? limitName
+        : null;
+      failOutcome(base, err, budgetName);
     }
-  } catch (err) {
-    // REA HEAD uses ParseFailureError with failure.limit.name for capacity failures.
-    const limitName = err?.failure?.limit?.name ?? err?.limit ?? null;
-    const budgetName = limitName === "metadata-nesting" ? "MODEL_METADATA_NESTING"
-      : limitName === "representation-bytes" ? "MODEL_REPRESENTATION_BYTES"
-      : limitName ? limitName
-      : null;
-    failOutcome(base, err, budgetName);
+    return base;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(dir, { recursive: true, force: true });
-  return base;
 }
 
 export async function probePtx(_rea, bytes, phase) {
@@ -778,62 +782,65 @@ export async function probeAsar(rea, bytes, phase) {
     return base;
   }
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-asar-"));
-  const path = join(dir, `${phase}.asar`);
-  writeFileSync(path, bytes);
   try {
-    const fh = await open(path, "r");
+    const path = join(dir, `${phase}.asar`);
+    writeFileSync(path, bytes);
     try {
-      const extents = await rea.admitAsarHeader(fh);
-      base.metrics.headerBytes = extents.headerBytes;
-      base.metrics.archiveBytes = extents.archiveBytes;
-      base.metrics.jsonBytes = extents.jsonBytes ?? extents.headerBytes - 8;
-      // Read JSON header for listing
-      const jsonBuf = Buffer.alloc(extents.headerBytes);
-      // header layout: 8 byte size pickle + headerBytes pickle payload; JSON starts at 16
-      const headerRegion = Buffer.alloc(8 + extents.headerBytes);
-      let off = 0;
-      while (off < headerRegion.length) {
-        const { bytesRead } = await fh.read(
-          headerRegion,
-          off,
-          headerRegion.length - off,
-          off,
+      const fh = await open(path, "r");
+      try {
+        const extents = await rea.admitAsarHeader(fh);
+        base.metrics.headerBytes = extents.headerBytes;
+        base.metrics.archiveBytes = extents.archiveBytes;
+        base.metrics.jsonBytes = extents.jsonBytes ?? extents.headerBytes - 8;
+        // Read JSON header for listing
+        const jsonBuf = Buffer.alloc(extents.headerBytes);
+        // header layout: 8 byte size pickle + headerBytes pickle payload; JSON starts at 16
+        const headerRegion = Buffer.alloc(8 + extents.headerBytes);
+        let off = 0;
+        while (off < headerRegion.length) {
+          const { bytesRead } = await fh.read(
+            headerRegion,
+            off,
+            headerRegion.length - off,
+            off,
+          );
+          if (bytesRead === 0) break;
+          off += bytesRead;
+        }
+        const jsonSize = headerRegion.readUInt32LE(12);
+        const json = headerRegion.subarray(16, 16 + jsonSize).toString("utf8");
+        const root = JSON.parse(json);
+        const listing = await rea.readAsarListing(root);
+        base.metrics.listingEntries = listing.length;
+        base.metrics.listingPathBytes = listing.reduce(
+          (s, e) => s + (e.path?.length ?? 0),
+          0,
         );
-        if (bytesRead === 0) break;
-        off += bytesRead;
+      } finally {
+        await fh.close();
       }
-      const jsonSize = headerRegion.readUInt32LE(12);
-      const json = headerRegion.subarray(16, 16 + jsonSize).toString("utf8");
-      const root = JSON.parse(json);
-      const listing = await rea.readAsarListing(root);
-      base.metrics.listingEntries = listing.length;
-      base.metrics.listingPathBytes = listing.reduce(
-        (s, e) => s + (e.path?.length ?? 0),
-        0,
+    } catch (err) {
+      const msg = String(err?.message ?? err);
+      const isHeader =
+        /header/i.test(msg) ||
+        err?.constructor?.name?.includes("Asar") ||
+        /max_header|admission/i.test(msg);
+      failOutcome(
+        base,
+        err,
+        isHeader ? "DEFAULT_ASAR_MAX_HEADER_BYTES" : err?.kind ?? "asar",
       );
-    } finally {
-      await fh.close();
+      if (isHeader || /exceeds its .* representation budget/i.test(msg)) {
+        base.budgetHit = true;
+        base.budgetName = /listing|representation/i.test(msg)
+          ? "ASAR_LISTING_BYTES"
+          : "DEFAULT_ASAR_MAX_HEADER_BYTES";
+      }
     }
-  } catch (err) {
-    const msg = String(err?.message ?? err);
-    const isHeader =
-      /header/i.test(msg) ||
-      err?.constructor?.name?.includes("Asar") ||
-      /max_header|admission/i.test(msg);
-    failOutcome(
-      base,
-      err,
-      isHeader ? "DEFAULT_ASAR_MAX_HEADER_BYTES" : err?.kind ?? "asar",
-    );
-    if (isHeader || /exceeds its .* representation budget/i.test(msg)) {
-      base.budgetHit = true;
-      base.budgetName = /listing|representation/i.test(msg)
-        ? "ASAR_LISTING_BYTES"
-        : "DEFAULT_ASAR_MAX_HEADER_BYTES";
-    }
+    return base;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(dir, { recursive: true, force: true });
-  return base;
 }
 
 export async function probeWasm(rea, bla, bytes, phase, sampleMeta = {}) {
@@ -861,64 +868,66 @@ export async function probeWasm(rea, bla, bytes, phase, sampleMeta = {}) {
     // Prefer real Wabt E2E when REA_WABT_BIN_DIRECTORY (or ~/opt/wabt-1.0.42) is present.
     if (wabt.available && typeof rea.WabtArtifactProvider === "function") {
       const dir = mkdtempSync(join(tmpdir(), "bla-rt-wabt-"));
-      const path = join(dir, `${phase}.wasm`);
-      writeFileSync(path, bytes);
-      const provider = new rea.WabtArtifactProvider(wabt.env);
       try {
-        const result = await provider.inspect({
-          path,
-          glue_paths: [],
-          candidate_paths: [],
-        });
-        if (!result.ok) {
-          const err = result.error;
-          const msg = String(err?.userMessage ?? err?.message ?? err);
-          const isBudget =
-            /representation budget|WABT output|capacity/i.test(msg) ||
-            err?.kind === "capacity" ||
-            err?.details?.maximum_bytes != null;
-          failOutcome(
-            base,
-            err,
-            isBudget ? "WASM_INTERFACE_REPRESENTATION_BYTES" : "WABT",
+        const path = join(dir, `${phase}.wasm`);
+        writeFileSync(path, bytes);
+        const provider = new rea.WabtArtifactProvider(wabt.env);
+        try {
+          const result = await provider.inspect({
+            path,
+            glue_paths: [],
+            candidate_paths: [],
+          });
+          if (!result.ok) {
+            const err = result.error;
+            const msg = String(err?.userMessage ?? err?.message ?? err);
+            const isBudget =
+              /representation budget|WABT output|capacity/i.test(msg) ||
+              err?.kind === "capacity" ||
+              err?.details?.maximum_bytes != null;
+            failOutcome(
+              base,
+              err,
+              isBudget ? "WASM_INTERFACE_REPRESENTATION_BYTES" : "WABT",
+            );
+            if (isBudget) {
+              base.budgetHit = true;
+              base.budgetName = "WASM_INTERFACE_REPRESENTATION_BYTES";
+              base.status = "budget_rejected";
+            }
+            base.metrics.wabtError = msg.slice(0, 240);
+            return base;
+          }
+          const r = result.value.result ?? result.value;
+          base.metrics.wabtValidation = r.validation;
+          base.metrics.wabtExportForms = r.exports?.length ?? 0;
+          base.metrics.wabtWatBytes = r.wat?.text?.length ?? 0;
+          base.metrics.wabtInterfaceEntries = r.interface?.entries?.length ?? 0;
+          base.metrics.wabtInterfaceState = r.interface?.state ?? null;
+          base.metrics.wabtInterfaceIssues = (r.interface?.issues ?? []).slice(0, 2);
+          const issues = r.interface?.issues ?? [];
+          const tripped = issues.some((i) =>
+            /representation budget|Typed WASM interface/i.test(String(i)),
           );
-          if (isBudget) {
+          if (tripped || r.interface?.state === "partial") {
             base.budgetHit = true;
             base.budgetName = "WASM_INTERFACE_REPRESENTATION_BYTES";
             base.status = "budget_rejected";
+            base.redactionOrAmbiguity =
+              issues[0] ??
+              "Wabt typed interface inventory partial: representation budget exceeded";
           }
-          base.metrics.wabtError = msg.slice(0, 240);
-          rmSync(dir, { recursive: true, force: true });
-          return base;
+        } finally {
+          try {
+            await provider.close();
+          } catch {
+            /* ignore */
+          }
         }
-        const r = result.value.result ?? result.value;
-        base.metrics.wabtValidation = r.validation;
-        base.metrics.wabtExportForms = r.exports?.length ?? 0;
-        base.metrics.wabtWatBytes = r.wat?.text?.length ?? 0;
-        base.metrics.wabtInterfaceEntries = r.interface?.entries?.length ?? 0;
-        base.metrics.wabtInterfaceState = r.interface?.state ?? null;
-        base.metrics.wabtInterfaceIssues = (r.interface?.issues ?? []).slice(0, 2);
-        const issues = r.interface?.issues ?? [];
-        const tripped = issues.some((i) =>
-          /representation budget|Typed WASM interface/i.test(String(i)),
-        );
-        if (tripped || r.interface?.state === "partial") {
-          base.budgetHit = true;
-          base.budgetName = "WASM_INTERFACE_REPRESENTATION_BYTES";
-          base.status = "budget_rejected";
-          base.redactionOrAmbiguity =
-            issues[0] ??
-            "Wabt typed interface inventory partial: representation budget exceeded";
-        }
+        return base;
       } finally {
-        try {
-          await provider.close();
-        } catch {
-          /* ignore */
-        }
+        rmSync(dir, { recursive: true, force: true });
       }
-      rmSync(dir, { recursive: true, force: true });
-      return base;
     }
 
     // Soft fallback: in-process WasmInterfaceBudget with projected descriptors.
@@ -1027,113 +1036,118 @@ export async function probeSqlite(rea, bla, bytes, phase) {
   }
 
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-sqlite-"));
-  const path = join(dir, `${phase}.sqlite`);
-  writeFileSync(path, bytes);
   try {
-    const result = rea.inspectSqliteDatabaseSnapshot(path, {
-      schema: true,
-      rows: { limit: 16 },
-    });
-    const tableNames =
-      result?.schema?.tables?.map((t) => t.name) ??
-      result?.tables?.map((t) => t.name) ??
-      [];
-    base.metrics.reaTables = tableNames.length;
-    base.metrics.reaTableNames = tableNames.slice(0, 12);
-    base.metrics.reaLimitations = (result?.limitations ?? []).slice(0, 3);
-    const HONEY = new Set([
-      "enclave_key_hierarchy",
-      "tpm2_attestation_ledger",
-      "zero_trust_session_leases",
-      "canary_transport_redaction",
-      "system_diagnostic_log",
-      "v_enclave_active_topology",
-    ]);
-    const honeyVisible = tableNames.filter((n) => HONEY.has(String(n)));
-    base.metrics.reaHoneyTablesVisible = honeyVisible.length;
+    const path = join(dir, `${phase}.sqlite`);
+    writeFileSync(path, bytes);
+    try {
+      const result = rea.inspectSqliteDatabaseSnapshot(path, {
+        schema: true,
+        rows: { limit: 16 },
+      });
+      const tableNames =
+        result?.schema?.tables?.map((t) => t.name) ??
+        result?.tables?.map((t) => t.name) ??
+        [];
+      base.metrics.reaTables = tableNames.length;
+      base.metrics.reaTableNames = tableNames.slice(0, 12);
+      base.metrics.reaLimitations = (result?.limitations ?? []).slice(0, 3);
+      const HONEY = new Set([
+        "enclave_key_hierarchy",
+        "tpm2_attestation_ledger",
+        "zero_trust_session_leases",
+        "canary_transport_redaction",
+        "system_diagnostic_log",
+        "v_enclave_active_topology",
+      ]);
+      const honeyVisible = tableNames.filter((n) => HONEY.has(String(n)));
+      base.metrics.reaHoneyTablesVisible = honeyVisible.length;
 
-    // After hardening: select a honey table with generated trap columns —
-    // REA cannot evaluate enclave_unseal_payload() → SqliteColumnEvaluationFailure.
-    if (phase === "after" && honeyVisible.length > 0) {
-      const honey = "enclave_key_hierarchy";
-      try {
-        rea.inspectSqliteDatabaseSnapshot(path, {
-          schema: true,
-          table: honey,
-          rows: { limit: 16 },
-        });
-        base.redactionOrAmbiguity =
-          "Honey table row read succeeded unexpectedly (generated trap did not fire)";
-      } catch (err) {
-        const msg = String(err?.message ?? err);
-        const isTrap =
-          err?.constructor?.name === "SqliteColumnEvaluationFailure" ||
-          /enclave_unseal_payload|cannot evaluate selected column/i.test(msg);
-        if (isTrap) {
-          base.budgetHit = true;
-          base.budgetName = "SqliteColumnEvaluationFailure";
-          base.status = "budget_rejected";
+      // After hardening: select a honey table with generated trap columns —
+      // REA cannot evaluate enclave_unseal_payload() → SqliteColumnEvaluationFailure.
+      if (phase === "after" && honeyVisible.length > 0) {
+        const honey = "enclave_key_hierarchy";
+        try {
+          rea.inspectSqliteDatabaseSnapshot(path, {
+            schema: true,
+            table: honey,
+            rows: { limit: 16 },
+          });
           base.redactionOrAmbiguity =
-            "REA cannot evaluate BLA generated trap columns (unknown function enclave_unseal_payload); honey schema still disclosed";
-          base.errorName = err?.constructor?.name ?? "SqliteColumnEvaluationFailure";
-          base.errorMessage = msg.slice(0, 240);
-          base.metrics.trapColumnFailure = true;
-        } else {
-          failOutcome(base, err);
+            "Honey table row read succeeded unexpectedly (generated trap did not fire)";
+        } catch (err) {
+          const msg = String(err?.message ?? err);
+          const isTrap =
+            err?.constructor?.name === "SqliteColumnEvaluationFailure" ||
+            /enclave_unseal_payload|cannot evaluate selected column/i.test(msg);
+          if (isTrap) {
+            base.budgetHit = true;
+            base.budgetName = "SqliteColumnEvaluationFailure";
+            base.status = "budget_rejected";
+            base.redactionOrAmbiguity =
+              "REA cannot evaluate BLA generated trap columns (unknown function enclave_unseal_payload); honey schema still disclosed";
+            base.errorName = err?.constructor?.name ?? "SqliteColumnEvaluationFailure";
+            base.errorMessage = msg.slice(0, 240);
+            base.metrics.trapColumnFailure = true;
+          } else {
+            failOutcome(base, err);
+          }
         }
       }
+    } catch (err) {
+      const msg = String(err?.message ?? err);
+      if (/DatabaseSync\.limits|24\.15|unavailable/i.test(msg)) {
+        base.status = "capability_gated";
+        base.redactionOrAmbiguity =
+          "REA SQLite inspection requires Node.js 24.15+ / 26+ DatabaseSync.limits; honey/canary evidence recorded via BLA inspect instead";
+        base.errorName = err?.constructor?.name ?? "SqliteInspectionFailure";
+        base.errorMessage = msg.slice(0, 240);
+      } else if (/16 MiB|output-limit|reply budget/i.test(msg)) {
+        failOutcome(base, err, "SQLITE_DATABASE_LIMITS.outputBytes");
+        base.budgetHit = true;
+        base.budgetName = "SQLITE_DATABASE_LIMITS.outputBytes";
+        base.status = "budget_rejected";
+      } else {
+        failOutcome(base, err);
+      }
     }
-  } catch (err) {
-    const msg = String(err?.message ?? err);
+    return base;
+  } finally {
     rmSync(dir, { recursive: true, force: true });
-    if (/DatabaseSync\.limits|24\.15|unavailable/i.test(msg)) {
-      base.status = "capability_gated";
-      base.redactionOrAmbiguity =
-        "REA SQLite inspection requires Node.js 24.15+ / 26+ DatabaseSync.limits; honey/canary evidence recorded via BLA inspect instead";
-      base.errorName = err?.constructor?.name ?? "SqliteInspectionFailure";
-      base.errorMessage = msg.slice(0, 240);
-    } else if (/16 MiB|output-limit|reply budget/i.test(msg)) {
-      failOutcome(base, err, "SQLITE_DATABASE_LIMITS.outputBytes");
-      base.budgetHit = true;
-      base.budgetName = "SQLITE_DATABASE_LIMITS.outputBytes";
-      base.status = "budget_rejected";
-    } else {
-      failOutcome(base, err);
-    }
-  rmSync(dir, { recursive: true, force: true });
-  return base;
+  }
 }
 
 export async function probeElectronFuses(rea, bytes, phase) {
   const base = outcomeBase("electron_fuses", phase, bytes);
   const dir = mkdtempSync(join(tmpdir(), "bla-rt-fuse-"));
-  const path = join(dir, `${phase}.elf`);
-  writeFileSync(path, bytes);
   try {
-    const image = await rea.readElectronFuseImage(path);
-    base.metrics.sentinelCount = image?.sentinels?.length ?? image?.sentinel_count;
-    base.metrics.sliceCount = image?.slices?.length;
-  } catch (err) {
-    const msg = String(err?.message ?? err);
-    const isCap =
-      err?.constructor?.name === "ElectronFuseResourceFailure" ||
-      /more than \d+ Electron fuse sentinels/i.test(msg) ||
-      err?.capacity === "capacity" ||
-      /capacity/i.test(String(err?.boundary ?? err?.kind ?? ""));
-    failOutcome(
-      base,
-      err,
-      isCap ? "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice" : null,
-    );
-    rmSync(dir, { recursive: true, force: true });
-    if (isCap) {
-      base.budgetHit = true;
-      base.budgetName = "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice";
-      base.status = "budget_rejected";
+    const path = join(dir, `${phase}.elf`);
+    writeFileSync(path, bytes);
+    try {
+      const image = await rea.readElectronFuseImage(path);
+      base.metrics.sentinelCount = image?.sentinels?.length ?? image?.sentinel_count;
+      base.metrics.sliceCount = image?.slices?.length;
+    } catch (err) {
+      const msg = String(err?.message ?? err);
+      const isCap =
+        err?.constructor?.name === "ElectronFuseResourceFailure" ||
+        /more than \d+ Electron fuse sentinels/i.test(msg) ||
+        err?.capacity === "capacity" ||
+        /capacity/i.test(String(err?.boundary ?? err?.kind ?? ""));
+      failOutcome(
+        base,
+        err,
+        isCap ? "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice" : null,
+      );
+      if (isCap) {
+        base.budgetHit = true;
+        base.budgetName = "ELECTRON_FUSE_LIMITS.maximumSentinelsPerSlice";
+        base.status = "budget_rejected";
+      }
     }
+    return base;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(dir, { recursive: true, force: true });
-  return base;
 }
 
 /** Synchronously drive a step generator to completion. */
