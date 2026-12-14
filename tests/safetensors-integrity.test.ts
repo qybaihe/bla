@@ -97,9 +97,12 @@ describe("Safetensors format and tensor preservation (not inference)", () => {
     const bytes = rawHeader(`{"x":{"dtype":"F32","shape":[1],"data_offsets":[${token === "-0" ? "-0,4" : `0,${token}`}]}}`, data.subarray(0, 4));
     expect(() => protectSafetensorsBuffer(bytes)).toThrow(/unsupported numeric token/);
   });
-  it("explicitly reports unsupported dtypes rather than rewriting them", () => {
+  it("supports FP8 dtypes (1 byte/element) and still reports truly unknown dtypes", () => {
     const model = buildSafetensorsBuffer({ x: { dtype: "F8_E4M3", shape: [12], data_offsets: [0, 12] } }, data);
-    expect(() => protectSafetensorsBuffer(model)).toThrow(/unsupported tensor dtype/);
+    expect(() => validateSafetensorsBuffer(model)).not.toThrow();
+    expect(() => protectSafetensorsBuffer(model)).not.toThrow();
+    const bogus = buildSafetensorsBuffer({ x: { dtype: "F8_E3M4_BOGUS", shape: [12], data_offsets: [0, 12] } }, data);
+    expect(() => protectSafetensorsBuffer(bogus)).toThrow(/unsupported tensor dtype/);
   });
   it("accepts a scalar and a valid zero-tensor container", () => {
     expect(validateSafetensorsBuffer(buildSafetensorsBuffer({}, Buffer.alloc(0))).tensorData.length).toBe(0);

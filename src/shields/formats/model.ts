@@ -38,9 +38,11 @@ export class InvalidSafetensorsError extends Error {
   }
 }
 
-// Conservative supported dtype subset. Unknown/new dtypes fail closed.
+// Supported dtype subset (safetensors spec). FP8 variants are 1 byte per
+// element like the integer 8-bit dtypes. Unknown/new dtypes fail closed.
 const DTYPE_BYTES: Readonly<Record<string, number>> = Object.freeze({
-  BOOL: 1, U8: 1, I8: 1, I16: 2, U16: 2, F16: 2, BF16: 2,
+  BOOL: 1, U8: 1, I8: 1, F8_E4M3: 1, F8_E5M2: 1, F8_E4M3FN: 1,
+  I16: 2, U16: 2, F16: 2, BF16: 2,
   I32: 4, U32: 4, F32: 4, I64: 8, U64: 8, F64: 8,
 });
 

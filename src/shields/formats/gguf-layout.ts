@@ -68,6 +68,7 @@ const GGML_BLOCK_LAYOUT: Readonly<Record<number, readonly [bigint, bigint]>> = {
   41: [128n, 18n],  // Q1_0
   42: [64n, 18n],   // Q2_0
   43: [1n, 1n],     // F8_E4M3
+  44: [1n, 1n],     // F8_E5M2
 };
 /**
  * Upper bound on `general.alignment`. Real GGUF writers use 32 (some use 64 or
