@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.8] — 2026-12-14
+
+Symlink-safe release tarball hashing with descriptor TOCTOU re-checks, truthful JVM decoy metrics, removal of the unimplemented CDP console-drain claim, exception-safe red-team probe temp-directory cleanup, and shared build-output ignore rules, integrating 5 verified community PRs (thanks @DeryFerd; 410 test files / 2,370 tests passing).
+
+### Security
+- **Release tarball symlink refusal and TOCTOU re-check (#621):** `sha256File` in `src/core/release-plan.ts` refuses non-regular files via `lstat`, opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verifies descriptor identity (`dev`/`ino` and regular-file type) before reading, and re-checks `dev`/`ino`/`size`/byte count/`mtimeMs`/`ctimeMs` after streaming so a swapped or mutated tarball cannot silently publish a mismatched digest in `SHA256SUMS.txt`.
+
+### Fixed
+- **Truthful JVM decoy metrics (#620):** `JvmClassProtectionResult` exposes `decoyCount` and `protectTarget` reports the emitted StateNode count (stealth 6, balanced 10, maximum 16, bankrupt 24) instead of a hard-coded `18` for every intensity.
+- **CDP breaker console-drain honesty (#622):** `generateCdpShapeBudgetBreaker` drops the unimplemented `consoleDrainBytes` result field and `consoleDrainChunkSize` emitted property, and its JSDoc plus `docs/cdp-and-frida-runtime-defense.md` describe only the deep-JSON envelope mechanism the shield actually emits.
+- **Red-team probe temp-directory cleanup (#632):** `probePcap`, `probeSafetensors`, `probeGguf`, `probeAsar`, `probeWasm` (Wabt path), `probeSqlite`, and `probeElectronFuses` remove their `mkdtempSync` scratch directories in `finally` blocks so normal returns, early budget/capability exits, and thrown errors leave no `bla-rt-*` directories behind.
+
+### Chores
+- **Shared build-output ignore rules (#629):** `.gitignore` ignores `target/` and `cache/` alongside `dist/`, `coverage/`, and `tmp/`.
+
 ## [3.10.7] — 2026-12-14
 
 C1-safe MCP tool and error output, constant-time manifest digest and pinned-key comparison, descriptor-ceiling enforcement for bounded sidecar reads, public-key lint precision without clearing private-key bundles, fail-closed single-file re-hardening and unreadable-candidate lint reporting, honest bounded-scan and skipped-shield verdicts, real shared-buffer decompiler aliasing, truthful WASM decoy metrics, a suite-level benchmark verdict, and Node 22.23.4 floor / version-sync alignment, integrating 17 verified community PRs (thanks @DeryFerd; 409 test files / 2,367 tests passing).
