@@ -460,6 +460,14 @@ export interface BenchmarkReport {
   readonly overallPassed: boolean;
   /** Cases whose functional check failed, so a caller can name them. */
   readonly failedCaseIds: readonly string[];
+  /**
+   * Targets not run at all on this host (e.g. SQLite without
+   * `node:sqlite`). A skipped target is not a failed case, but the suite
+   * is incomplete, so `overallPassed` is false whenever this is non-empty.
+   */
+  readonly skippedCaseIds: readonly string[];
+  /** True only when every showcase target ran. */
+  readonly suiteComplete: boolean;
   readonly aggregateTokenMultiplier: number;
   readonly aggregateCostMultiplier: number;
 }

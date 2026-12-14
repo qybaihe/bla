@@ -317,6 +317,7 @@ export async function runShowcaseBenchmark(
   const tempDir = mkdtempSync(join(tmpdir(), "bla-benchmark-"));
   const seed = options.seed ?? BENCHMARK_SHOWCASE_SEED;
   const cases: ShowcaseCaseResult[] = [];
+  const skippedCaseIds: string[] = [];
 
   try {
     // 1. DX-Ball Sound-Pan Calculation
@@ -477,8 +478,11 @@ export async function runShowcaseBenchmark(
 
     // 6. Local SQLite 3 Entitlement Database (.sqlite)
     // Degrade gracefully on Node < 22.13 / --no-experimental-sqlite: skip this target
-    // rather than hard-failing the entire Counter-REA showcase.
-    if (isNodeSqliteAvailable()) {
+    // rather than hard-failing the entire Counter-REA showcase — but record the
+    // skip, so a 15-case run can never read as a clean 16-target pass.
+    if (!isNodeSqliteAvailable()) {
+      skippedCaseIds.push("sqlite-db");
+    } else {
       const dbPath = join(tempDir, "entitlements.sqlite");
       const outDbPath = join(tempDir, "entitlements.shielded.sqlite");
       writeFileSync(dbPath, buildSampleSqliteDatabase());
@@ -847,13 +851,18 @@ export async function runShowcaseBenchmark(
   const totalBeforeCost = cases.reduce((acc, c) => acc + c.before.estimatedCostUsd, 0);
   const totalAfterCost = cases.reduce((acc, c) => acc + c.after.estimatedCostUsd, 0);
   const failedCaseIds = cases.filter((c) => !c.functionalCheckPassed).map((c) => c.id);
+  const suiteComplete = skippedCaseIds.length === 0;
 
   return {
     timestamp: new Date().toISOString(),
     blaVersion: BLA_IDENTITY.version,
     cases,
-    overallPassed: failedCaseIds.length === 0,
+    // A suite that skipped a target did not pass: the published figure is a
+    // 16-target claim, and a 15-case run must not wear its verdict.
+    overallPassed: failedCaseIds.length === 0 && suiteComplete,
     failedCaseIds,
+    skippedCaseIds,
+    suiteComplete,
     aggregateTokenMultiplier: Number((totalAfterTokens / Math.max(1, totalBeforeTokens)).toFixed(1)),
     aggregateCostMultiplier: Number((totalAfterCost / Math.max(0.01, totalBeforeCost)).toFixed(1)),
   };
