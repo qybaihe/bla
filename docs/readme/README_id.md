@@ -158,7 +158,7 @@ BLA memisahkan proyeksi berbasis model dari pengukuran langsung. Berikut adalah 
 
 ### Overhead Rekayasa (Terukur)
 
-Pada fixture JS 21 modul (61,142 B kode sumber), tolok ukur A/B berselang-seling (PR #344) memangkas waktu build p50 (wall time) sebesar 36.3% pada intensitas bankrupt (2,169.73 → 1,381.48 ms) dan 35.9% pada balanced (981.79 → 628.92 ms) dengan keluaran yang identik bit demi bit. Waktu startup + eksekusi proses terukur 52.5 ms tanpa perlindungan versus 64.6 ms pada balanced (rasio berpasangan 1.16×) dan 63.9 ms pada bankrupt (1.32×) — sekitar 11–12 ms biaya preamble satu kali per proses CLI berumur pendek. Ukuran artefak build yang dihasilkan adalah 5,000,060 B (81.8×). CI menjalankan 249 file pengujian (1,725+ tes) di Ubuntu (Node 22.23.4 & 24), macOS (Node 24), dan Windows (Node 24). Reproduksi angka build dengan: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
+Pada fixture JS 21 modul (61,142 B kode sumber), tolok ukur A/B berselang-seling (PR #344) memangkas waktu build p50 (wall time) sebesar 36.3% pada intensitas bankrupt (2,169.73 → 1,381.48 ms) dan 35.9% pada balanced (981.79 → 628.92 ms) dengan keluaran yang identik bit demi bit. Waktu startup + eksekusi proses terukur 52.5 ms tanpa perlindungan versus 64.6 ms pada balanced (rasio berpasangan 1.16×) dan 63.9 ms pada bankrupt (1.32×) — sekitar 11–12 ms biaya preamble satu kali per proses CLI berumur pendek. Ukuran artefak build yang dihasilkan adalah 5,000,060 B (81.8×). Reproduksi angka build dengan: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
 
 ### Evaluasi Red-Blue Agen Black-Box & Baseline Agen Nyata
 

@@ -157,7 +157,7 @@ BLA tách bạch các dự phóng mô hình hóa khỏi các phép đo thực t�
 
 ### Chi phí kỹ thuật (Đo thực tế)
 
-Trên bộ fixture JS 21 module (61,142 B mã nguồn), phép benchmark A/B xen kẽ (PR #344) đã giảm thời gian chạy build p50 (wall time) đi 36.3% ở mức bankrupt (2,169.73 → 1,381.48 ms) và 35.9% ở mức balanced (981.79 → 628.92 ms) với đầu ra giống hệt từng byte. Thời gian khởi động + thực thi tiến trình đo được là 52.5 ms khi chưa gia cố, so với 64.6 ms ở mức balanced (tỷ lệ ghép cặp 1.16×) và 63.9 ms ở mức bankrupt (1.32×) — tương đương khoảng 11–12 ms chi phí preamble một lần cho mỗi tiến trình CLI ngắn hạn. Kích thước artefact build xuất ra là 5,000,060 B (81.8×). CI chạy 249 tệp kiểm thử (1,725+ bài test) trên Ubuntu (Node 22.23.4 & 24), macOS (Node 24) và Windows (Node 24). Tái hiện các số liệu build bằng lệnh: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
+Trên bộ fixture JS 21 module (61,142 B mã nguồn), phép benchmark A/B xen kẽ (PR #344) đã giảm thời gian chạy build p50 (wall time) đi 36.3% ở mức bankrupt (2,169.73 → 1,381.48 ms) và 35.9% ở mức balanced (981.79 → 628.92 ms) với đầu ra giống hệt từng byte. Thời gian khởi động + thực thi tiến trình đo được là 52.5 ms khi chưa gia cố, so với 64.6 ms ở mức balanced (tỷ lệ ghép cặp 1.16×) và 63.9 ms ở mức bankrupt (1.32×) — tương đương khoảng 11–12 ms chi phí preamble một lần cho mỗi tiến trình CLI ngắn hạn. Kích thước artefact build xuất ra là 5,000,060 B (81.8×). Tái hiện các số liệu build bằng lệnh: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
 
 ### Đánh giá Red-Blue với Tác nhân Hộp đen & Đường cơ sở Tác nhân Thực tế
 

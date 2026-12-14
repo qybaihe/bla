@@ -157,7 +157,7 @@ BLA modeled projections ko live measurements se alag rakhta hai. Neeche `main` (
 
 ### Engineering Overhead (Measured)
 
-21-module JS fixture (61,142 B source) par interleaved A/B benchmarking (PR #344) ne `bankrupt` par build p50 wall time ko 36.3% (2,169.73 → 1,381.48 ms) aur `balanced` par 35.9% (981.79 → 628.92 ms) kam kar diya, jabke output byte-identical tha. Process startup + execution unhardened par 52.5 ms measure hua, jabke `balanced` par 64.6 ms (paired ratio 1.16×) aur `bankrupt` par 63.9 ms (1.32×) raha — yaani har short-lived CLI process ke liye taqreeban 11–12 ms ka one-time preamble cost. Emitted artifact size 5,000,060 B (81.8×) tha. CI Ubuntu (Node 22.23.4 aur 24), macOS (Node 24) aur Windows (Node 24) par 249 test files (1,725+ tests) chalata hai. Build numbers reproduce karne ke liye: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
+21-module JS fixture (61,142 B source) par interleaved A/B benchmarking (PR #344) ne `bankrupt` par build p50 wall time ko 36.3% (2,169.73 → 1,381.48 ms) aur `balanced` par 35.9% (981.79 → 628.92 ms) kam kar diya, jabke output byte-identical tha. Process startup + execution unhardened par 52.5 ms measure hua, jabke `balanced` par 64.6 ms (paired ratio 1.16×) aur `bankrupt` par 63.9 ms (1.32×) raha — yaani har short-lived CLI process ke liye taqreeban 11–12 ms ka one-time preamble cost. Emitted artifact size 5,000,060 B (81.8×) tha. Build numbers reproduce karne ke liye: `node scripts/bench-harden.mjs --intensity=bankrupt --runs=5`.
 
 ### Black-Box Agent Red-Blue Evaluation aur Real-Agent Baseline
 
