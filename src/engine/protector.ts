@@ -19,6 +19,7 @@ import {
 import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { detectArtifactFormat, isTypeScriptDeclarationPath } from "../core/detector.js";
 import { assertSafeOutputPath } from "../core/output-path.js";
+import { compileExcludeMatcher } from "../core/exclude.js";
 import { withLlmDirectives } from "../core/llm-directives.js";
 import { SeededPrng } from "../core/prng.js";
 import { generateProjectSeed } from "../core/config.js";
@@ -1970,6 +1971,17 @@ function protectTargetInner(
     binarySectionsPatched = res.blocksInjected;
     counteredVectors.add("uf2-firmware-inspection");
   } else if (format === "directory") {
+    // FE-04: directory discovery controls mirror harden. Excluded / paged-out
+    // / over-cap files are copied verbatim (shipped unprotected, honestly);
+    // a cap cutoff adds a truncation warning instead of passing silently.
+    const excludeMatcher = compileExcludeMatcher(options.exclude);
+    const protectOffset = Math.max(0, Math.floor(options.offset ?? 0));
+    const protectCap =
+      options.maxArtifacts !== undefined
+        ? Math.max(1, Math.floor(options.maxArtifacts))
+        : Number.POSITIVE_INFINITY;
+    let discoveredCount = 0;
+    let protectedCount = 0;
     const walkAndProtect = (srcDir: string, dstDir: string): void => {
       lstatUnlinkedPath(srcDir);
       lstatUnlinkedPath(dstDir);
@@ -1994,7 +2006,19 @@ function protectTargetInner(
           continue;
         }
         if (!entry.isFile()) continue;
+        const relToRoot = relative(absInput, srcFull).split(sep).join("/");
+        const isExcluded = excludeMatcher !== undefined && excludeMatcher(relToRoot);
+        discoveredCount += 1;
+        const withinPage = discoveredCount > protectOffset && protectedCount < protectCap;
+        if (!isExcluded && withinPage) protectedCount += 1;
         try {
+          if (isExcluded || !withinPage) {
+            checkReleaseHygiene(srcFull);
+            lstatUnlinkedPath(dstFull);
+            copyFileSync(srcFull, dstFull, constants.COPYFILE_EXCL);
+            onOutput?.(dstFull);
+            continue;
+          }
           const childFormat = detectArtifactFormat(srcFull);
           if (childFormat === "unknown" || isTypeScriptDeclarationPath(entry.name)) {
             checkReleaseHygiene(srcFull);
@@ -2031,6 +2055,11 @@ function protectTargetInner(
     };
     try {
       walkAndProtect(absInput, absOutput);
+      if (discoveredCount > protectOffset + protectedCount) {
+        protectionWarnings.push(
+          `Directory protection truncated at maxArtifacts=${options.maxArtifacts} (offset=${protectOffset}): ${discoveredCount - protectOffset - protectedCount} file(s) beyond the page were copied unprotected; re-run with a higher --max-artifacts or the next --offset to cover them.`,
+        );
+      }
     } catch (error) {
       try {
         lstatUnlinkedPath(absOutput);

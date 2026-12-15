@@ -275,6 +275,23 @@ export interface ProtectionOptions {
    * every SQLite build can evaluate.
    */
   readonly sqliteEvalTrap?: boolean;
+  /**
+   * Directory targets only (FE-04): project-relative POSIX paths/globs to
+   * leave unprotected (copied verbatim), mirroring `harden --exclude`.
+   */
+  readonly exclude?: readonly string[];
+  /**
+   * Directory targets only (FE-04): cap on files protected per run. Files
+   * beyond the cap are copied verbatim and the result carries a truncation
+   * warning (same honesty rule as harden paging).
+   */
+  readonly maxArtifacts?: number;
+  /**
+   * Directory targets only (FE-04): skip the first N discovered files before
+   * applying `maxArtifacts` (paging a large tree). Skipped files are copied
+   * verbatim.
+   */
+  readonly offset?: number;
 }
 
 export interface ProtectionMetrics {

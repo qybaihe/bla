@@ -123,10 +123,10 @@ Options:
   --self-seal-allow-inspector  Keep self-seal sibling/self-digest checks but let a debugger attach (drops the inspector fingerprint); requires --self-seal
   --sidecar-entangle          Opt-in sidecar/entry entanglement strip⇒fail for CommonJS & ESM JS/Python/ASAR + WASM/Bun/.pyc/GGUF/Safetensors notes (issue #40); ESM static imports still evaluate before the entry hook; OFF by default
   --wasm-preserve-exports <a,b>  Comma-separated WASM export names to keep as public ABI (issue #40.3)
-  --exclude <a,b>             harden: comma-separated project-relative paths or globs to leave out (repeatable); for the
+  --exclude <a,b>             harden/protect(directory): comma-separated project-relative paths or globs to leave out (repeatable); for the
                               one file that breaks or slows the program when hardened. Excluded files ship unprotected
-  --max-artifacts <n>         harden: discovery cap (default 64); the report sets truncated=true and nextOffset when more exist
-  --offset <n>                harden: skip the first n discovered artifacts and pass a prior nextOffset to page a large tree
+  --max-artifacts <n>         harden/protect(directory): discovery cap (default 64); the report sets truncated=true and nextOffset when more exist
+  --offset <n>                harden/protect(directory): skip the first n discovered artifacts and pass a prior nextOffset to page a large tree
   --allow-lane-independent    Allow harden/defend of lane-independent JS gates (issue #40.1); OFF by default
   --allow-plaintext-seal      Allow bankrupt harden despite plaintext/reversible seal JSON (round-2); OFF by default
   --plaintext-secret-scan-all  lint: scan every JS/HTML/TS source for cleartext secrets, not just entitlement-shaped filenames; OFF by default
@@ -604,12 +604,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     );
   }
 
-  // Only harden pages discovery; elsewhere these flags would silently do nothing.
+  // Only harden/protect page discovery; elsewhere these flags would silently do nothing.
   if (
     command !== "harden" &&
+    command !== "protect" &&
     (maxArtifacts !== undefined || offset !== undefined)
   ) {
-    argErrors.push("--max-artifacts / --offset are only supported by the harden command");
+    argErrors.push("--max-artifacts / --offset are only supported by the harden and protect commands");
   }
 
   // `defend`, `protect`, `init` and `emit-headers -o` all write; none of them
@@ -1475,6 +1476,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             ? { selfSealSiblingPaths: siblingGlobStatus.paths }
             : {}),
           sidecarEntangle: parsed.sidecarEntangle || loaded.config.sidecarEntangle === true,
+          ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
+          ...(parsed.maxArtifacts !== undefined ? { maxArtifacts: parsed.maxArtifacts } : {}),
+          ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
           ...(parsed.sqliteEvalTrap || loaded.config.sqliteEvalTrap === true
             ? { sqliteEvalTrap: true }
             : {}),
