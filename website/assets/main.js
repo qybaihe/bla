@@ -60,6 +60,47 @@ const OG_LOCALE_BY_LANG = {
   de: "de_DE",
 };
 
+/**
+ * Allowlist sanitizer for `data-i18n-html` values (SF-10). Keeps only the
+ * inline markup the site translations actually use (br/span/strong/code/em/a
+ * with class on span and http(s) href on a); strips scripts, event handlers,
+ * javascript: URLs, iframes and every other tag/attribute. Text nodes are
+ * preserved as-is (the dictionary is first-party content; this is defence in
+ * depth against a poisoned dictionary or supply-chain edit).
+ */
+function sanitizeI18nHtml(html) {
+  const ALLOWED = new Set(["br", "span", "strong", "code", "em", "a"]);
+  const VOID = new Set(["br"]);
+  const template = document.createElement("template");
+  template.innerHTML = String(html ?? "");
+  const walk = (node) => {
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const tag = child.tagName.toLowerCase();
+        if (!ALLOWED.has(tag)) {
+          // Unwrap unknown elements: keep their (sanitized) text children.
+          walk(child);
+          child.replaceWith(...child.childNodes);
+          continue;
+        }
+        for (const attr of [...child.attributes]) {
+          const name = attr.name.toLowerCase();
+          const value = attr.value || "";
+          const keep =
+            (tag === "span" && name === "class") ||
+            (tag === "a" && name === "href" && /^(?:https?:\/\/|mailto:|\/|#)/i.test(value.trim()));
+          if (!keep) child.removeAttribute(attr.name);
+        }
+        if (!VOID.has(tag)) walk(child);
+      } else if (child.nodeType !== Node.TEXT_NODE) {
+        child.remove();
+      }
+    }
+  };
+  walk(template.content);
+  return template.innerHTML;
+}
+
 function setMetaContent(selector, value) {
   if (!value) return;
   const el = document.querySelector(selector);
@@ -101,7 +142,7 @@ function applyLanguage(lang, options = {}) {
   document.querySelectorAll("[data-i18n-html]").forEach((el) => {
     const key = el.getAttribute("data-i18n-html");
     const val = langDict[key] || enDict[key];
-    if (val) el.innerHTML = val;
+    if (val) el.innerHTML = sanitizeI18nHtml(val);
   });
 
   document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
