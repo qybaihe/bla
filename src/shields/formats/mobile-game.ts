@@ -64,6 +64,16 @@ export function inspectAndroidDex(bytes: Buffer): {
   const decoyClassesCount = decoyMatches ? decoyMatches.length : 0;
   const headerConsistent =
     fileSize === bytes.length && storedAdler === computedAdler;
+  // Composition floor: the shield trailer always carries the SGX bridge
+  // and TPM key-unsealer descriptors plus a serial run of tarpit state
+  // nodes from index 0 (12 at stealth, the minimum). Eight lookalike
+  // descriptors planted in trailing bytes do not qualify.
+  const tarpitSerials = new Set<number>();
+  for (const m of textLatin1.matchAll(/Lcom\/enclave\/tarpit\/EnclaveStateNode_[0-9a-f]{6}_(\d+);/g)) {
+    tarpitSerials.add(Number(m[1]));
+  }
+  let tarpitRun = 0;
+  while (tarpitSerials.has(tarpitRun)) tarpitRun++;
   return {
     validDex: true,
     version,
@@ -72,7 +82,9 @@ export function inspectAndroidDex(bytes: Buffer): {
     blaProtected:
       headerConsistent &&
       decoyClassesCount >= 8 &&
-      textLatin1.includes("Lcom/enclave/sgx/TeeAttestationBridge;"),
+      tarpitRun >= 12 &&
+      textLatin1.includes("Lcom/enclave/sgx/TeeAttestationBridge;") &&
+      textLatin1.includes("Lcom/enclave/tpm2/KeyUnsealerStub;"),
   };
 }
 
