@@ -207,6 +207,29 @@ export function serializeBunModuleGraph(input: {
   readonly compileExecArgv: Buffer;
   readonly flags?: number;
 }): Buffer {
+  // SF-21: fail closed with a named error before allocating. The table is
+  // `modules × 52` bytes and every record field is a u32 offset, so an
+  // unbounded count/payload otherwise surfaces as RangeError/OOM.
+  if (input.modules.length > REA_INTERNAL_LIMITS.BUN_MAX_MODULE_COUNT) {
+    throw new Error(
+      `Bun module count ${input.modules.length} exceeds the ${REA_INTERNAL_LIMITS.BUN_MAX_MODULE_COUNT} cap; refusing to serialize`,
+    );
+  }
+  let totalBytes = input.compileExecArgv.length;
+  for (const m of input.modules) {
+    totalBytes +=
+      (m.name?.length ?? 0) + 1 +
+      (m.contents?.length ?? 0) + 1 +
+      (m.sourcemap?.length ?? 0) +
+      (m.bytecode?.length ?? 0) +
+      (m.moduleInfo?.length ?? 0) +
+      (m.bytecodeOrigin?.length ?? 0) + 1;
+    if (totalBytes > REA_INTERNAL_LIMITS.BUN_MAX_RETAINED_BYTES) {
+      throw new Error(
+        `Bun module graph exceeds the ${REA_INTERNAL_LIMITS.BUN_MAX_RETAINED_BYTES}-byte retained cap; refusing to serialize`,
+      );
+    }
+  }
   const chunks: Buffer[] = [];
   let cursor = 0;
   const place = (bytes: Buffer | undefined, nul: boolean): [number, number] => {
