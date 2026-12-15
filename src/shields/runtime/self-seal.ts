@@ -118,12 +118,35 @@ export function finalizeSelfSealSelfDigest<T extends string | Buffer>(
   if (occurrences === 0) {
     // Support re-finalizing an already-finalized self-seal buffer after a post-pass
     // (such as sidecarEntangle prepending a preamble in hardenProject).
+    // SF-22: only re-finalize when the embedded digest still verifies against
+    // the current bytes. A mismatch means bytes changed after sealing in a
+    // way this function cannot attribute to a known post-pass — refuse loudly
+    // instead of blessing tampered bytes with a fresh digest.
     const text = asBuf.toString("latin1");
     const existingMatch = text.match(
       /(?:var\s+selfExpected|self_expected)\s*=\s*["']([0-9a-f]{64})["']/,
     );
     if (existingMatch && existingMatch[1]) {
-      const oldHexBuf = Buffer.from(existingMatch[1], "latin1");
+      const oldHex = existingMatch[1];
+      // Legitimate post-pass shape: a preamble was prepended (sidecarEntangle)
+      // and the sealed core is a suffix of the current bytes still verifying
+      // under the old digest. Anything else is tamper/out-of-order — refuse.
+      const oldStillVerifies =
+        canonicalSelfDigest(asBuf, oldHex) === oldHex ||
+        (() => {
+          const textNow = asBuf.toString("latin1");
+          for (let cut = 1; cut < textNow.length; cut++) {
+            const tail = asBuf.subarray(cut);
+            if (canonicalSelfDigest(Buffer.from(tail), oldHex) === oldHex) return true;
+          }
+          return false;
+        })();
+      if (!oldStillVerifies) {
+        throw new Error(
+          "finalizeSelfSealSelfDigest: embedded self-digest does not match current bytes; refusing to re-finalize tampered or out-of-order content (finalize must run after all transforms)",
+        );
+      }
+      const oldHexBuf = Buffer.from(oldHex, "latin1");
       asBuf = replaceAllBytes(asBuf, oldHexBuf, needle);
       for (let at = asBuf.indexOf(needle); at !== -1; at = asBuf.indexOf(needle, at + needle.length)) {
         occurrences += 1;
