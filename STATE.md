@@ -126,14 +126,15 @@ pinned v1.4.0 here and would have cut the wrong release.)
 
 1. Bump with `npm run release:patch` (or `release:minor`): it runs
    `sync-version.mjs` across every version surface (identity, lockfile,
-   SEALs, READMEs, plugin manifests, website, STATE/NIGHTLY, skills) and
+   SEALs, READMEs, plugin manifests, website, STATE, skills) and
    commits `chore(release): bla-agents v<version>`.
 2. Final gate matrix on the Node floor (`engines.node`) **and** current LTS
    (+ Wabt for redteam):
    `npm run build && npm test && npm run benchmark && npm run verify:rea && npm run redteam:rea`
 3. Push with tags: `git push --follow-tags` (the `package.json`
    `release:*` scripts already do this; the release workflow then packs,
-   attests, and publishes both tarballs — do not hand-run `npm publish`).
+   attests, and publishes `bla-agents` plus the optional `bla-shield` alias when
+   provisioned — do not hand-run `npm publish`).
 4. GitHub Release from the `CHANGELOG.md` entry for the new version.
 5. Smoke: `npx bla-agents@latest setup -y` + `bla harden .` on a fresh machine  
 
