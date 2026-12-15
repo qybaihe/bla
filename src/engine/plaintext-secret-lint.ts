@@ -45,7 +45,13 @@ export interface PlaintextSecretFinding {
   readonly id: PlaintextSecretFindingId;
   readonly severity: PlaintextSecretSeverity;
   readonly summary: string;
+  /** Redacted display evidence (`redacted:<class>:<chars>:<sha-prefix>`); safe to share. */
   readonly evidence: string;
+  /**
+   * Verbatim sensitive value — INTERNAL ONLY (harden's plaintext-survivor
+   * needle scan). Do not serialize this field into shared reports; use
+   * `evidence` instead.
+   */
   readonly literal: string;
   /** 1-based source line of the literal, when the extractor could place it. */
   readonly line?: number;
@@ -1030,7 +1036,12 @@ export function lintPlaintextSecretsSource(
         inRegex === true
           ? `Cleartext sensitive value inside a regular expression (${id}) — bla_harden rebuilds such a regex from a split string at maximum / bankrupt only; bla_encrypt_strings and the lower intensities leave it readable: build it with new RegExp(<string literal>) or move the value out of the shipped file`
           : `Cleartext sensitive literal (${id})`,
-      evidence: lit.slice(0, 120),
+      // Evidence goes into shareable reports (packaging gates, SARIF, CI
+      // logs): never the secret bytes. Class + length + sha prefix is
+      // enough to act on; the verbatim value lives only in `literal`,
+      // which is internal (harden's survivor-scan needle; previews clip
+      // it to 20 chars there).
+      evidence: `redacted:${id}:${lit.length}:${sha256Prefix(lit)}`,
       literal: lit.length > 200 ? `${lit.slice(0, 200)}…` : lit,
       ...(line !== undefined ? { line } : {}),
       ...(inRegex === true ? { inRegex: true as const } : {}),
