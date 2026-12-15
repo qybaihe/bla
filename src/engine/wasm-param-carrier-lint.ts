@@ -190,6 +190,21 @@ export function lintWasmParamCarrierBuffer(
     deduped.push(f);
   }
 
+  // SF-18: a truncated scan never reads as clean. Padding past the window
+  // must refuse bankrupt harden (error finding), mirroring the seal-lint
+  // oversized posture, instead of passing on an unexamined tail.
+  if (truncated && !deduped.some((f) => f.id === "clear-wasm-walk-truncated")) {
+    deduped.push({
+      id: "clear-wasm-walk-truncated",
+      severity: "error",
+      summary:
+        "WASM param-carrier scan window was truncated; the tail beyond the window was not linted and may hide a carrier.",
+      evidence: `scanBytes=${MAX_SCAN_BYTES}`,
+      offset: MAX_SCAN_BYTES,
+      magic: "",
+    });
+  }
+
   const shouldRefuseBankrupt = deduped.some((f) => f.severity === "error");
   return {
     schema: WASM_PARAM_CARRIER_SCHEMA,
@@ -202,7 +217,7 @@ export function lintWasmParamCarrierBuffer(
     oneLineAdvice:
       deduped.length === 0
         ? truncated
-          ? "No clear WASM param/cipher ASCII carrier magic detected in the first 32 MiB; the scan window was truncated and the rest of the file was not linted."
+          ? "ERROR: The WASM param-carrier scan window was truncated; the rest of the file was not linted. Shrink the artifact or split it before treating it as clean."
           : "No clear WASM param/cipher ASCII carrier magic detected (heuristic)."
         : "ERROR: Clear WASM param/cipher carrier magic (e.g. R3PARM/R3CIPH/R2SEAL). Encrypt or relocate runtime params; bankrupt harden refuses unless allowWasmClearParamCarriers / --allow-wasm-clear-params / allow_wasm_clear_params. Defensive guidance only — full data-section encryption remains a follow-up.",
   };
