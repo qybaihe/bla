@@ -180,6 +180,23 @@ function requireRange(buf: Buffer, offset: number, size: number, what: string): 
   }
 }
 
+/**
+ * SF-21: declared counts are attacker-controlled u32s. Each encoded member
+ * needs at least one byte in the file, so a count larger than the remaining
+ * buffer can never be honest — refuse it by name before looping/allocation.
+ */
+const MAX_DEX_MEMBER_COUNT = 1_000_000;
+
+function assertCountBounded(buf: Buffer, offset: number, count: number, what: string): void {
+  if (!Number.isSafeInteger(count) || count < 0 || count > MAX_DEX_MEMBER_COUNT) {
+    fail(`${what} count ${count} exceeds the ${MAX_DEX_MEMBER_COUNT} cap`);
+  }
+  const remaining = buf.length - offset;
+  if (count > remaining) {
+    fail(`${what} count ${count} exceeds the ${remaining} remaining bytes`);
+  }
+}
+
 export function encodeUleb128(value: number): Buffer {
   const bytes: number[] = [];
   let v = value >>> 0;
@@ -544,10 +561,12 @@ function sizeOfCodeItem(buf: Buffer, offset: number): number {
     i += triesSize * 8;
     const count = readUleb128(buf, i);
     i = count.next;
+    assertCountBounded(buf, i, count.value, "code_item catch-handler count");
     for (let n = 0; n < count.value; n++) {
       const signed = readSleb128(buf, i);
       i = signed.next;
       const typed = Math.abs(signed.value);
+      assertCountBounded(buf, i, typed, "code_item typed-handler count");
       for (let t = 0; t < typed; t++) {
         i = readUleb128(buf, i).next;
         i = readUleb128(buf, i).next;
@@ -565,6 +584,7 @@ function parseClassData(buf: Buffer, offset: number): DexClassData {
   const virtualSize = readUleb128(buf, directSize.next);
   let i = virtualSize.next;
   const readFields = (count: number): DexEncodedField[] => {
+    assertCountBounded(buf, i, count, "class_data field count");
     const out: DexEncodedField[] = [];
     for (let n = 0; n < count; n++) {
       const idx = readUleb128(buf, i);
@@ -575,6 +595,7 @@ function parseClassData(buf: Buffer, offset: number): DexClassData {
     return out;
   };
   const readMethods = (count: number): DexEncodedMethod[] => {
+    assertCountBounded(buf, i, count, "class_data method count");
     const out: DexEncodedMethod[] = [];
     for (let n = 0; n < count; n++) {
       const idx = readUleb128(buf, i);
