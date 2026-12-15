@@ -40,6 +40,7 @@ import {
 } from "./canary-honeypot.js";
 import {
   generateSystemDiagnosticDecoy,
+  type DiagnosticTargetPlatform,
   type SystemDiagnosticDecoyEntry,
   type SystemDiagnosticDecoyResult,
 } from "./system-diagnostic-decoy.js";
@@ -118,9 +119,20 @@ export interface CounterReaDeceptionSuiteResult {
  * `hypothesis-revision-decoy`). Every result is returned on
  * {@link CounterReaDeceptionSuiteResult}; none is computed-and-dropped.
  */
+export interface CounterReaDeceptionSuiteOptions {
+  /**
+   * Target OS for the system-diagnostic catalog. Omitting it keeps the
+   * historical mixed default catalog exactly; passing it (the JS shield
+   * passes the host-independent artifact platform when known) stops
+   * macOS-first rabbit holes from landing in Windows/Linux artifacts.
+   */
+  readonly diagnosticPlatform?: DiagnosticTargetPlatform;
+}
+
 export function generateCounterReaDeceptionSuite(
   prng: SeededPrng,
   intensity: ProtectionIntensity = "balanced",
+  options: CounterReaDeceptionSuiteOptions = {},
 ): CounterReaDeceptionSuiteResult {
   const shadowLogic = generateShadowBusinessLogic(prng, intensity);
   const evidencePoison = generateEvidenceContractPoison(prng, intensity);
@@ -131,7 +143,11 @@ export function generateCounterReaDeceptionSuite(
   const diffNoise = generateVersionDiffNoise(prng, intensity);
   const crashDecoy = generateCrashTraceDecoy(prng, intensity);
   const canaryHoneypot = generateCanaryHoneypot(prng, intensity);
-  const systemDiagnostics = generateSystemDiagnosticDecoy(prng, intensity);
+  const systemDiagnostics = generateSystemDiagnosticDecoy(prng, intensity, {
+    ...(options.diagnosticPlatform !== undefined
+      ? { platform: options.diagnosticPlatform }
+      : {}),
+  });
   const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
   const hypothesisRevision = generateHypothesisRevisionDecoy(prng, intensity);
 
