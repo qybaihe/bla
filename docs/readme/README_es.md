@@ -158,7 +158,7 @@ BLA separa las proyecciones modeladas de las mediciones reales. A continuación 
 
 ### Sobrecarga de ingeniería (medida)
 
-En un fixture de JS de 21 módulos (61,142 B de código fuente), un benchmark A/B intercalado (PR [#344](https://github.com/qybaihe/bla/pull/344)) redujo el tiempo de compilación p50 en un 36.3% con `bankrupt` (2,169.73 → 1,381.48 ms) y en un 35.9% con `balanced` (981.79 → 628.92 ms), con una salida idéntica byte a byte. El inicio + la ejecución del proceso midieron 52.5 ms sin proteger frente a 64.6 ms con `balanced` (ratio pareado de 1.16×) y 63.9 ms con `bankrupt` (1.32×): alrededor de 11–12 ms de costo único de preámbulo por proceso CLI de corta duración. El tamaño del artefacto emitido fue de 5,000,060 B (81.8×). La CI ejecuta 249 archivos de pruebas (1,725+ pruebas) en Ubuntu (Node 22.23.4 & 24), macOS (Node 24) y Windows (Node 24). Reproduce las cifras de compilación con:
+En un fixture de JS de 21 módulos (61,142 B de código fuente), un benchmark A/B intercalado (PR [#344](https://github.com/qybaihe/bla/pull/344)) redujo el tiempo de compilación p50 en un 36.3% con `bankrupt` (2,169.73 → 1,381.48 ms) y en un 35.9% con `balanced` (981.79 → 628.92 ms), con una salida idéntica byte a byte. El inicio + la ejecución del proceso midieron 52.5 ms sin proteger frente a 64.6 ms con `balanced` (ratio pareado de 1.16×) y 63.9 ms con `bankrupt` (1.32×): alrededor de 11–12 ms de costo único de preámbulo por proceso CLI de corta duración. El tamaño del artefacto emitido fue de 5,000,060 B (81.8×). Reproduce las cifras de compilación con:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

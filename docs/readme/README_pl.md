@@ -161,7 +161,7 @@ npx bla-agents benchmark
 
 ### Narzut inżynieryjny (zmierzony)
 
-Na fiksturze JS z 21 modułami (61,142 B kodu źródłowego) przeplatany benchmark A/B (PR #344) skrócił medianę (p50) czasu zegarowego kompilacji o 36,3% w trybie `bankrupt` (2,169.73 → 1,381.48 ms) i o 35,9% w trybie `balanced` (981.79 → 628.92 ms) przy identycznym bajt po bajcie wyniku. Uruchomienie procesu + wykonanie zmierzono na 52.5 ms bez ochrony wobec 64.6 ms w `balanced` (iloraz parowany 1.16×) i 63.9 ms w `bankrupt` (1.32×) — około 11–12 ms jednorazowego kosztu preambuły na krótkotrwały proces CLI. Rozmiar wygenerowanego artefaktu wyniósł 5,000,060 B (81.8×). CI uruchamia 249 plików testowych (ponad 1,725 testów) na Ubuntu (Node 22.23.4 i 24), macOS (Node 24) i Windows (Node 24). Odtwórz wyniki kompilacji za pomocą:
+Na fiksturze JS z 21 modułami (61,142 B kodu źródłowego) przeplatany benchmark A/B (PR #344) skrócił medianę (p50) czasu zegarowego kompilacji o 36,3% w trybie `bankrupt` (2,169.73 → 1,381.48 ms) i o 35,9% w trybie `balanced` (981.79 → 628.92 ms) przy identycznym bajt po bajcie wyniku. Uruchomienie procesu + wykonanie zmierzono na 52.5 ms bez ochrony wobec 64.6 ms w `balanced` (iloraz parowany 1.16×) i 63.9 ms w `bankrupt` (1.32×) — około 11–12 ms jednorazowego kosztu preambuły na krótkotrwały proces CLI. Rozmiar wygenerowanego artefaktu wyniósł 5,000,060 B (81.8×). Odtwórz wyniki kompilacji za pomocą:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

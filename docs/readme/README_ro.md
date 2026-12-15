@@ -161,7 +161,7 @@ npx bla-agents benchmark
 
 ### Cost suplimentar de inginerie (măsurat)
 
-Pe un fixture JS cu 21 de module (61,142 B cod sursă), benchmark-ul A/B intercalat (PR #344) a redus timpul median (p50) de compilare cu 36,3% în modul `bankrupt` (2,169.73 → 1,381.48 ms) și cu 35,9% în modul `balanced` (981.79 → 628.92 ms), cu ieșire identică octet cu octet. Pornirea procesului + execuția au măsurat 52.5 ms fără protecție față de 64.6 ms în `balanced` (raport împerecheat 1.16×) și 63.9 ms în `bankrupt` (1.32×) — aproximativ 11–12 ms cost unic de preambul per proces CLI de scurtă durată. Dimensiunea artefactului generat a fost de 5,000,060 B (81.8×). CI-ul rulează 249 de fișiere de test (peste 1,725 de teste) pe Ubuntu (Node 22.23.4 și 24), macOS (Node 24) și Windows (Node 24). Reproduce cifrele de compilare cu:
+Pe un fixture JS cu 21 de module (61,142 B cod sursă), benchmark-ul A/B intercalat (PR #344) a redus timpul median (p50) de compilare cu 36,3% în modul `bankrupt` (2,169.73 → 1,381.48 ms) și cu 35,9% în modul `balanced` (981.79 → 628.92 ms), cu ieșire identică octet cu octet. Pornirea procesului + execuția au măsurat 52.5 ms fără protecție față de 64.6 ms în `balanced` (raport împerecheat 1.16×) și 63.9 ms în `bankrupt` (1.32×) — aproximativ 11–12 ms cost unic de preambul per proces CLI de scurtă durată. Dimensiunea artefactului generat a fost de 5,000,060 B (81.8×). Reproduce cifrele de compilare cu:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

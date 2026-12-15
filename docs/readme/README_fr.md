@@ -158,7 +158,7 @@ BLA distingue les projections modélisées des mesures réelles. Voici les résu
 
 ### Surcoût d'ingénierie (mesuré)
 
-Sur un fixture JS de 21 modules (61,142 B de source), un benchmark A/B entrelacé (PR [#344](https://github.com/qybaihe/bla/pull/344)) a réduit le temps de build médian (p50) de 36.3 % en mode `bankrupt` (2,169.73 → 1,381.48 ms) et de 35.9 % en mode `balanced` (981.79 → 628.92 ms), avec un résultat identique octet par octet. Le démarrage + l'exécution du processus ont été mesurés à 52.5 ms sans protection contre 64.6 ms en `balanced` (ratio apparié 1.16×) et 63.9 ms en `bankrupt` (1.32×) — soit environ 11–12 ms de coût unique de préambule par processus CLI de courte durée. La taille de l'artefact généré était de 5,000,060 B (81.8×). La CI exécute 249 fichiers de tests (1,725+ tests) sous Ubuntu (Node 22.23.4 & 24), macOS (Node 24) et Windows (Node 24). Pour reproduire les chiffres de build :
+Sur un fixture JS de 21 modules (61,142 B de source), un benchmark A/B entrelacé (PR [#344](https://github.com/qybaihe/bla/pull/344)) a réduit le temps de build médian (p50) de 36.3 % en mode `bankrupt` (2,169.73 → 1,381.48 ms) et de 35.9 % en mode `balanced` (981.79 → 628.92 ms), avec un résultat identique octet par octet. Le démarrage + l'exécution du processus ont été mesurés à 52.5 ms sans protection contre 64.6 ms en `balanced` (ratio apparié 1.16×) et 63.9 ms en `bankrupt` (1.32×) — soit environ 11–12 ms de coût unique de préambule par processus CLI de courte durée. La taille de l'artefact généré était de 5,000,060 B (81.8×). Pour reproduire les chiffres de build :
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

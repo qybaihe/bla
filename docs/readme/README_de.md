@@ -158,7 +158,7 @@ BLA trennt modellierte Projektionen von realen Messungen. Im Folgenden finden Si
 
 ### Engineering-Overhead (gemessen)
 
-Auf einem JS-Testfixture mit 21 Modulen (61,142 B Quellcode) senkte ein verschachteltes A/B-Benchmarking (PR [#344](https://github.com/qybaihe/bla/pull/344)) die Build-Wandzeit (p50) bei `bankrupt` um 36.3 % (2,169.73 → 1,381.48 ms) und bei `balanced` um 35.9 % (981.79 → 628.92 ms) bei byte-identischem Output. Prozessstart + Ausführung lagen ungehärtet bei 52.5 ms gegenüber 64.6 ms bei `balanced` (gepaartes Verhältnis 1.16×) und 63.9 ms bei `bankrupt` (1.32×) — etwa 11–12 ms einmaliger Präambel-Overhead pro kurzlebigem CLI-Prozess. Die Größe des erzeugten Artefakts betrug 5,000,060 B (81.8×). Die CI führt 249 Testdateien (1,725+ Tests) unter Ubuntu (Node 22.23.4 & 24), macOS (Node 24) und Windows (Node 24) aus. Reproduzieren Sie die Build-Werte mit:
+Auf einem JS-Testfixture mit 21 Modulen (61,142 B Quellcode) senkte ein verschachteltes A/B-Benchmarking (PR [#344](https://github.com/qybaihe/bla/pull/344)) die Build-Wandzeit (p50) bei `bankrupt` um 36.3 % (2,169.73 → 1,381.48 ms) und bei `balanced` um 35.9 % (981.79 → 628.92 ms) bei byte-identischem Output. Prozessstart + Ausführung lagen ungehärtet bei 52.5 ms gegenüber 64.6 ms bei `balanced` (gepaartes Verhältnis 1.16×) und 63.9 ms bei `bankrupt` (1.32×) — etwa 11–12 ms einmaliger Präambel-Overhead pro kurzlebigem CLI-Prozess. Die Größe des erzeugten Artefakts betrug 5,000,060 B (81.8×). Reproduzieren Sie die Build-Werte mit:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

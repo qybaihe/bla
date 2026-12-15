@@ -161,7 +161,7 @@ npx bla-agents benchmark
 
 ### Mühendislik ek yükü (ölçülen)
 
-21 modüllü bir JS fikstüründe (61,142 B kaynak kod), aralıklı A/B kıyaslaması (PR #344), bayt baytına özdeş çıktıyla derleme p50 duvar süresini `bankrupt` modunda %36,3 (2,169.73 → 1,381.48 ms) ve `balanced` modunda %35,9 (981.79 → 628.92 ms) oranında azalttı. Süreç başlatma + yürütme, korumasız 52.5 ms'ye karşılık `balanced` modunda 64.6 ms (eşleştirilmiş oran 1.16×) ve `bankrupt` modunda 63.9 ms (1.32×) ölçüldü — kısa ömürlü CLI süreci başına yaklaşık 11–12 ms tek seferlik ön ek maliyeti. Üretilen çıktı boyutu 5,000,060 B (81.8×) oldu. CI; Ubuntu (Node 22.23.4 ve 24), macOS (Node 24) ve Windows (Node 24) üzerinde 249 test dosyasını (1,725+ test) çalıştırır. Derleme sayılarını şununla yeniden üretin:
+21 modüllü bir JS fikstüründe (61,142 B kaynak kod), aralıklı A/B kıyaslaması (PR #344), bayt baytına özdeş çıktıyla derleme p50 duvar süresini `bankrupt` modunda %36,3 (2,169.73 → 1,381.48 ms) ve `balanced` modunda %35,9 (981.79 → 628.92 ms) oranında azalttı. Süreç başlatma + yürütme, korumasız 52.5 ms'ye karşılık `balanced` modunda 64.6 ms (eşleştirilmiş oran 1.16×) ve `bankrupt` modunda 63.9 ms (1.32×) ölçüldü — kısa ömürlü CLI süreci başına yaklaşık 11–12 ms tek seferlik ön ek maliyeti. Üretilen çıktı boyutu 5,000,060 B (81.8×) oldu. Derleme sayılarını şununla yeniden üretin:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5

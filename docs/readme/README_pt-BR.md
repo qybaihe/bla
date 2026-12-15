@@ -161,7 +161,7 @@ npx bla-agents benchmark
 
 ### Overhead de engenharia (medido)
 
-Em um fixture JS de 21 módulos (61,142 B de código-fonte), o benchmark A/B intercalado (PR #344) reduziu o tempo de parede p50 da compilação em 36,3% no modo `bankrupt` (2,169.73 → 1,381.48 ms) e em 35,9% no modo `balanced` (981.79 → 628.92 ms), com saída byte a byte idêntica. A inicialização + execução do processo mediu 52.5 ms sem proteção vs 64.6 ms em `balanced` (razão pareada de 1.16×) e 63.9 ms em `bankrupt` (1.32×) — cerca de 11–12 ms de custo único de preâmbulo por processo CLI de vida curta. O tamanho do artefato emitido foi de 5,000,060 B (81.8×). O CI executa 249 arquivos de teste (mais de 1,725 testes) no Ubuntu (Node 22.23.4 e 24), macOS (Node 24) e Windows (Node 24). Reproduza os números de compilação com:
+Em um fixture JS de 21 módulos (61,142 B de código-fonte), o benchmark A/B intercalado (PR #344) reduziu o tempo de parede p50 da compilação em 36,3% no modo `bankrupt` (2,169.73 → 1,381.48 ms) e em 35,9% no modo `balanced` (981.79 → 628.92 ms), com saída byte a byte idêntica. A inicialização + execução do processo mediu 52.5 ms sem proteção vs 64.6 ms em `balanced` (razão pareada de 1.16×) e 63.9 ms em `bankrupt` (1.32×) — cerca de 11–12 ms de custo único de preâmbulo por processo CLI de vida curta. O tamanho do artefato emitido foi de 5,000,060 B (81.8×). Reproduza os números de compilação com:
 
 ```bash
 node scripts/bench-harden.mjs --intensity=bankrupt --runs=5
