@@ -690,11 +690,21 @@ export function inspectSqliteBuffer(
 /**
  * Data minimization helper: removes or redacts specified sensitive columns from a
  * standalone SQLite database snapshot so forbidden secrets are never shipped in client artifacts.
+ *
+ * SF-21: DROP COLUMN + VACUUM rewrites the database destructively. Callers
+ * must acknowledge that explicitly (`acknowledgeDestructive: true`) so a
+ * production snapshot can never lose columns by accident.
  */
 export function minimizeSqliteDatabaseBuffer(
   bytes: Buffer,
   columnsToDrop: readonly { readonly table: string; readonly column: string }[],
+  options: { readonly acknowledgeDestructive?: boolean } = {},
 ): Buffer {
+  if (options.acknowledgeDestructive !== true) {
+    throw new Error(
+      "minimizeSqliteDatabaseBuffer drops columns destructively (DROP COLUMN + VACUUM); pass { acknowledgeDestructive: true } to confirm the input snapshot may be rewritten",
+    );
+  }
   validateSqliteStandaloneBuffer(bytes);
   const DatabaseSync = getDatabaseSyncClass();
   const tempDir = mkdtempSync(join(tmpdir(), "bla-sqlite-minimize-"));
