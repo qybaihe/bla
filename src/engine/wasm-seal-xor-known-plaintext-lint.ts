@@ -20,6 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
+import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
 import { extractWasmDataPayloads } from "./wasm-xor-mask-sidecar-lint.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -201,13 +202,18 @@ export function resolveSiblingSealPath(wasmPath: string, explicit?: string): str
     const abs = resolve(explicit);
     return existsSync(abs) && statSync(abs).isFile() ? abs : null;
   }
+  // RF-02: use the seal-commitment gate's own discovery so the two lints can
+  // never disagree about which sibling seals exist (`entitlement-seal.json`,
+  // `license-seal.json`, `*.seal.json`, ...). Deterministic preference keeps
+  // the historical order for the classic names, then falls back to sorted hits.
   const dir = dirname(resolve(wasmPath));
-  const candidates = ["seal.json", "bla-seal.json", ".bla-seal.json"];
-  for (const name of candidates) {
+  const preferred = ["seal.json", "bla-seal.json", ".bla-seal.json"];
+  for (const name of preferred) {
     const p = join(dir, name);
     if (existsSync(p) && statSync(p).isFile()) return p;
   }
-  return null;
+  const siblings = [...findSiblingSealSidecars(dir)].sort();
+  return siblings[0] ?? null;
 }
 
 export function lintWasmSealXorKnownPlaintextBuffer(
