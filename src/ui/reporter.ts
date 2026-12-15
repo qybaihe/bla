@@ -118,11 +118,14 @@ export function formatProtectionResult(res: ProtectionResult): string {
   const aEst = leadingAgentEstimate(res.afterAudit.agentEstimates);
   const tokenMult = (aEst.estimatedInputTokens / Math.max(1, bEst.estimatedInputTokens)).toFixed(1);
   const costMult = (aEst.estimatedCostUsd / Math.max(0.01, bEst.estimatedCostUsd)).toFixed(1);
+  const protectionHeadline = res.protectionSkipped !== undefined
+    ? `${ANSI.bold}${ANSI.red}🛡️  BLA Protection Skipped${ANSI.reset}`
+    : `${ANSI.bold}${ANSI.green}🛡️  BLA Adversarial Shield Successfully Injected!${ANSI.reset}`;
 
   return [
     formatBanner(),
     "",
-    `${ANSI.bold}${ANSI.green}🛡️  BLA Adversarial Shield Successfully Injected!${ANSI.reset} (${res.elapsedMs} ms)`,
+    `${protectionHeadline} (${res.elapsedMs} ms)`,
     "",
     `  ${ANSI.bold}Input Target:${ANSI.reset}      ${sanitizeTerminalText(res.inputPath)}`,
     `  ${ANSI.bold}Protected Output:${ANSI.reset}  ${ANSI.cyan}${sanitizeTerminalText(res.outputPath)}${ANSI.reset}`,
@@ -341,10 +344,15 @@ export function formatSetupReport(res: SetupRunResult): string {
 }
 
 export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string {
+  const defenseHeadline = rep.protection.protectionSkipped !== undefined
+    ? `${ANSI.bold}${ANSI.red}⚡ BLA One-Click Counter-REA Defense Protection Skipped${ANSI.reset}`
+    : rep.overallSuccess
+      ? `${ANSI.bold}${ANSI.blue}⚡ BLA One-Click Counter-REA Defense Hardening Complete!${ANSI.reset}`
+      : `${ANSI.bold}${ANSI.yellow}⚡ BLA One-Click Counter-REA Defense Hardening Completed with Warnings${ANSI.reset}`;
   const lines: string[] = [
     formatBanner(),
     "",
-    `${ANSI.bold}${ANSI.blue}⚡ BLA One-Click Counter-REA Defense Hardening Complete!${ANSI.reset}`,
+    defenseHeadline,
     "",
     `  ${ANSI.bold}Input Target:${ANSI.reset}      ${sanitizeTerminalText(rep.inputPath)}`,
     `  ${ANSI.bold}Hardened Output:${ANSI.reset}   ${ANSI.cyan}${sanitizeTerminalText(rep.outputPath)}${ANSI.reset}`,
