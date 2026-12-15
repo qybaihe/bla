@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.10] — 2026-12-15
+
+Physical output-root and config containment, redacted plaintext-secret evidence, structural shield-composition recognizers across ZIP/.NET/IL2CPP/DEX/BEAM, ELF extended-numbering and PE virtual-range overflow guards, bounded MCP native write-planning probes, host-diagnostic bundler skip warnings, and honest rename/deception/truncation reporting, integrating 25 verified community PRs (thanks @DeryFerd; 427 test files / 2,431 tests passing).
+
+### Security
+- **Physical output admission and config containment (#652):** `assertSafeOutDir` checks realpath-resolved path segments for `.git` / `.hg` / `.svn` / `node_modules` and refuses symlinked ancestors (preserving the macOS `/var`, `/tmp`, `/etc` system-alias exception), while `loadBlaConfig` enforces physical project containment for config-supplied `input` and `output` so in-tree junctions cannot escape the project.
+- **Redacted plaintext-secret evidence (#647):** `lintPlaintextSecretsSource` replaces verbatim cleartext in shareable finding `evidence` with `redacted:<id>:<len>:<sha-prefix>` while keeping the internal `literal` needle for `hardenProject`'s survivor scan.
+- **Structural shield recognizers (#658):** `auditTarget` and format inspectors require the composition a real protect run emits — sequential tarpit runs for IL2CPP (`>=32` from index 0) and DEX (`>=12` plus SGX/TPM2 descriptors), the exact 16-slot P/Invoke + budget tail for .NET, the full enclave manifest shape for ZIP archives, and a decoded `[BLA-BEAM-SHIELD]` atom for BEAM — instead of counting planted marker strings.
+- **Session copy discipline (#639):** `ReferenceTenantAuthorizationService.issueSession` returns a shallow copy of the stored session record so mutating the returned object cannot elevate `role`, clear `revoked`, or extend `expiresAtMs` on the live session.
+
+### Added
+- **Machine-readable manifest authentication verdict (#655):** `ManifestVerifyResult` exposes `authenticated` (`true` only when a caller-pinned public key matched and the signature verified), including the MCP `bla_verify` `require_pinned_key` error path.
+- **Full deception-suite node metric (#673):** `JsShieldTransformResult` and `ProtectionMetrics` surface `deceptionNodesInjected` (`totalDeceptionNodesInjected`) across all twelve deception families.
+- **Platform-aware diagnostic decoys (#674):** `generateCounterReaDeceptionSuite` accepts an optional `diagnosticPlatform` and forwards it to `generateSystemDiagnosticDecoy`, keeping the historical default catalog when omitted.
+
+### Fixed
+- **Per-call JS `llmDirectives` option (#645):** `transformJavaScriptWithBlaShield` honors `JsTransformOptions.llmDirectives` via `withLlmDirectives` for direct library callers while preserving the ambient stack when omitted.
+- **Bounded MCP native write planning (#653):** `plannedArtifactWrites` classifies Bun standalone carriers and native EOF-append hazards through chunked/descriptor probes (`detectBunStandaloneGraphInFile`, `detectNativeEofAppendHazardInFile`) instead of buffering entire native binaries before confirmation.
+- **IL2CPP section bounds (#660):** `protectIl2cppMetadataBuffer` refuses headers whose declared section offset/size pairs overrun EOF (skipping zero-size pairs), and documents why DEX decoy trailers stay outside the declared data region.
+- **ELF extended numbering (#661):** `validateElf64Layout` and `validateElfLayout` resolve `PN_XNUM`, zero `e_shnum`, and `SHN_XINDEX` from section header 0, and mapped ELF injectors decline extended-numbered inputs rather than wrapping sentinel fields.
+- **PE u32 virtual-range overflow guard (#662):** `injectMappedWindowsPeDecoySection` and `validatePeLayoutAfterProtection` reject aligned virtual ends or `SizeOfImage` above `0xffffffff`, declining injection instead of wrapping or throwing `ERR_OUT_OF_RANGE`.
+- **Host-diagnostic bundler skip warnings (#663):** unshielded chunk skips route to Rollup/Vite `this.warn`, Webpack `compilation.warnings` (as `Error` objects), and structured esbuild `onEnd` `result.warnings`, with `console.warn` retained as a fallback.
+- **Rename-skip honesty (#656):** `protectTarget` surfaces JS shield `renameSkippedBindings` (direct `eval`, `with`, or scope pinning) through `protectionWarnings` across JS, HTML inline scripts, and ASAR members.
+- **Release-hygiene file-cap truncation (#684):** `discoverAndLintReleaseHygiene` wires `walkBounded`'s `onTruncated` callback into `walkGaps` so hitting the 4,096-candidate cap reports `release-hygiene-scan-truncated` instead of silently dropping the tail.
+- **Fail-loud version sync (#670):** `scripts/sync-version.mjs` exits 1 when `src/identity.ts` carries a `version:` field in a shape the rewrite cannot update, instead of logging "already at".
+- **Site-sync deletion pruning (#671):** `scripts/sync-site.mjs` prunes deleted `website/` files and emptied directories from the published clone while preserving `.git` and site-repository root metadata (`README*`, `CNAME`, `LICENSE*`, `NOTICE*`).
+
+### Documentation
+- **Bundler export and archive claims (#664):** `website/llms-full.txt` names the `BlaWebpackPlugin` class export and describes admission-bounded ZIP support with APK refusal.
+- **Compile-time header CLI examples (#665):** `docs/installation.md` uses `emit-headers --lang c|rust|go -o <file>` so examples write the header files instead of printing to stdout.
+- **Version-agnostic publish checklist (#667):** `STATE.md` replaces the stale v1.4.0 checklist with the current `npm run release:patch` and tag-driven release workflow.
+- **Setup client and obligation family counts (#668):** `AGENTS.md`, `docs/cli-and-mcp.md`, and `docs/counter-rea-exhaustion.md` align with all 10 setup clients and all 26 `REA_OBLIGATION_FAMILIES`.
+- **Localized README test-count cleanup (#669):** drops stale `249 files / 1,725+ tests` claims across 22 localized READMEs.
+
+### Tests
+- **Direct reporter formatter coverage (#681):** unit tests cover `formatProtectionResult` (including empty-estimate failure and terminal sanitization), `formatDoctorReport`, and `formatOneClickDefenseReport`.
+
+### CI
+- **Read-only checkout credentials (#682):** sets `persist-credentials: false` on read-only checkouts in `ci.yml`, `rea-drift.yml`, and `website-pages.yml`.
+- **Scriptless CI dependency installs (#683):** `ci.yml` and `release.yml` install with `npm ci --ignore-scripts`.
+
 ## [3.10.9] — 2026-12-14
 
 Shared safe output-root admission for harden mirrors and apply staging across out-of-project paths, plus consistent empty-output-root fallback, integrating 1 verified community PR (thanks @DeryFerd; 410 test files / 2,375 tests passing).
