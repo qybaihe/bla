@@ -3455,6 +3455,9 @@ export async function handleMcpRequest(
           refused = result.status === "unverified" || result.status === "fail";
         }
 
+        // SF-06: cap the serialized response; oversized payloads collapse to
+        // a truncated summary that names the cap instead of flooding the client.
+        const capped = capMcpResponse(payload, name);
         return {
           jsonrpc: "2.0",
           id: req.id,
@@ -3465,10 +3468,10 @@ export async function handleMcpRequest(
                 // Same rule as the CLI: artifact-derived names must not carry
                 // C1 control bytes into host-rendered output. JSON.stringify
                 // leaves U+0080-U+009F intact; stringifySanitizedJson escapes them.
-                text: stringifySanitizedJson(payload, null, 2),
+                text: capped.text,
               },
             ],
-            structuredContent: payload,
+            structuredContent: capped.structured,
             // A refused write is a tool-level error the agent must act on.
             isError: refused,
           },
@@ -3506,6 +3509,33 @@ export async function handleMcpRequest(
       },
     };
   }
+}
+
+/**
+ * SF-06: enforce {@link MAX_MCP_RESPONSE_CHARS} on a tool payload. Under the
+ * cap the payload passes through (text is the sanitized pretty JSON, exactly
+ * as before). Over it, both channels become a small truncated summary that
+ * names the cap and the original size — never a silent cut.
+ */
+function capMcpResponse(
+  payload: unknown,
+  toolName: string,
+): { readonly text: string; readonly structured: unknown } {
+  const text = stringifySanitizedJson(payload, null, 2) ?? "";
+  if (text.length <= MAX_MCP_RESPONSE_CHARS) {
+    return { text, structured: payload };
+  }
+  const summary = {
+    tool: toolName,
+    truncated: true,
+    reason: `MCP response truncated: serialized payload was ${text.length} chars, above the ${MAX_MCP_RESPONSE_CHARS}-char response cap. Narrow the target (max_artifacts/offset/exclude) or call a more specific tool.`,
+    originalChars: text.length,
+    responseCapChars: MAX_MCP_RESPONSE_CHARS,
+  };
+  return {
+    text: stringifySanitizedJson(summary, null, 2) ?? "",
+    structured: summary,
+  };
 }
 
 function realpathIfPresent(root: string): string | undefined {
@@ -3573,6 +3603,13 @@ const preAbortedHardenRequests = new Map<string | number, AbortController>();
 export const MAX_STDIO_LINE_CHARS = 1_048_576;
 export const MAX_STDIO_PENDING_REQUESTS = 16;
 export const MAX_STDIO_PENDING_BYTES = 4 * 1024 * 1024;
+/**
+ * SF-06: hard cap on a single tool-call response (UTF-16 chars of serialized
+ * JSON). Request caps alone do not bound responses: a large tree can make an
+ * engine return megabytes that then flood the client context. Oversized
+ * payloads are replaced by an honest truncated summary.
+ */
+export const MAX_MCP_RESPONSE_CHARS = 1_000_000;
 
 export interface StdioLineProcessorHooks {
   readonly onLine: (line: string) => void;
