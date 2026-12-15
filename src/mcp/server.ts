@@ -2252,6 +2252,55 @@ function runLintWasmSealXorKnownPlaintext(args: Record<string, unknown>): WasmSe
   return lintWasmSealXorKnownPlaintextFile(abs, seal);
 }
 
+/** SF-06 path confinement: primary path args must resolve inside cwd. */
+const MCP_CONFINED_PATH_ARGS: Readonly<Record<string, readonly string[]>> = {
+  bla_harden: ["directory", "output_directory"],
+  bla_discover: ["directory"],
+  bla_defend: ["input_path", "output_path"],
+  bla_protect: ["input_path", "output_path"],
+  bla_audit: ["path"],
+  bla_verify: ["target_path", "original_path", "summary_path", "manifest_path", "public_key_path"],
+  bla_doctor: ["home_dir", "directory"],
+  bla_inspect_release: ["path"],
+  bla_init: ["directory"],
+  bla_weave_plan: ["path"],
+  bla_verify_weave: ["path"],
+  bla_lint: ["directory"],
+  bla_lint_lanes: ["path"],
+  bla_lint_seal: ["path"],
+  bla_lint_wasm_params: ["path"],
+  bla_lint_panel_derive: ["path"],
+  bla_lint_js_aes_unwrap: ["path"],
+  bla_lint_js_wasm_hydrate_dump: ["path"],
+  bla_lint_wasm_xor_mask_sidecar: ["path"],
+  bla_lint_wasm_seal_xor_known_plaintext: ["path", "seal_path"],
+  bla_lint_integrity_coverage: ["path"],
+  bla_run_lookup: ["summary_path"],
+  bla_polymorph_report: ["dirA", "dirB"],
+  bla_encrypt_strings: ["path", "out_dir"],
+  bla_lint_plaintext_secrets: ["path"],
+  bla_bind_scope: ["directory", "out_dir", "entry_path"],
+  bla_lint_bind_scope: ["path"],
+};
+
+function assertMcpPathConfinement(toolName: string, args: Record<string, unknown>): void {
+  const keys = MCP_CONFINED_PATH_ARGS[toolName];
+  if (keys === undefined) return;
+  const rootAbs = resolvePath(process.cwd());
+  const rootCmp = process.platform === "win32" ? rootAbs.toLowerCase() : rootAbs;
+  for (const key of keys) {
+    const raw = args[key];
+    if (typeof raw !== "string" || raw.trim().length === 0) continue;
+    const abs = resolvePath(raw);
+    const cmp = process.platform === "win32" ? abs.toLowerCase() : abs;
+    if (cmp !== rootCmp && !cmp.startsWith(`${rootCmp}${process.platform === "win32" ? "\\" : "/"}`)) {
+      throw new Error(
+        `Refusing ${toolName} ${key} outside the MCP project root (confined to ${rootAbs}): ${abs}`,
+      );
+    }
+  }
+}
+
 export function validateMcpToolCall(
   params: unknown,
 ):
@@ -2754,6 +2803,10 @@ export async function handleMcpRequest(
 
         const { tool, args } = validated;
         const name = tool.name;
+        // SF-06: confine primary path arguments to the server project root
+        // (process.cwd() at startup). A tool call naming a directory/file
+        // outside it is refused by name before any engine handler runs.
+        assertMcpPathConfinement(name, args);
         let payload: unknown;
 
         let refused = false;
