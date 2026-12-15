@@ -26,6 +26,9 @@ describe("version and public-claim drift", () => {
     expect(read("STATE.md")).toMatch(
       new RegExp(`\\*\\*Version:\\*\\*\\s*${escape(version)}`),
     );
+    expect(read("NIGHTLY.md")).toMatch(
+      new RegExp(`Latest release:\\s*\\*\\*${escape(version)}\\*\\*`),
+    );
     expect(read(".agents/skills/blind-llm-agents/SKILL.md")).toMatch(
       new RegExp(`\\n\\s{2}version:\\s*"${escape(version)}"`),
     );
