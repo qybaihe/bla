@@ -479,10 +479,29 @@ function adviceFor(reasons: readonly BindScopeRefuseReason[]): string {
  * replacement, so the lint requires the IIFE opener and its `})();` closer.
  */
 function entryRunsBindScopeCheck(source: string): boolean {
-  const opener = "(function " + BIND_SCOPE_RUNTIME_MARKER + "(){";
-  const start = source.indexOf(opener);
-  if (start < 0) return false;
-  return source.indexOf("})();", start + opener.length) >= 0;
+  // RF-03: the emitted shape is the default, but harmless formatting variants
+  // (extra whitespace, arrow IIFE with the marker comment/name attached) are
+  // the same runtime check. Require: an IIFE opener, the marker, and an
+  // invocation closer — marker-only text in a comment/string still fails
+  // the opener/closer pairing for the named-function form, and the arrow
+  // form additionally requires the marker token adjacent to the IIFE.
+  const named = source.search(
+    new RegExp(
+      String.raw`\(\s*function\s+${BIND_SCOPE_RUNTIME_MARKER}\s*\(\s*\)\s*\{`,
+    ),
+  );
+  if (named >= 0) {
+    // The opener must be real code, not comment text: its preceding char must
+    // be a statement boundary (start of source, newline, semicolon, braces).
+    const before = named > 0 ? source[named - 1] : "";
+    if (before !== "" && !/[\n;{}]/.test(before)) return false;
+    return /\}\s*\)\s*\(\s*\)\s*;?/.test(source.slice(named));
+  }
+  const arrow = source.search(/\(\s*\(\s*\)\s*=>\s*\{/);
+  if (arrow >= 0 && source.includes(BIND_SCOPE_RUNTIME_MARKER)) {
+    return /\}\s*\)\s*\(\s*\)\s*;?/.test(source.slice(arrow));
+  }
+  return false;
 }
 
 export function lintBindScopeFile(
