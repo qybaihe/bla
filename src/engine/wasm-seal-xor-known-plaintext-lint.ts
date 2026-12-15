@@ -266,8 +266,11 @@ export function lintWasmSealXorKnownPlaintextBuffer(
   const findings: WasmSealXorKnownPlaintextFinding[] = [];
   const payloads = extractWasmDataPayloads(scanned);
   for (const { memOff, payload } of payloads) {
-    const bases = [0];
-    if (payload.length > 256) bases.push(64, 128, 256);
+    // RF-02: stepped bases across the payload (same coverage rule as the
+    // XOR-mask lint). The known-plaintext recognizer (mask consistency +
+    // header shape) stays the precision gate.
+    const bases: number[] = [0];
+    for (let b = 16; b + HEADER < payload.length; b += 16) bases.push(b);
     for (const base of bases) {
       if (base + HEADER >= payload.length) continue;
       const hit = looksLikeSealRevisionKnownPlaintextPack(payload, commit, base);
