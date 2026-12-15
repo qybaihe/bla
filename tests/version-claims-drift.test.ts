@@ -39,6 +39,12 @@ describe("version and public-claim drift", () => {
 
     expect(read("CHANGELOG.md")).toContain(`## [${version}]`);
 
+    // The release notes are the artifact the publish checklist points at, so
+    // they have to exist for the version that is being published. The folder
+    // had drifted to v3.1.1 while the package shipped 3.10.x, and nothing
+    // noticed.
+    expect(readdirSync(join(ROOT, "docs", "releases"))).toContain(`v${version}.md`);
+
     for (const entry of readdirSync(join(ROOT, "challenge"), { withFileTypes: true })) {
       if (!entry.isDirectory() || !/^v\d+$/.test(entry.name)) continue;
       const sealRel = `challenge/${entry.name}/SEAL.json`;
