@@ -220,6 +220,41 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
     }
   }
 
+  // SF-19: a strong format extension wins over conflicting magic. The header
+  // above is still read (and PE/CLR probing still happens for extensionless
+  // files), but routing follows the declared format for files whose suffix
+  // unambiguously names it — a `.plist` carrying SQLite magic is a plist.
+  // Extensionless/unknown-suffix files keep the magic-first chain below.
+  const strongExtFormat: ArtifactFormat | undefined =
+    ext === ".plist" || ext === ".entitlements" || ext === ".mobileprovision"
+      ? "apple-plist"
+      : ext === ".sqlite" || ext === ".sqlite3"
+        ? "sqlite"
+        : ext === ".gguf"
+          ? "model-gguf"
+          : ext === ".dex"
+            ? "android-dex"
+            : ext === ".safetensors"
+              ? "model-safetensors"
+              : ext === ".asar"
+                ? "electron-asar"
+                : ext === ".wasm"
+                  ? "wasm"
+                  : ext === ".pyc"
+                    ? "python-pyc"
+                    : ext === ".class"
+                      ? "jvm-class"
+                      : ext === ".beam"
+                        ? "erlang-beam"
+                        : ext === ".uf2"
+                          ? "firmware-uf2"
+                          : ext === ".pcap" || ext === ".pcapng" || ext === ".cap"
+                            ? "pcap-capture"
+                            : ext === ".apk"
+                              ? "android-apk"
+                              : undefined;
+  if (strongExtFormat !== undefined) return strongExtFormat;
+
   // 0. Apple Binary PropertyList (`bplist00` / `bplist01`)
   if (
     header.length >= 8 &&
