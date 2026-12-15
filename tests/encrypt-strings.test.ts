@@ -155,8 +155,10 @@ module.exports = { unlock };
       path: dir,
       seed: "ast-seed",
       outDir: join(dir, "out"),
+      allowPlaintextSurvivors: true,
     });
-    expect(report.status).toBe("ok");
+    expect(report.status).toBe("partial");
+    expect(report.postLintClean).toBe(false);
     expect(report.totalEncrypted).toBe(2);
 
     const out = readFileSync(join(dir, "out", "license.cjs"), "utf8");
@@ -173,7 +175,8 @@ module.exports = { unlock };
       path: join(dir, "out"),
       seed: "ast-seed",
       outDir: join(dir, "out2"),
+      allowPlaintextSurvivors: true,
     });
-    expect(second.status).toBe("noop");
+    expect(second.status).toBe("partial");
   });
 });

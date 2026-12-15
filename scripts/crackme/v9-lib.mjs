@@ -460,8 +460,8 @@ export async function hardenChallenge({ key, flag, outDir, seed = privateSeed(ke
 
     // Stage 2: Apply bla_encrypt_strings (XOR keystream) and verify 0 blocking bla_lint gates
     const encRes = encryptStrings({ path: stage, seed });
-    if (encRes.status === "error" || encRes.totalEncrypted < 1) {
-      throw new Error("Stage 2 bla_encrypt_strings failed to mask sensitive literals");
+    if (encRes.status === "error" || encRes.status === "refused" || encRes.totalEncrypted < 1) {
+      throw new Error(`Stage 2 bla_encrypt_strings failed to mask sensitive literals (status: ${encRes.status})`);
     }
     const gates = scanPackagingGates({ directory: stage, intensity: INTENSITY });
     if (gates.shouldRefuseBankrupt) {

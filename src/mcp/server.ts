@@ -3290,11 +3290,14 @@ export async function handleMcpRequest(
               : {}),
           };
           const dryRun = args.dry_run === true;
+          // Only files that would actually be written need overwrite
+          // confirmation: a file refused by the post-transform lint writes
+          // nothing even with confirm_overwrite.
           const clobbered = dryRun
             ? []
             : existingPaths(
                 encryptStrings({ ...encryptArgs, dryRun: true })
-                  .files.filter((f) => f.encryptedCount > 0)
+                  .files.filter((f) => f.encryptedCount > 0 && f.postLintClean !== false)
                   .map((f) => f.outPath),
               );
           if (clobbered.length > 0 && !confirmed) {
@@ -3313,7 +3316,7 @@ export async function handleMcpRequest(
               written.length > 0
                 ? { ...redacted, writeReceipt: writeReceipt(written, clobbered, confirmed) }
                 : redacted;
-            refused = report.status === "error";
+            refused = report.status === "error" || report.status === "refused";
           }
         } else if (name === "bla_lint_plaintext_secrets") {
           const allow = args.allow_plaintext_string === true;
