@@ -164,6 +164,17 @@ export function writeZipArchive(
   let localOffset = 0;
 
   for (const file of files) {
+    // SF-21: the reader only admits printable-ASCII names (32..126). Refuse
+    // anything else here instead of emitting an archive readZipEntries
+    // cannot read back.
+    if (file.name.length === 0 || [...file.name].some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code < 32 || code > 126;
+    })) {
+      throw new UnsupportedArchiveError(
+        `entry name is outside the supported printable-ASCII range: ${JSON.stringify(file.name)}`,
+      );
+    }
     const nameBuf = Buffer.from(file.name, "utf8");
     const uncompressedSize = file.data.length;
     const crc = crc32(file.data);
