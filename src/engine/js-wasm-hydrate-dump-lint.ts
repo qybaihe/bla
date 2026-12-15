@@ -16,6 +16,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { parse } from "@babel/parser";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
@@ -119,6 +120,73 @@ function finding(
   };
 }
 
+/**
+ * SF-18: AST pass for real member/call shapes regex misses: computed
+ * `.buffer` access (`memory["buffer"]`), computed hydrate calls, and
+ * `WebAssembly.instantiate` member calls. Returns null on parse failure so
+ * regex heuristics stand; on a clean parse the AST decides invocation.
+ */
+function detectAstHydrateSignals(text: string): {
+  hasMemoryBufferRead: boolean;
+  hasHydrateCall: boolean;
+  hasWasmInstantiate: boolean;
+} | null {
+  let ast: ReturnType<typeof parse>;
+  try {
+    ast = parse(text, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      errorRecovery: false,
+      plugins: ["decorators-legacy"],
+    });
+  } catch {
+    return null;
+  }
+  let hasMemoryBufferRead = false;
+  let hasHydrateCall = false;
+  let hasWasmInstantiate = false;
+  const memberName = (node: Record<string, unknown>): string => {
+    const prop = node.property as Record<string, unknown> | undefined;
+    if (node.computed === true && prop?.type === "StringLiteral" && typeof prop.value === "string") return prop.value;
+    if (prop?.type === "Identifier" && typeof prop.name === "string") return prop.name;
+    return "";
+  };
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== "object") return;
+    const rec = node as Record<string, unknown>;
+    if (rec.type === "MemberExpression") {
+      const name = memberName(rec);
+      if (name === "buffer") hasMemoryBufferRead = true;
+      if (name === "instantiate") {
+        const obj = rec.object as Record<string, unknown> | undefined;
+        if (obj?.type === "Identifier" && obj.name === "WebAssembly") hasWasmInstantiate = true;
+      }
+      if (name === "hydrate") hasHydrateCall = true;
+    }
+    if (rec.type === "CallExpression") {
+      const callee = rec.callee as Record<string, unknown> | undefined;
+      if (callee?.type === "Identifier" && callee.name === "hydrate") hasHydrateCall = true;
+    }
+    if (rec.type === "NewExpression") {
+      const callee = rec.callee as Record<string, unknown> | undefined;
+      const cn = callee?.type === "Identifier" && typeof callee.name === "string" ? callee.name : "";
+      if (/^(?:(?:Big)?(?:Uint|Int|Float)\d*(?:Clamped)?Array|DataView)$/.test(cn)) {
+        const args = (rec.arguments as unknown[] | undefined) ?? [];
+        const first = args[0] as Record<string, unknown> | undefined;
+        if (first?.type === "MemberExpression" && memberName(first) === "buffer") {
+          hasMemoryBufferRead = true;
+        }
+      }
+    }
+    for (const value of Object.values(rec)) {
+      if (Array.isArray(value)) for (const child of value) visit(child);
+      else if (value !== null && typeof value === "object") visit(value);
+    }
+  };
+  visit(ast.program);
+  return { hasMemoryBufferRead, hasHydrateCall, hasWasmInstantiate };
+}
+
 function detectSignals(text: string): {
   hasMemoryBufferRead: boolean;
   hasHydrateCall: boolean;
@@ -178,7 +246,28 @@ export function lintJsWasmHydrateDumpSource(
   const truncated = source.length > MAX_SCAN_CHARS;
   const text = truncated ? source.slice(0, MAX_SCAN_CHARS) : source;
   const sha256Prefix = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
-  const signals = detectSignals(text);
+  const regexSignals = detectSignals(text);
+  // SF-18: a clean parse decides invocation for memory/hydrate/instantiate;
+  // layout decode (name+read heuristics) keeps the regex verdict.
+  const astSignals = detectAstHydrateSignals(text);
+  const signals =
+    astSignals === null
+      ? regexSignals
+      : {
+          ...regexSignals,
+          hasMemoryBufferRead: astSignals.hasMemoryBufferRead,
+          hasHydrateCall: astSignals.hasHydrateCall,
+          hasWasmInstantiate: astSignals.hasWasmInstantiate,
+          evidence: {
+            ...regexSignals.evidence,
+            ...(astSignals.hasMemoryBufferRead && !regexSignals.evidence.memory
+              ? { memory: "memory[\"buffer\"] (AST)" }
+              : {}),
+            ...(astSignals.hasHydrateCall && !regexSignals.evidence.hydrate
+              ? { hydrate: "hydrate (AST)" }
+              : {}),
+          },
+        };
   const findings: JsWasmHydrateDumpFinding[] = [];
 
   if (signals.hasMemoryBufferRead) {
@@ -216,6 +305,10 @@ export function lintJsWasmHydrateDumpSource(
     signals.hasMemoryBufferRead &&
     signals.hasParamLayoutDecode &&
     (signals.hasHydrateCall || signals.hasWasmInstantiate);
+  // SF-18: AST-proven memory read + layout decode is already the dump (the
+  // third signal only names how execution got there). Refuse on either pair.
+  const memoryAndLayout =
+    signals.hasMemoryBufferRead && signals.hasParamLayoutDecode;
   if (combo) {
     findings.push(
       finding(
@@ -241,7 +334,7 @@ export function lintJsWasmHydrateDumpSource(
     }
   }
   const deduped = [...byId.values()];
-  const shouldRefuseBankrupt = combo;
+  const shouldRefuseBankrupt = combo || memoryAndLayout;
 
   return {
     schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
