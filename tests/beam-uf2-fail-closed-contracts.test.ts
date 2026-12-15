@@ -101,6 +101,8 @@ describe("UF2 firmware parser fail-closed contracts", () => {
     const result = protectUf2FirmwareBuffer(original, { intensity: "balanced", seed: "uf2-contract" });
     expect(result.originalBlocksPreserved).toBe(1);
     expect(result.blocksInjected).toBeGreaterThan(0);
+    // The report has to count the decoy families the shield really emitted.
+    expect(result.decoyFamilies).toBeGreaterThan(0);
     expect(result.buffer.subarray(0, UF2_BLOCK_BYTES).equals(original)).toBe(true);
     expect(inspectUf2Firmware(result.buffer).validMagic).toBe(true);
   });
