@@ -2376,12 +2376,14 @@ function hardenProjectCore(
         );
       }
     }
-    // The mirror is a copy of the project, so the shared admission gate applies
-    // to the caller's path itself, not only to the part inside the project: an
-    // agent may point `output_directory` at another repo's `.git/hooks`, at a
-    // `node_modules` tree, or at a filesystem root, and nothing there reads it.
-    assertSafeOutDir(outputRoot);
   }
+  // SF-20: the default `.bla-hardened` mirror gets the same admission as an
+  // explicit outputDirectory. The mirror is a copy of the project, so it must
+  // never land inside a VCS/dependency tree or behind a symlinked ancestor
+  // just because the caller omitted the option. An agent may point
+  // `output_directory` at another repo's `.git/hooks`, at a `node_modules`
+  // tree, or at a filesystem root, and nothing there reads it.
+  assertSafeOutDir(outputRoot);
 
   const dryRun = options.dryRun === true;
   const discovery = discoverHardenTargets(absDir, {
