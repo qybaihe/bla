@@ -14,8 +14,8 @@ BLA's Resource Exhaustion Engine is engineered directly from a line-by-line audi
 | `SqliteDatabaseLimits.ts:28` | `SqliteColumnEvaluationFailure` | `1` uncomputable cell | With `--sqlite-eval-trap` / `sqlite_eval_trap` (opt-in): injects `GENERATED ALWAYS AS (enclave_unseal_payload(...)) VIRTUAL` columns that fail on REA's bare read-only connection — and on the application's own `PRAGMA integrity_check` / `VACUUM`. The default decoy columns are plain SQL. |
 | `SafetensorsHeader.ts:74` / `GgufHeader.ts:121` | `MODEL_JSON_NESTING` / `MODEL_METADATA_NESTING` | `32` levels | Embeds 35-level nested JSON / GGUF ARRAY structures. |
 
-## 2. 22-Family `ReconstructionObligationLedger` Flood (`obligation-flooder.ts`)
+## 2. 26-Family `ReconstructionObligationLedger` Flood (`obligation-flooder.ts`)
 
-In `REA/src/application/ReconstructionObligationPolicies.ts`, every detected application or semantic boundary node (`context-bridge-api`, `ipc-channel`, `ipc-handler`, `endpoint`, `storage`, `worker`, `service-worker`, `native-addon`, `child-process`, `stdio`, `signal`, `config-source`, `request`, `response`, `boundary`, `resource`, `event`, `timer`, `promise`, `task`) forces the coding agent to construct 3–4 separate verification fixtures (`positive`, `negative`, `malformed`, `cancellation`, `teardown`).
+In `REA/src/application/ReconstructionObligationPolicies.ts`, every detected application or semantic boundary node (`package`, `installer`, `context-bridge-api`, `ipc-channel`, `ipc-handler`, `url-scheme`, `endpoint`, `storage`, `worker`, `service-worker`, `native-addon`, `native-export`, `managed-pinvoke-import`, `managed-native-implementation`, `child-process`, `stdio`, `signal`, `config-source`, `request`, `response`, `boundary`, `resource`, `event`, `timer`, `promise`, `task` — all 26 families in `REA_OBLIGATION_FAMILIES`) forces the coding agent to construct 2–4 separate verification fixtures (`positive`, `negative`, `malformed`, `cancellation`, `teardown`).
 
-BLA injects dead-branch AST patterns matching all 22 obligation families, multiplying the agent's mandatory proof workload by **20x–60x** with zero runtime cost.
+BLA injects dead-branch AST patterns matching all 26 obligation families, multiplying the agent's mandatory proof workload by **20x–60x** with zero runtime cost.
