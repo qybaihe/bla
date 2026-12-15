@@ -211,10 +211,11 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     .map((f) => f.kind);
   const scanTruncated = findings.some((f) => f.kind === "release-hygiene-scan-truncated");
   const unreadable = findings.some((f) => f.kind === "release-hygiene-unreadable");
-  // An unreadable candidate is not evidence of a leak, but it is also not evidence
-  // of a clean tree: this gate exists to stop shipping populated .env / key files,
-  // so "could not read it" must not read as "there is nothing here".
-  const shouldRefuseBankrupt = leakKinds.length > 0 || unreadable;
+  // An unreadable or partially scanned candidate is not evidence of a leak,
+  // but it is also not evidence of a clean tree: this gate exists to stop
+  // shipping populated .env / key files, so "could not fully read it" must
+  // not read as "there is nothing here" (SF-18, same posture as unreadable).
+  const shouldRefuseBankrupt = leakKinds.length > 0 || unreadable || scanTruncated;
   const oneLineAdvice = leakKinds.length > 0
     ? `Remove leaked release-environment artifact "${name}" (${leakKinds.join(", ")}) from the shipping tree before hardening.`
     : unreadable
@@ -295,8 +296,8 @@ export function discoverAndLintReleaseHygiene(
           summary: `Release-hygiene scan of "${abs}" stopped at its depth or file-count limit, or could not read ${walkGaps.length} path(s), so a leaked .env, private key or debug-symbol file below that point would go unreported`,
         },
       ],
-      shouldRefuseBankrupt: false,
-      oneLineAdvice: `The release-hygiene walk over "${abs}" did not finish (${walkGaps.length} cutoff/unreadable path(s)); inspect the tree by hand before releasing.`,
+      shouldRefuseBankrupt: true,
+      oneLineAdvice: `ERROR: The release-hygiene walk over "${abs}" did not finish (${walkGaps.length} cutoff/unreadable path(s)); a leaked file below the cutoff would go unreported. Inspect the tree by hand or narrow the scan before releasing.`,
     });
   }
   return out;
