@@ -106,6 +106,17 @@ function decodePlistXmlKey(text: string): string {
       const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
       if (!entity.startsWith("#")) return named[entity]!;
       const code = entity.startsWith("#x") ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+      // SF-21: XML 1.0 forbids C0 controls (except tab/LF/CR), DEL and C1
+      // controls in content. Refuse them instead of splicing raw control
+      // characters into reserved keys / downstream XML output.
+      const isXmlControl =
+        (code >= 0x00 && code <= 0x08) ||
+        code === 0x0b || code === 0x0c ||
+        (code >= 0x0e && code <= 0x1f) ||
+        (code >= 0x7f && code <= 0x9f);
+      if (isXmlControl) {
+        throw new Error(`Invalid XML Apple property list: numeric entity &#${code}; decodes to a forbidden control character`);
+      }
       return code <= 0x10ffff ? String.fromCodePoint(code) : "";
     },
   );
