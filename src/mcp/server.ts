@@ -2825,9 +2825,36 @@ export async function handleMcpRequest(
               ...(offset !== undefined ? { offset } : {}),
               ...(outputDirectory !== undefined ? { outputDirectory } : {}),
               ...(exclude !== undefined ? { exclude } : {}),
+              // SF-06 parity: mirror every apply option that can change the
+              // write set (manifests, intensity, weave/sidecar flags) so the
+              // confirmed set equals the written set.
+              ...(typeof args.intensity === "string"
+                ? { intensity: args.intensity as ProtectionIntensity }
+                : {}),
+              ...(typeof args.emit_manifest === "boolean" || args.sign_manifest === true
+                ? { emitManifest: Boolean(args.emit_manifest) || args.sign_manifest === true }
+                : {}),
+              ...(args.sign_manifest === true
+                ? {
+                    signManifest: true,
+                    manifestSigningKeyPath:
+                      typeof args.manifest_key_path === "string" ? args.manifest_key_path : "",
+                  }
+                : {}),
+              ...(typeof args.llm_directives === "boolean"
+                ? { llmDirectives: args.llm_directives }
+                : {}),
+              ...(typeof args.weave_decoys === "boolean"
+                ? { weaveDecoys: args.weave_decoys }
+                : {}),
               ...(typeof args.self_seal === "boolean" ? { selfSeal: args.self_seal } : {}),
               ...(args.clear_stale_lock === true ? { clearStaleLock: true } : {}),
               ...(args.self_seal_allow_inspector === true ? { selfSealAllowInspector: true } : {}),
+              ...(typeof args.sidecar_entangle === "boolean"
+                ? { sidecarEntangle: args.sidecar_entangle }
+                : {}),
+              ...(args.sqlite_eval_trap === true ? { sqliteEvalTrap: true } : {}),
+              ...(typeof args.seed === "string" ? { seed: args.seed } : {}),
             });
             preOverwrite = planHardenOverwrites(preview, args, applyMode, outputDirectory !== undefined);
           }
