@@ -2283,10 +2283,12 @@ export function validateMcpToolCall(
 
   const tool = BLA_MCP_TOOLS.find((t) => t.name === params.name);
   if (!tool) {
+    // SF-06: an unknown tool is a missing method (-32601), consistent with
+    // unknown JSON-RPC methods; malformed params on a known tool stay -32602.
     return {
       ok: false,
-      code: -32602,
-      message: `Invalid params: unknown BLA MCP tool '${params.name}'`,
+      code: -32601,
+      message: `Method not found: unknown BLA MCP tool '${params.name}'`,
     };
   }
 
@@ -3713,9 +3715,19 @@ export function startMcpStdioServer(
       try {
         req = JSON.parse(line);
       } catch {
+        // SF-06: recover the request id when the line still carries one
+        // (truncated/corrupt tail), so clients can correlate the error.
+        const idMatch = /"id"\s*:\s*(("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?))/.exec(line);
+        let recoveredId: string | number | null = null;
+        if (idMatch?.[1] !== undefined) {
+          try {
+            const parsedId: unknown = JSON.parse(idMatch[1]);
+            if (typeof parsedId === "string" || typeof parsedId === "number") recoveredId = parsedId;
+          } catch { /* keep null */ }
+        }
         const parseErr: JsonRpcResponse = {
           jsonrpc: "2.0",
-          id: null,
+          id: recoveredId,
           error: {
             code: -32700,
             message: "Parse error",
