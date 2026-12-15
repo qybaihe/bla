@@ -68,6 +68,8 @@ export interface EncryptStringsFileResult {
   readonly literals: readonly string[];
   readonly written: boolean;
   readonly outPath: string;
+  /** False when this file's transformed output still trips the plaintext-secret lint. */
+  readonly postLintClean?: boolean;
 }
 
 export interface EncryptStringsReport {
@@ -695,6 +697,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
         ),
         written,
         outPath,
+        ...(refused ? { postLintClean: false } : {}),
       });
     }
 

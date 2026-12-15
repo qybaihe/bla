@@ -3290,11 +3290,14 @@ export async function handleMcpRequest(
               : {}),
           };
           const dryRun = args.dry_run === true;
+          // Only files that would actually be written need overwrite
+          // confirmation: a file refused by the post-transform lint writes
+          // nothing even with confirm_overwrite.
           const clobbered = dryRun
             ? []
             : existingPaths(
                 encryptStrings({ ...encryptArgs, dryRun: true })
-                  .files.filter((f) => f.encryptedCount > 0)
+                  .files.filter((f) => f.encryptedCount > 0 && f.postLintClean !== false)
                   .map((f) => f.outPath),
               );
           if (clobbered.length > 0 && !confirmed) {
