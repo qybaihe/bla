@@ -38,9 +38,19 @@ function signedManifest(options: { withArtifact?: string } = {}) {
 }
 
 describe("verify-manifest trusted-key gate", () => {
-  it("still accepts an unpinned manifest by default", () => {
+  it("refuses an unpinned manifest by default (authenticated-by-default)", () => {
     const { manifestPath } = signedManifest();
     const result = verifyManifestFile(manifestPath);
+    expect(result.ok).toBe(false);
+    expect(result.pinned).toBe(false);
+    expect(result.reason).toMatch(/not authenticated/i);
+  });
+
+  it("accepts an unpinned manifest only via allowEmbeddedKeyOnly", () => {
+    const { manifestPath } = signedManifest();
+    const result = verifyManifestFile(manifestPath, undefined, undefined, {
+      allowEmbeddedKeyOnly: true,
+    });
     expect(result.ok).toBe(true);
     expect(result.pinned).toBe(false);
   });
@@ -69,5 +79,12 @@ describe("verify-manifest trusted-key gate", () => {
     expect(parsed.command).toBe("verify-manifest");
     expect(parsed.requirePinnedKey).toBe(true);
     expect(parseCliArgs(["verify-manifest", "m.json"]).requirePinnedKey).toBe(false);
+  });
+
+  it("parses --allow-embedded-key-only for the verify-manifest command", () => {
+    const parsed = parseCliArgs(["verify-manifest", "app.js.bla-manifest.json", "--allow-embedded-key-only"]);
+    expect(parsed.command).toBe("verify-manifest");
+    expect(parsed.allowEmbeddedKeyOnly).toBe(true);
+    expect(parseCliArgs(["verify-manifest", "m.json"]).allowEmbeddedKeyOnly).toBe(false);
   });
 });

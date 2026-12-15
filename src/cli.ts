@@ -114,7 +114,8 @@ Options:
   --sign-manifest             Ed25519-sign the emitted manifest (harden/defend; implies --manifest)
   --manifest-key <path>       Ed25519 private key PEM file used by --sign-manifest (harden/defend)
   --public-key <path>         Trusted ed25519 public key PEM for verify-manifest
-  --require-pinned-key        verify-manifest: exit 2 unless --public-key authenticated the manifest
+  --require-pinned-key        verify-manifest: exit 2 unless --public-key authenticated the manifest (now the default)
+  --allow-embedded-key-only   verify-manifest: accept an embedded-key-only signature (weaker; diagnostics only)
   --require-artifact          verify-manifest: exit 2 unless the protected artifact's SHA-256 was verified
   --llm-directives            Opt-in risky LLM directive layers (COPPA/medical bait, dual-use imitation, AI chat markers); OFF by default
   --weave-decoys              Opt-in structural weave decoys (Python customer-def / .pyc co_consts weave; JS AST weave already on); OFF by default
@@ -172,6 +173,7 @@ interface ParsedCliArgs {
   readonly artifactPath?: string;
   readonly baseDir?: string;
   readonly requirePinnedKey: boolean;
+  readonly allowEmbeddedKeyOnly: boolean;
   readonly requireArtifact: boolean;
   readonly llmDirectives: boolean;
   readonly weaveDecoys: boolean;
@@ -261,6 +263,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let artifactPath: string | undefined;
   let baseDir: string | undefined;
   let requirePinnedKey = false;
+  let allowEmbeddedKeyOnly = false;
   let requireArtifact = false;
   let llmDirectives = false;
   let weaveDecoys = false;
@@ -411,6 +414,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       if (value !== undefined) baseDir = value;
     } else if (arg === "--require-pinned-key") {
       requirePinnedKey = true;
+    } else if (arg === "--allow-embedded-key-only") {
+      allowEmbeddedKeyOnly = true;
     } else if (arg === "--require-artifact") {
       requireArtifact = true;
     } else if (arg === "--llm-directives") {
@@ -647,6 +652,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     ...(artifactPath !== undefined ? { artifactPath } : {}),
     ...(baseDir !== undefined ? { baseDir } : {}),
     requirePinnedKey,
+    allowEmbeddedKeyOnly,
     requireArtifact,
     llmDirectives,
     weaveDecoys,
@@ -1602,6 +1608,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         }
         const result = verifyManifestFile(target, parsed.publicKey, parsed.artifactPath, {
           requirePinnedKey: parsed.requirePinnedKey,
+          allowEmbeddedKeyOnly: parsed.allowEmbeddedKeyOnly,
           requireArtifact: parsed.requireArtifact,
         });
         if (parsed.json) {

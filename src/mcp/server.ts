@@ -908,7 +908,12 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
         require_pinned_key: {
           type: "boolean",
           description:
-            "When true with manifest_path, fails verification unless a pinned public_key_path is supplied and matches.",
+            "When true with manifest_path, fails verification unless a pinned public_key_path is supplied and matches. (Pinned authentication is now required by default.)",
+        },
+        allow_embedded_key_only: {
+          type: "boolean",
+          description:
+            "Accept an embedded-key-only manifest signature (weaker proof, diagnostics only). Default false: manifest verification requires a pinned key.",
         },
       },
       required: ["target_path"],
@@ -3104,7 +3109,10 @@ export async function handleMcpRequest(
           } else if (manifestPath) {
             const manifestVerification = verifyManifestFile(
               manifestPath, publicKeyPath, args.target_path as string,
-              { requirePinnedKey: args.require_pinned_key === true },
+              {
+                requirePinnedKey: args.require_pinned_key === true,
+                allowEmbeddedKeyOnly: args.allow_embedded_key_only === true,
+              },
             );
             verifyPayload.manifestVerification = manifestVerification;
             if (!manifestVerification.ok) refused = true;

@@ -193,7 +193,9 @@ describe("bla verify-manifest", () => {
 
     // The manifest is beside a link, not beside the bytes it names: the link is
     // not a regular file, so it must not be hashed as the artifact.
-    const result = verifyManifestFile(manifestPath);
+    const result = verifyManifestFile(manifestPath, undefined, undefined, {
+      allowEmbeddedKeyOnly: true,
+    });
     expect(result.artifactVerified).toBe(false);
   });
 });

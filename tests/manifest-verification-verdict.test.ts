@@ -56,7 +56,9 @@ describe("defense manifest records the verification verdict", () => {
       manifestSigningKeyPath: keyPath,
     });
 
-    const result = verifyManifestFile(report.manifestPath!);
+    const result = verifyManifestFile(report.manifestPath!, undefined, undefined, {
+      allowEmbeddedKeyOnly: true,
+    });
     expect(result.ok).toBe(true);
     expect(result.verificationPassed).toBe(report.verification.overallPassed);
   });
@@ -83,7 +85,9 @@ describe("defense manifest records the verification verdict", () => {
     const manifestPath = `${artifact}.bla-manifest.json`;
     fs.writeFileSync(manifestPath, JSON.stringify(signed, null, 2));
 
-    const result = verifyManifestFile(manifestPath);
+    const result = verifyManifestFile(manifestPath, undefined, undefined, {
+      allowEmbeddedKeyOnly: true,
+    });
     expect(result.ok).toBe(true);
     expect(result.verificationPassed).toBeUndefined();
   });
@@ -116,7 +120,9 @@ describe("defense manifest records the verification verdict", () => {
       lines.push(args.map(String).join(" "));
     });
     try {
-      await expect(runCli(["verify-manifest", manifestPath])).resolves.toBe(0);
+      await expect(
+        runCli(["verify-manifest", manifestPath, "--allow-embedded-key-only"]),
+      ).resolves.toBe(0);
     } finally {
       spy.mockRestore();
     }

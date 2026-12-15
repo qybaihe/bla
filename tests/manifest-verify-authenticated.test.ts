@@ -9,12 +9,11 @@ import {
 } from "../src/core/manifest-signing.js";
 
 /**
- * Unpinned verification returns `ok: true` for a manifest signed by the key
- * embedded in it — an attacker can re-sign their own edits with a fresh
- * keypair. That default is documented and locked in; what release gates
- * need is a machine-readable distinction they can key on instead of
- * parsing the reason string. `authenticated` is exactly that: true only
- * when a caller-pinned trusted key matched. `ok` semantics are unchanged.
+ * Verification now requires authentication by default: an embedded-key-only
+ * signature (anyone can re-sign their own edits with a fresh keypair) yields
+ * `ok: false` unless the caller passes `allowEmbeddedKeyOnly`. The
+ * `authenticated` field remains the machine-readable distinction gates key
+ * on: true only when a caller-pinned trusted key matched.
  */
 
 const dirs: string[] = [];
@@ -40,9 +39,18 @@ function signedManifest() {
 }
 
 describe("ManifestVerifyResult.authenticated", () => {
-  it("is false for a valid but unpinned signature (ok stays true)", () => {
+  it("is false for a valid but unpinned signature (refused by default)", () => {
     const { manifestPath } = signedManifest();
     const result = verifyManifestFile(manifestPath);
+    expect(result.ok).toBe(false);
+    expect(result.authenticated).toBe(false);
+  });
+
+  it("accepts the unpinned signature only via the explicit opt-out", () => {
+    const { manifestPath } = signedManifest();
+    const result = verifyManifestFile(manifestPath, undefined, undefined, {
+      allowEmbeddedKeyOnly: true,
+    });
     expect(result.ok).toBe(true);
     expect(result.authenticated).toBe(false);
   });

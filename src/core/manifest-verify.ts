@@ -136,9 +136,10 @@ export interface ManifestVerifyResult {
   /**
    * Machine-readable authentication verdict for release gates: true only
    * when a caller-pinned trusted key matched **and** the signature
-   * verified. `ok: true` with `authenticated: false` means "signed by the
-   * embedded key only" — anyone can re-sign their own edits with a fresh
-   * keypair, so gates must key on this field, not on `ok` or the reason.
+   * verified. By default `ok` is false unless `authenticated` is true;
+   * the only way to get `ok: true` with `authenticated: false` is the
+   * explicit `allowEmbeddedKeyOnly` opt-out ("signed by the embedded key
+   * only" — anyone can re-sign their own edits with a fresh keypair).
    */
   readonly authenticated: boolean;
   /** True when the protected artifact file's SHA-256 was checked and matched `protectedSha256`. */
@@ -160,9 +161,12 @@ function normalizePublicKeyPem(pem: string): string {
 /**
  * Verify a `.bla-manifest.json` file.
  *
- * Without `publicKeyPath`, this only proves the manifest was signed by the key
- * embedded in it (an attacker can re-sign their own edits). Supply
- * `publicKeyPath` to pin the trusted key.
+ * Authentication is required by default: without a caller-pinned
+ * `publicKeyPath` that matches the embedded key, the result is refused
+ * (`ok: false`, "not authenticated") because an embedded-key-only signature
+ * proves nothing (an attacker can re-sign their own edits). Pass
+ * `allowEmbeddedKeyOnly: true` only to accept that weaker proof explicitly
+ * (diagnostics), or `requirePinnedKey: true` to say the same thing loudly.
  *
  * When `artifactPath` is supplied — or when `<artifact>.bla-manifest.json` sits
  * adjacent to a regular file `<artifact>` — `protectedSha256` in the manifest is
@@ -227,7 +231,16 @@ export function verifyManifestFile(
   manifestPath: string,
   publicKeyPath?: string,
   artifactPath?: string,
-  options: { readonly requirePinnedKey?: boolean; readonly requireArtifact?: boolean } = {},
+  options: {
+    readonly requirePinnedKey?: boolean;
+    readonly requireArtifact?: boolean;
+    /**
+     * Explicit opt-out from the authenticated-by-default gate. When true, a
+     * valid embedded-key-only signature yields `ok: true` with
+     * `authenticated: false`. Default false.
+     */
+    readonly allowEmbeddedKeyOnly?: boolean;
+  } = {},
 ): ManifestVerifyResult {
   const absManifest = resolve(manifestPath);
   let manifest: Record<string, unknown>;
@@ -341,7 +354,10 @@ export function verifyManifestFile(
     };
   }
 
-  if (options.requirePinnedKey === true && !pinned) {
+  // Authenticated by default (SF-17): an embedded-key-only signature is not
+  // accepted unless the caller opted in explicitly. `requirePinnedKey` keeps
+  // its historical meaning and now matches the default.
+  if (!pinned && options.allowEmbeddedKeyOnly !== true) {
     return {
       ok: false,
       signed: true,
@@ -349,7 +365,7 @@ export function verifyManifestFile(
       authenticated: false,
       artifactVerified: false,
       reason:
-        "manifest signature is not authenticated: a pinned public key is required (pass --public-key <pem>)",
+        "manifest signature is not authenticated: a pinned public key is required (pass --public-key <pem>), or pass allowEmbeddedKeyOnly to accept the embedded key only",
     };
   }
 
