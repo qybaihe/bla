@@ -219,9 +219,17 @@ export function lintPanelDeriveAbiSource(
       (f.id === "stable-panel-derive-global" || f.id === "stable-local-derive") &&
       f.severity === "error",
   );
-  const shouldRefuseBankrupt = findings.some(
-    (f) => f.id === "panel-token-sha-oracle" && f.severity === "error",
-  );
+  // SF-18: a truncated scan never reads as clean.
+  if (truncated && !findings.some((f) => f.id === "panel-derive-walk-truncated")) {
+    findings.push({
+      id: "panel-derive-walk-truncated",
+      severity: "error",
+      summary: "Panel-derive scan truncated at 500,000 characters; the tail was not linted and may hide a derive oracle.",
+      evidence: "scanChars=500000",
+    });
+  }
+  const shouldRefuseBankrupt =
+    findings.some((f) => f.id === "panel-token-sha-oracle" && f.severity === "error") || truncated;
 
   return {
     schema: PANEL_DERIVE_ABI_SCHEMA,
@@ -263,18 +271,18 @@ function buildOversizedInputReport(abs: string, bytes: number): PanelDeriveAbiRe
     findings: [
       {
         id: "panel-derive-input-oversized",
-        severity: "warning",
+        severity: "error",
         summary:
           `Panel-derive lint did not inspect ${abs}: it is ${bytes} bytes, past the ` +
           `${MAX_PANEL_INPUT_BYTES}-byte read ceiling, so no derive oracle was examined.`,
         evidence: `${bytes} bytes > ${MAX_PANEL_INPUT_BYTES} bytes`,
       },
     ],
-    looksExposed: false,
+    looksExposed: true,
     shouldRewriteOrRefuse: false,
-    shouldRefuseBankrupt: false,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: panel-derive-abi lint did not inspect this file (${bytes} bytes is past the ` +
+      `ERROR: panel-derive-abi lint did not inspect this file (${bytes} bytes is past the ` +
       `${MAX_PANEL_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
     stableSymbols: [],
     localDeriveSymbols: [],
@@ -412,20 +420,20 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): PanelDeriveA
     findings: [
       {
         id: "panel-derive-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `Panel-derive discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
         evidence: notes.join("; ").slice(0, 400),
       },
     ],
-    looksExposed: false,
+    looksExposed: true,
     shouldRewriteOrRefuse: false,
-    shouldRefuseBankrupt: false,
+    shouldRefuseBankrupt: true,
     stableSymbols: [],
     localDeriveSymbols: [],
     truncated: true,
     oneLineAdvice:
-      `WARNING: panel-derive discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      `ERROR: panel-derive discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
       "lint the remaining files directly before treating the tree as clean.",
   };
 }
