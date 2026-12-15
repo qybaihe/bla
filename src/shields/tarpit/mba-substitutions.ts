@@ -59,6 +59,47 @@ function uint32Literal(val: number): t.NumericLiteral {
 }
 
 /**
+ * MBA substitutes duplicate each operand, so only pure/duplicable AST shapes
+ * are safe: identifiers, numeric/string/boolean/null literals, unary minus/~
+ * over a pure operand, and parentheses are implicit in AST form. Calls,
+ * updates, assignments, sequences, member reads and everything else throw
+ * instead of silently evaluating twice with divergent side effects.
+ */
+function assertPureMbaOperand(node: t.Expression, side: string): void {
+  const pure =
+    t.isIdentifier(node) ||
+    t.isNumericLiteral(node) ||
+    t.isStringLiteral(node) ||
+    t.isBooleanLiteral(node) ||
+    t.isNullLiteral(node) ||
+    (t.isUnaryExpression(node) &&
+      (node.operator === "-" || node.operator === "~" || node.operator === "+") &&
+      (t.isIdentifier(node.argument) ||
+        t.isNumericLiteral(node.argument) ||
+        t.isUnaryExpression(node.argument)));
+  if (!pure) {
+    throw new Error(
+      `MBA substitution requires pure/duplicable ${side} operands; refusing impure ${side} expression (${node.type}) that would be evaluated twice.`,
+    );
+  }
+}
+
+const PURE_C_OPERAND = /^(?:[A-Za-z_$][\w$]*(?:\s*(?:<<|>>|[-+&|^~]))*|0[xX][0-9a-fA-F]+u?|\d+)s*$/;
+
+function assertPureCOperand(expr: string, side: string): void {
+  const trimmed = expr.trim();
+  // Accept the shapes internal callers emit: identifiers (optionally chained by
+  // simple operators) and integer/hex literals with an optional u suffix.
+  const identifierChain = /^[A-Za-z_$][\w$]*(?:\s*(?:[+\-&|^]|<<|>>)\s*(?:[A-Za-z_$][\w$]*|\d+|0[xX][0-9a-fA-F]+u?))*$/;
+  const literalOnly = /^-?(?:\d+|0[xX][0-9a-fA-F]+)u?$/;
+  if (/[()]/.test(trimmed) || /\.|\+\+|--|->|\*=|\+=|-=/.test(trimmed) || (!identifierChain.test(trimmed) && !literalOnly.test(trimmed))) {
+    throw new Error(
+      `MBA substitution requires pure/duplicable ${side} operands; refusing impure C ${side} expression that would be evaluated twice: ${expr}`,
+    );
+  }
+}
+
+/**
  * Builds a Babel AST expression over 32-bit signed/unsigned integers equivalent to
  * `(lhs <op> rhs) | 0` using parameterized affine Mixed Boolean-Arithmetic (MBA):
  *
@@ -68,8 +109,9 @@ function uint32Literal(val: number): t.NumericLiteral {
  * - `a | b` -> `(imul(mInv, imul(m, a & b) + imul(m, a ^ b) + c) + d) | 0`
  * - `a & b` -> `(imul(mInv, imul(m, a | b) - imul(m, a ^ b) + c) + d) | 0`
  *
- * Note: Callers must ensure `lhs` and `rhs` are pure/duplicable (e.g. identifiers,
- * numeric literals, or side-effect-free temps) since both operands appear twice.
+ * Note: both operands appear twice in the emitted expression, so they must be
+ * pure/duplicable (identifiers, literals, side-effect-free temps). Impure
+ * operands throw instead of being silently evaluated twice.
  */
 export function buildParameterizedMbaBinaryAst(
   op: MbaBitwiseOp,
@@ -77,6 +119,8 @@ export function buildParameterizedMbaBinaryAst(
   rhs: t.Expression,
   prng: SeededPrng,
 ): t.Expression {
+  assertPureMbaOperand(lhs, "lhs");
+  assertPureMbaOperand(rhs, "rhs");
   const { m, m2, mInv, c, d } = deriveParameterizedMbaParams(prng);
   const a1 = t.cloneNode(lhs, true);
   const b1 = t.cloneNode(rhs, true);
@@ -132,6 +176,8 @@ export function formatCParameterizedMbaExpr(
   rhsExpr: string,
   prng: SeededPrng,
 ): string {
+  assertPureCOperand(lhsExpr, "lhs");
+  assertPureCOperand(rhsExpr, "rhs");
   const { m, m2, mInv, c, d } = deriveParameterizedMbaParams(prng);
   const mh = `0x${m.toString(16)}u`;
   const m2h = `0x${m2.toString(16)}u`;
