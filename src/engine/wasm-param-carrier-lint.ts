@@ -49,9 +49,9 @@ export interface WasmParamCarrierReport {
 
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
 
-/** Tagged footgun magics observed in red-blue rounds (and close cousins). */
+/** Tagged footgun magics observed in red-blue rounds (and close cousins). Case-insensitive (RF-02). */
 const TAGGED_MAGIC =
-  /(?:R[0-9]|BLA|V[0-9]|K[0-9])?(?:PARM|CIPH|SEAL|SALT)/g;
+  /(?:R[0-9]|BLA|V[0-9]|K[0-9])?(?:PARM|CIPH|SEAL|SALT)/gi;
 
 const SKIP_DIR_NAMES = new Set([
   "node_modules",
@@ -138,19 +138,23 @@ export function lintWasmParamCarrierBuffer(
     const magic = match[0]!;
     // Require at least 5 chars (e.g. R3PARM) — bare "SEAL"/"PARM" alone is too noisy.
     if (magic.length < 5) continue;
-    // Must look like a tagged token: starts with letter, rest alnum.
-    if (!/^[A-Z][A-Z0-9]{4,7}$/.test(magic)) continue;
+    // Must look like a tagged token: starts with letter, rest alnum (RF-02:
+    // case-insensitive, so `r3parm` is the same carrier as `R3PARM`).
+    if (!/^[A-Z][A-Z0-9]{4,7}$/i.test(magic)) continue;
     const offset = match.index;
     if (seenOffsets.has(offset)) continue;
 
     // Null pad within 0..2 bytes after magic (R3PARM\0\0 layout).
     const after = offset + magic.length;
     if (after >= scan.length) continue;
-    // Require a null pad immediately after the magic (R3PARM\0\0 layout).
+    // RF-02: allow one separator byte (null pad, space, or newline) between
+    // magic and blob. The binary-blob requirement below stays the precision
+    // gate, so ordinary prose still does not flag.
     const pad0 = scan[after]!;
-    if (pad0 !== 0) continue;
+    const isSeparator = pad0 === 0 || pad0 === 0x20 || pad0 === 0x0a || pad0 === 0x09;
+    if (!isSeparator) continue;
     const pad1 = after + 1 < scan.length ? scan[after + 1]! : 0xff;
-    const blobStart = after + (pad1 === 0 ? 2 : 1);
+    const blobStart = after + (pad1 === 0 || pad1 === 0x20 || pad1 === 0x0a || pad1 === 0x09 ? 2 : 1);
     // CIPH/SEAL carriers often pack ASCII-looking ciphertext; require only that
     // some payload bytes follow. PARM/SALT still need a binary-ish blob so we
     // do not flag English prose.
