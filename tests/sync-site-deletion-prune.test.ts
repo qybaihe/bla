@@ -52,23 +52,34 @@ describe("site sync prunes deletions", () => {
     git(["checkout", "-b", "main"], seedWorktree);
     fs.writeFileSync(path.join(seedWorktree, "index.html"), "<h1>v1</h1>\n");
     fs.writeFileSync(path.join(seedWorktree, "old-page.html"), "<p>retired</p>\n");
+    fs.writeFileSync(path.join(seedWorktree, "README.md"), "# bla-site repo docs\n");
+    fs.writeFileSync(path.join(seedWorktree, "CNAME"), "bla.tools\n");
+    fs.mkdirSync(path.join(seedWorktree, "old-dir"));
+    fs.writeFileSync(path.join(seedWorktree, "old-dir", "page.html"), "<p>retired dir</p>\n");
     git(["add", "-A"], seedWorktree);
     git(["commit", "-m", "initial"], seedWorktree);
     git(["push", "origin", "main"], seedWorktree);
 
-    // website/ no longer contains old-page.html.
+    // website/ no longer contains old-page.html or old-dir/, and never held the site repo's README/CNAME.
     fs.writeFileSync(path.join(websiteDir, "index.html"), "<h1>v1</h1>\n");
 
     const repoUrl = pathToFileURL(bareRepo).href;
     const dry = syncSite({ websiteDir, repoUrl, tmpBaseDir: tmpBase, dryRun: true, quiet: true, gitEnv });
     expect(dry.action).toBe("dry-run");
     expect([...dry.changedPaths]).toContain("old-page.html");
+    expect([...dry.changedPaths]).not.toContain("README.md");
+    expect([...dry.changedPaths]).not.toContain("CNAME");
 
     const pushed = syncSite({ websiteDir, repoUrl, tmpBaseDir: tmpBase, dryRun: false, quiet: true, gitEnv });
     expect(pushed.action).toBe("pushed");
     expect(() =>
       git(["--git-dir", bareRepo, "show", "refs/heads/main:old-page.html"]),
     ).toThrow();
+    expect(() =>
+      git(["--git-dir", bareRepo, "show", "refs/heads/main:old-dir/page.html"]),
+    ).toThrow();
     expect(git(["--git-dir", bareRepo, "show", "refs/heads/main:index.html"])).toBe("<h1>v1</h1>\n");
+    expect(git(["--git-dir", bareRepo, "show", "refs/heads/main:README.md"])).toBe("# bla-site repo docs\n");
+    expect(git(["--git-dir", bareRepo, "show", "refs/heads/main:CNAME"])).toBe("bla.tools\n");
   });
 });

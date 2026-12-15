@@ -58,15 +58,32 @@ export function syncSite(options = {}) {
 
     // Prune deletions: cpSync only overlays, so a page removed from
     // website/ would stay published forever. Delete tracked clone files
-    // (everything except .git) that no longer exist in websiteDir, so the
-    // staged `git add -A` below records the removal.
-    const pruneCloneDeletions = (cloneDir, sourceDir) => {
+    // that no longer exist in websiteDir so the staged `git add -A` below
+    // records the removal — except .git and site-repo root metadata that
+    // lives only in qybaihe/bla-site (README.md, Pages CNAME, LICENSE).
+    const preservedRootFiles = new Set([
+      ".git",
+      ".gitignore",
+      ".gitattributes",
+      "cname",
+      "readme",
+      "readme.md",
+      "readme.txt",
+      "license",
+      "license.md",
+      "license.txt",
+      "notice",
+      "notice.md",
+      "notice.txt",
+    ]);
+    const pruneCloneDeletions = (cloneDir, sourceDir, isRoot = false) => {
       for (const entry of fs.readdirSync(cloneDir, { withFileTypes: true })) {
-        if (entry.name === ".git") continue;
+        const lowerName = entry.name.toLowerCase();
+        if (lowerName === ".git" || (isRoot && preservedRootFiles.has(lowerName))) continue;
         const clonePath = path.join(cloneDir, entry.name);
         const sourcePath = path.join(sourceDir, entry.name);
         if (entry.isDirectory()) {
-          pruneCloneDeletions(clonePath, sourcePath);
+          pruneCloneDeletions(clonePath, sourcePath, false);
           const sourceIsDir = fs.existsSync(sourcePath) && fs.statSync(sourcePath).isDirectory();
           if (!sourceIsDir && fs.readdirSync(clonePath).length === 0) {
             fs.rmdirSync(clonePath);
@@ -76,7 +93,7 @@ export function syncSite(options = {}) {
         }
       }
     };
-    pruneCloneDeletions(tmpDir, websiteDir);
+    pruneCloneDeletions(tmpDir, websiteDir, true);
 
     // Stage in the throwaway clone before checking status so Git applies
     // line-ending normalization (e.g. core.autocrlf=true on Windows) and
