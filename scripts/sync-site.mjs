@@ -56,6 +56,45 @@ export function syncSite(options = {}) {
         !fs.lstatSync(source).isSymbolicLink(),
     });
 
+    // Prune deletions: cpSync only overlays, so a page removed from
+    // website/ would stay published forever. Delete tracked clone files
+    // that no longer exist in websiteDir so the staged `git add -A` below
+    // records the removal — except .git and site-repo root metadata that
+    // lives only in qybaihe/bla-site (README.md, Pages CNAME, LICENSE).
+    const preservedRootFiles = new Set([
+      ".git",
+      ".gitignore",
+      ".gitattributes",
+      "cname",
+      "readme",
+      "readme.md",
+      "readme.txt",
+      "license",
+      "license.md",
+      "license.txt",
+      "notice",
+      "notice.md",
+      "notice.txt",
+    ]);
+    const pruneCloneDeletions = (cloneDir, sourceDir, isRoot = false) => {
+      for (const entry of fs.readdirSync(cloneDir, { withFileTypes: true })) {
+        const lowerName = entry.name.toLowerCase();
+        if (lowerName === ".git" || (isRoot && preservedRootFiles.has(lowerName))) continue;
+        const clonePath = path.join(cloneDir, entry.name);
+        const sourcePath = path.join(sourceDir, entry.name);
+        if (entry.isDirectory()) {
+          pruneCloneDeletions(clonePath, sourcePath, false);
+          const sourceIsDir = fs.existsSync(sourcePath) && fs.statSync(sourcePath).isDirectory();
+          if (!sourceIsDir && fs.readdirSync(clonePath).length === 0) {
+            fs.rmdirSync(clonePath);
+          }
+        } else if (entry.isFile() && !fs.existsSync(sourcePath)) {
+          fs.rmSync(clonePath);
+        }
+      }
+    };
+    pruneCloneDeletions(tmpDir, websiteDir, true);
+
     // Stage in the throwaway clone before checking status so Git applies
     // line-ending normalization (e.g. core.autocrlf=true on Windows) and
     // `git status --porcelain` matches what `git commit` will actually commit.
