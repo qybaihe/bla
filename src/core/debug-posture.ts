@@ -234,8 +234,11 @@ export function inspectProductionDebugPosture(
         "com.apple.security.cs.allow-unsigned-executable-memory",
       ];
       const enabledKeys = riskyKeys.filter((key) => {
+        // XML allows both boolean spellings: <true/> and <true></true>.
+        // Pretty-printed plists use the expanded form, so matching only the
+        // self-closing one reported an enabled entitlement as not enabled.
         const regex = new RegExp(
-          `<key>\\s*${key.replace(/\./g, "\\.")}\\s*</key>\\s*<true\\s*/>`,
+          `<key>\\s*${key.replace(/\./g, "\\.")}\\s*</key>\\s*(?:<true\\s*/>|<true>\\s*</true>)`,
           "i",
         );
         return regex.test(xml);
