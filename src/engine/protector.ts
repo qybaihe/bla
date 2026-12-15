@@ -1028,6 +1028,7 @@ function protectTargetInner(
   let ipcAmbiguitySitesInjected = 0;
   let decoyRoutesInjected = 0;
   let chaffPayloadsEmbedded = 0;
+  let deceptionNodesInjected = 0;
   let honeySourceMapsGenerated = 0;
   let binarySectionsPatched = 0;
   let protectionSkipped: string | undefined;
@@ -1194,6 +1195,7 @@ function protectTargetInner(
     ipcAmbiguitySitesInjected = transformed.ipcAmbiguitySitesInjected;
     decoyRoutesInjected = transformed.decoyRoutesInjected;
     chaffPayloadsEmbedded = transformed.chaffPayloadsEmbedded;
+    deceptionNodesInjected = transformed.deceptionNodesInjected;
 
     counteredVectors.add("js-static-semantics");
     counteredVectors.add("electron-ipc-bridge");
@@ -1265,6 +1267,7 @@ function protectTargetInner(
           ipcAmbiguitySitesInjected += res.ipcAmbiguitySitesInjected;
           decoyRoutesInjected += res.decoyRoutesInjected;
           chaffPayloadsEmbedded += res.chaffPayloadsEmbedded;
+          deceptionNodesInjected += res.deceptionNodesInjected;
           return `<script${attrs}>\n${escapeHtmlInlineScriptBody(res.code)}\n</script>`;
         } catch {
           // Ship the original script rather than dropping it, but count the
@@ -1288,6 +1291,7 @@ function protectTargetInner(
       ipcAmbiguitySitesInjected += bootstrapRes.ipcAmbiguitySitesInjected;
       decoyRoutesInjected += bootstrapRes.decoyRoutesInjected;
       chaffPayloadsEmbedded += bootstrapRes.chaffPayloadsEmbedded;
+      deceptionNodesInjected += bootstrapRes.deceptionNodesInjected;
       const bootstrapTag = `<script>\n${escapeHtmlInlineScriptBody(bootstrapRes.code)}\n</script>`;
       if (/<\/body>/i.test(transformedHtml)) {
         transformedHtml = transformedHtml.replace(/<\/body>/i, `${bootstrapTag}\n</body>`);
@@ -1350,6 +1354,7 @@ function protectTargetInner(
         ipcAmbiguitySitesInjected += res.ipcAmbiguitySitesInjected;
         decoyRoutesInjected += res.decoyRoutesInjected;
         chaffPayloadsEmbedded += res.chaffPayloadsEmbedded;
+        deceptionNodesInjected += res.deceptionNodesInjected;
         honeySourceMapsGenerated++;
       } else if (ext === ".map") {
         const honey = generateHoneySourceMap(
@@ -2051,6 +2056,7 @@ function protectTargetInner(
     ipcAmbiguitySitesInjected,
     decoyRoutesInjected,
     chaffPayloadsEmbedded,
+    ...(deceptionNodesInjected > 0 ? { deceptionNodesInjected } : {}),
     honeySourceMapsGenerated,
     inlineScriptsFailed,
     binarySectionsPatched,

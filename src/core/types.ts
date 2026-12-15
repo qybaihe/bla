@@ -287,6 +287,13 @@ export interface ProtectionMetrics {
   readonly ipcAmbiguitySitesInjected: number;
   readonly decoyRoutesInjected: number;
   readonly chaffPayloadsEmbedded: number;
+  /**
+   * Exact deception-suite node total for JS-family artifacts (all twelve
+   * deception families). Zero/absent for formats without a deception
+   * suite. This is the complete count; the narrower counters above each
+   * map only a subset of it.
+   */
+  readonly deceptionNodesInjected?: number;
   readonly honeySourceMapsGenerated: number;
   /** Inline `<script>` bodies the AST shield threw on and shipped unchanged — surfaced so partial HTML protection is never silent. */
   readonly inlineScriptsFailed: number;
