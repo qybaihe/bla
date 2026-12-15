@@ -205,6 +205,13 @@ export function formatBenchmarkReport(bench: BenchmarkReport): string {
     `─────────────────────────────────────────┼───────────────────────────────┼──────────────────────────────────────────┼────────────┼──────────────`,
   ];
 
+  const skippedCaseIds = bench.skippedCaseIds ?? [];
+  if (bench.suiteComplete === false || skippedCaseIds.length > 0) {
+    lines.push(
+      `${ANSI.yellow}Skipped targets: ${sanitizeTerminalText(skippedCaseIds.join(", ") || "unnamed")} (suite incomplete)${ANSI.reset}`,
+    );
+  }
+
   for (const c of bench.cases) {
     const beforeCol = `${String(c.before.exposureScore).padStart(2)}/100 | ${c.before.estimatedTokens.toLocaleString().padStart(6)} tok | $${c.before.estimatedCostUsd.toFixed(2).padStart(5)}`;
     // Derive the After column's status from the case, not a constant. A shield
