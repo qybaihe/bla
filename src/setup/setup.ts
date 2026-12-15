@@ -909,19 +909,17 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
       }
     }
 
-    // If MCP removal succeeded (or config had no conflicting BLA entry), check skill removal
-    const canRemoveManifestRecord = !conflictReason && !errorMsg;
-    if (canRemoveManifestRecord && manifestRecord) {
-      delete remainingManifestClients[client.id];
-    }
-
     // A skill may be shared by several clients. Delete it only after every
     // manifest owner has been successfully unregistered, including clients
-    // selected for this same run whose removal has not yet succeeded.
-    // A failed removal also leaves the current client's manifest record intact.
-    const stillOwnedByManifestClient = Object.values(remainingManifestClients).some(
-      (rec) => rec.skillPath === skillPath,
-    );
+    // selected for this same run whose removal has not yet succeeded. This
+    // client still owns the skill while its own removal failed, so its record
+    // keeps the skill alive in that case.
+    const clientRemovalSucceeded = !conflictReason && !errorMsg;
+    const stillOwnedByManifestClient =
+      (manifestRecord !== undefined && !clientRemovalSucceeded) ||
+      Object.entries(remainingManifestClients).some(
+        ([ownerId, rec]) => ownerId !== client.id && rec.skillPath === skillPath,
+      );
 
     if (!stillOwnedByManifestClient && existsSync(skillPath)) {
       try {
@@ -968,6 +966,22 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
           errorMsg ??
           `Failed to inspect or remove skill '${skillPath}': ${err instanceof Error ? err.message : String(err)}`;
       }
+    }
+
+    // Drop the ownership record only when nothing was left behind. When the
+    // skill file was preserved (the user edited it) and no other client still
+    // owns it, the manifest must keep saying that BLA wrote it: otherwise the
+    // file becomes an orphan that no later setup or uninstall can manage. A
+    // skill shared with another client stays covered by that client's record.
+    const skillStillPresent = existsSync(skillPath);
+    const otherOwnerRemains = Object.entries(remainingManifestClients).some(
+      ([ownerId, rec]) => ownerId !== client.id && rec.skillPath === skillPath,
+    );
+    const canRemoveManifestRecord =
+      clientRemovalSucceeded &&
+      (!skillStillPresent || skillRemoved || otherOwnerRemains);
+    if (canRemoveManifestRecord && manifestRecord) {
+      delete remainingManifestClients[client.id];
     }
 
     if (mcpRemoved) {
