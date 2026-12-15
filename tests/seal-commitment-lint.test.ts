@@ -116,7 +116,7 @@ describe("seal-commitment lint (red-blue round-2)", () => {
 });
 
 describe("seal-commitment public seed / key-digest exposure (CrackMe v8 red)", () => {
-  it("warns on public materialization seed and keySha256 without refusing", () => {
+  it("refuses on public materialization seed and keySha256 (fail-closed, SF-04)", () => {
     const r = lintSealCommitmentSource(
       JSON.stringify({
         schema: "bla-crackme-v8-seal/v1",
@@ -129,7 +129,7 @@ describe("seal-commitment public seed / key-digest exposure (CrackMe v8 red)", (
     const ids = r.findings.map((f) => f.id);
     expect(ids).toContain("public-materialization-seed");
     expect(ids).toContain("public-key-digest-oracle");
-    expect(r.shouldRefuseBankrupt).toBe(false);
+    expect(r.shouldRefuseBankrupt).toBe(true);
   });
 
   it("flag-only prove-solve seal has no seed/key-digest findings", () => {
@@ -145,13 +145,13 @@ describe("seal-commitment public seed / key-digest exposure (CrackMe v8 red)", (
     expect(ids).not.toContain("public-key-digest-oracle");
   });
 
-  it("reports a seal-named sidecar that does not parse instead of answering clean", () => {
+  it("fails closed on a seal-named sidecar that does not parse (SF-04)", () => {
     const report = lintSealCommitmentSource('{"schema": "bla-seal/v1",', {
       path: "dist/seal.json",
     });
     expect(report.findings.some((f) => f.id === "seal-unparseable")).toBe(true);
-    expect(report.findings.every((f) => f.severity === "warning")).toBe(true);
-    expect(report.shouldRefuseBankrupt).toBe(false);
+    expect(report.findings.every((f) => f.severity === "error")).toBe(true);
+    expect(report.shouldRefuseBankrupt).toBe(true);
     expect(report.oneLineAdvice).toContain("could not parse");
   });
 

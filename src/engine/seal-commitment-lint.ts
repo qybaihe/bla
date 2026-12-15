@@ -56,6 +56,7 @@ const PUBLIC_SEED_FIELDS = [
   "seed",
   "materializationSeed",
   "materialization_seed",
+  "publicMaterializationSeed",
   "hardenSeed",
   "harden_seed",
   "scheduleSeed",
@@ -67,6 +68,7 @@ const PUBLIC_KEY_DIGEST_FIELDS = [
   "key_sha256",
   "keyDigest",
   "key_digest",
+  "publicKeyDigest",
   "keyHash",
   "key_hash",
   "licenseKeySha256",
@@ -195,6 +197,97 @@ function revisionField(obj: Record<string, unknown>): string | undefined {
   );
 }
 
+/**
+ * SF-03: a seal can hide its commitment parameters below the root
+ * (`params.revision`, `key.scheduleSalt`, ...). The lint must search the
+ * whole object graph (bounded depth) instead of trusting top-level keys.
+ * Arrays are walked too, capped so a hostile seal cannot blow the stack.
+ */
+const MAX_SEAL_SEARCH_DEPTH = 6;
+const MAX_SEAL_SEARCH_NODES = 512;
+
+function findStringFieldDeep(
+  root: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  let visited = 0;
+  const walk = (value: unknown, depth: number): string | undefined => {
+    if (depth > MAX_SEAL_SEARCH_DEPTH || ++visited > MAX_SEAL_SEARCH_NODES) return undefined;
+    if (isPlainObject(value)) {
+      for (const key of keys) {
+        const hit = asString(value[key]);
+        if (hit !== undefined) return hit;
+      }
+      for (const child of Object.values(value)) {
+        const hit = walk(child, depth + 1);
+        if (hit !== undefined) return hit;
+      }
+      return undefined;
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const hit = walk(child, depth + 1);
+        if (hit !== undefined) return hit;
+      }
+    }
+    return undefined;
+  };
+  return walk(root, 0);
+}
+
+function hasInvertibleArxParamsDeep(root: Record<string, unknown>): boolean {
+  let visited = 0;
+  let roundsFound: number | undefined;
+  let saltFound: number | undefined;
+  const walk = (value: unknown, depth: number): void => {
+    if (depth > MAX_SEAL_SEARCH_DEPTH || ++visited > MAX_SEAL_SEARCH_NODES) return;
+    if (isPlainObject(value)) {
+      roundsFound ??= asNumber(value.rounds) ?? asNumber(value.roundCount);
+      saltFound ??=
+        asNumber(value.scheduleSalt) ??
+        asNumber(value.schedule_salt) ??
+        asNumber(value.arxSalt) ??
+        asNumber(value.arx_salt);
+      for (const child of Object.values(value)) walk(child, depth + 1);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return roundsFound !== undefined && roundsFound >= 2 && saltFound !== undefined;
+}
+
+function findOracleFieldDeep(
+  root: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  let visited = 0;
+  let found: string | undefined;
+  const walk = (value: unknown, depth: number): void => {
+    if (found !== undefined || depth > MAX_SEAL_SEARCH_DEPTH || ++visited > MAX_SEAL_SEARCH_NODES) return;
+    if (isPlainObject(value)) {
+      for (const key of keys) {
+        if (asString(value[key]) !== undefined) { found = key; return; }
+      }
+      for (const child of Object.values(value)) {
+        walk(child, depth + 1);
+        if (found !== undefined) return;
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        walk(child, depth + 1);
+        if (found !== undefined) return;
+      }
+    }
+  };
+  walk(root, 0);
+  return found;
+}
+
 function looksSealShaped(obj: Record<string, unknown>, fileName: string): boolean {
   if (looksLikeSealFileName(fileName)) return true;
   const schema = asString(obj.schema) ?? asString(obj.$schema) ?? "";
@@ -232,9 +325,10 @@ export function lintSealCommitmentSource(
   } catch {
     // A seal-named sidecar that does not parse is the case this gate exists
     // for: a truncated or hand-edited commitment could not be evaluated, and
-    // an empty finding list would read as a clean scan. Report it as a
-    // warning (not a refusal) so the packaging gate names it without turning
-    // a JSON5/JSONC seal into a false-positive bankrupt block.
+    // an empty finding list would read as a clean scan. SF-04: fail closed
+    // (error) for seal-named files, exactly like the oversized-seal case, so
+    // corrupt JSONC/JSON5 seals cannot sail through bankrupt harden. Non-seal
+    // names keep the lenient skip below.
     if (looksLikeSealFileName(pathLabel)) {
       return {
         schema: SEAL_COMMITMENT_SCHEMA,
@@ -242,14 +336,14 @@ export function lintSealCommitmentSource(
         findings: [
           finding(
             "seal-unparseable",
-            "warning",
+            "error",
             `Seal sidecar "${pathLabel}" is not valid JSON, so its commitments were not checked.`,
             "JSON.parse failed",
           ),
         ],
         looksExposed: true,
-        shouldRefuseBankrupt: false,
-        oneLineAdvice: `Seal-commitment lint could not parse "${pathLabel}"; fix or remove the corrupt seal sidecar before releasing.`,
+        shouldRefuseBankrupt: true,
+        oneLineAdvice: `ERROR: Seal-commitment lint could not parse "${pathLabel}"; fix or remove the corrupt seal sidecar before releasing (fail-closed).`,
       };
     }
     return {
@@ -289,14 +383,26 @@ export function lintSealCommitmentSource(
     asString(parsed.digestAlgorithm) ??
     asString(parsed.hash) ??
     asString(parsed.kdf);
-  const revision = revisionField(parsed);
-  const oneWay = declaredOneWay(algorithm);
-  const invertible = hasInvertibleArxParams(parsed);
+  // SF-03: search nested objects too, and let present ARX parameters win over
+  // a declared one-way label — a seal claiming "sha256" while publishing
+  // scheduleSalt+rounds is describing a reversible construction, not a digest.
+  const revision =
+    revisionField(parsed) ??
+    findStringFieldDeep(parsed, ["revision", "commitment", "digest", "expectedDigest", "publicDigest"]);
+  const invertible = hasInvertibleArxParamsDeep(parsed);
+  const declaredOneWayLabel = declaredOneWay(algorithm);
+  const oneWay = declaredOneWayLabel && !invertible;
   const cipher =
     asString(parsed.certificateCipherHex) ??
     asString(parsed.certificate_cipher_hex) ??
     asString(parsed.certificateCipher) ??
-    asString(parsed.cipherHex);
+    asString(parsed.cipherHex) ??
+    findStringFieldDeep(parsed, [
+      "certificateCipherHex",
+      "certificate_cipher_hex",
+      "certificateCipher",
+      "cipherHex",
+    ]);
 
   // Plaintext seal sidecar sitting on disk is always an exposure signal.
   if (looksLikeSealFileName(pathLabel) || /seal|entitlement/i.test(asString(parsed.schema) ?? "")) {
@@ -338,29 +444,28 @@ export function lintSealCommitmentSource(
     );
   }
 
-  // CrackMe v8 red team: a public materialization/harden seed lets an attacker
-  // re-derive seed-scheduled salt/rounds/pad3/entropy pads and strip XOR masks
-  // without reversing WASM. Warning (not refuse): the seed alone is not a prize.
-  const seedKey = PUBLIC_SEED_FIELDS.find((k) => asString(parsed[k]) !== undefined);
+  // SF-04: a public materialization/harden seed re-derives the whole
+  // seed-scheduled salt/rounds/pads schedule (known plaintext for XOR masks),
+  // and a public digest of the secret key is a free offline verifier. Both now
+  // refuse bankrupt harden (error) instead of warning — searched deeply too.
+  const seedKey = findOracleFieldDeep(parsed, PUBLIC_SEED_FIELDS as unknown as readonly string[]);
   if (seedKey) {
     findings.push(
       finding(
         "public-materialization-seed",
-        "warning",
+        "error",
         "Public seal carries the materialization/harden seed — seed-derived schedule (salt/rounds/pads) becomes known plaintext. Keep the crypto schedule seed private; publish only a non-cryptographic label.",
         `field=${seedKey}`,
       ),
     );
   }
 
-  // A public digest of the secret key is an offline key verifier (accelerates
-  // guessing; one-way, so warning). Keep only the prove-solve digest of the FLAG.
-  const keyDigestKey = PUBLIC_KEY_DIGEST_FIELDS.find((k) => asString(parsed[k]) !== undefined);
+  const keyDigestKey = findOracleFieldDeep(parsed, PUBLIC_KEY_DIGEST_FIELDS as unknown as readonly string[]);
   if (keyDigestKey) {
     findings.push(
       finding(
         "public-key-digest-oracle",
-        "warning",
+        "error",
         "Public seal publishes a digest of the secret key — free offline key oracle. Omit it; keep flag/certificate digest for prove-solve.",
         `field=${keyDigestKey}`,
       ),
