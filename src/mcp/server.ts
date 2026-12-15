@@ -3068,7 +3068,7 @@ export async function handleMcpRequest(
         } else if (name === "bla_benchmark") {
           const benchmark = await handlers.runShowcaseBenchmark();
           payload = benchmark;
-          refused = benchmark.cases.some((entry) => entry.functionalCheckPassed === false);
+          refused = !benchmark.overallPassed;
         } else if (name === "bla_emit_headers") {
           payload = handlers.emitCompileTimeNativeHeader(
             args.language as NativeHeaderLanguage,

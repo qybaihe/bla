@@ -1570,7 +1570,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         );
         if (parsed.json) console.log(stringifySanitizedJson(bench, null, 2));
         else console.log(formatBenchmarkReport(bench));
-        return bench.cases.some((entry) => entry.functionalCheckPassed === false) ? 2 : 0;
+        return bench.overallPassed ? 0 : 2;
       }
 
       case "emit-headers": {

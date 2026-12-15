@@ -467,6 +467,18 @@ export interface BenchmarkReport {
   readonly overallPassed: boolean;
   /** Cases whose functional check failed, so a caller can name them. */
   readonly failedCaseIds: readonly string[];
+  /**
+   * Targets that were not run on this host (for example SQLite when
+   * `node:sqlite` is unavailable). Optional for compatibility with library
+   * consumers that construct older reports; the runner always emits it.
+   */
+  readonly skippedCaseIds?: readonly string[];
+  /**
+   * True only when every advertised showcase target ran. Optional for
+   * compatibility; an absent value means an older producer did not report
+   * suite completeness.
+   */
+  readonly suiteComplete?: boolean;
   readonly aggregateTokenMultiplier: number;
   readonly aggregateCostMultiplier: number;
 }
