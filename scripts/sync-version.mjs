@@ -42,8 +42,14 @@ const updated = identityText.replace(
 if (updated !== identityText) {
   writeFileSync(identityPath, updated, "utf8");
   console.log(`Synced BLA_IDENTITY.version -> ${version}`);
-} else {
+} else if (/version:\s*"/.test(identityText)) {
   console.log(`BLA_IDENTITY.version already at ${version}`);
+} else {
+  // Present but unrewritable (e.g. single-quoted literal after a refactor):
+  // logging "already at" here used to exit 0 with identity stale.
+  failures.push(
+    `src/identity.ts: no version: "..." literal matched the rewrite; refusing to report an unsynced tree as synced`,
+  );
 }
 
 // Keep package-lock.json's root version in lockstep — `npm version` normally
