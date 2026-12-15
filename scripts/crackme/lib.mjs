@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { assertSafeChallengeOutDir } from "./out-dir.mjs";
+import { verifyRunnerSeal } from "./seal-verify.mjs";
 
 export const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const V6_DIR = join(ROOT, "challenge", "v6");
@@ -210,7 +211,15 @@ export function prepareRunnable(bundleDir) {
   const dir = mkdtempSync(join(tmpdir(), "bla-crackme-v6-run-"));
   copyFileSync(join(bundleDir, "vault.cjs"), join(dir, "vault.cjs"));
   copyFileSync(join(bundleDir, "panel.html"), join(dir, "panel.html"));
-  writeFileSync(join(dir, "core.wasm"), gunzipSync(readFileSync(join(bundleDir, "core.wasm.gz"))));
+  const wasmBytes = gunzipSync(readFileSync(join(bundleDir, "core.wasm.gz")));
+  writeFileSync(join(dir, "core.wasm"), wasmBytes);
+  // SF-11: verify staged bytes against SEAL.json before anything executes.
+  verifyRunnerSeal(V6_DIR, {
+    "vault.cjs": join(dir, "vault.cjs"),
+    "panel.html": join(dir, "panel.html"),
+    "core.wasm": join(dir, "core.wasm"),
+    "core.wasm.gz": join(bundleDir, "core.wasm.gz"),
+  });
   return dir;
 }
 

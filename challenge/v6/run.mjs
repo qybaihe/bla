@@ -5,6 +5,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { HARDENED_DIR, prepareRunnable } from "../../scripts/crackme/lib.mjs";
 
+// prepareRunnable verifies staged bytes against SEAL.json (SF-11) before use.
 const dir = prepareRunnable(HARDENED_DIR);
 const env = { ...process.env };
 delete env.NODE_OPTIONS;
