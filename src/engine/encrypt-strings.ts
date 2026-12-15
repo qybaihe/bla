@@ -51,6 +51,12 @@ export interface EncryptStringsOptions {
   readonly outDir?: string;
   /** Also encrypt warning-class URL literals (default true). */
   readonly includeUrls?: boolean;
+  /**
+   * Lab/testing escape hatch: allow writing output even when the
+   * post-transform plaintext-secret lint still finds a sensitive literal.
+   * Default false so a normal run fails closed.
+   */
+  readonly allowPlaintextSurvivors?: boolean;
   readonly dryRun?: boolean;
 }
 
@@ -73,7 +79,7 @@ export interface EncryptStringsReport {
   /** True when the target walk hit its depth/file cap (or a directory was unreadable). */
   readonly truncated?: boolean;
   readonly honestyNote: string;
-  readonly status: "ok" | "noop" | "error";
+  readonly status: "ok" | "noop" | "partial" | "refused" | "error";
   readonly error?: string;
 }
 
@@ -632,6 +638,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
     const baseRoot = isSingleFileInput ? dirname(absPath) : absPath;
     const rootPrng = new SeededPrng(options.seed).derive("string.encrypt");
     const includeUrls = options.includeUrls !== false;
+    const allowPlaintextSurvivors = options.allowPlaintextSurvivors === true;
     const outDir = options.outDir ? resolve(options.outDir) : null;
     if (outDir) assertSafeOutDir(outDir);
     if (outDir && !options.dryRun) mkdirSync(outDir, { recursive: true });
@@ -654,9 +661,10 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
 
       const outPath = outDir ? join(outDir, relFromRoot) : file;
       const lint = lintPlaintextSecretsSource(result.code, { path: outPath });
-      if (lint.shouldRefuseBankrupt) postLintClean = false;
+      const refused = lint.shouldRefuseBankrupt;
+      if (refused) postLintClean = false;
       let written = false;
-      if (result.encrypted.length > 0 && !options.dryRun) {
+      if ((!refused || allowPlaintextSurvivors) && result.encrypted.length > 0 && !options.dryRun) {
         if (outDir) mkdirSync(dirname(outPath), { recursive: true });
         // Same atomic, link-guarded writer the rest of the engine uses: an
         // outDir copy must not follow a planted symlink/hardlink, while the
@@ -698,7 +706,16 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
       postLintClean,
       ...(truncated ? { truncated: true } : {}),
       honestyNote: HONESTY,
-      status: totalEncrypted === 0 ? "noop" : "ok",
+      status: postLintClean
+        ? (totalEncrypted === 0 ? "noop" : "ok")
+        : (allowPlaintextSurvivors ? "partial" : "refused"),
+      ...(!postLintClean
+        ? {
+            error: allowPlaintextSurvivors
+              ? "post-transform plaintext-secret lint found survivors; output was written only because allowPlaintextSurvivors=true"
+              : "post-transform plaintext-secret lint refused the result; no refused output was written",
+          }
+        : {}),
     };
   } catch (err) {
     return {

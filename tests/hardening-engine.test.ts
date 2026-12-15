@@ -312,8 +312,14 @@ describe("engine transforms and verification", () => {
     put(join(root, "other.mjs"), `const x = 0; export { x as "${secret}" };\n`);
     put(join(root, "license.cjs"), "module.exports = 0;\n");
     for (const dryRun of [true, false]) {
-      expect(encryptStrings({ path: root, outDir: join(root, "encoded"), seed, dryRun })).toMatchObject({
-        status: "noop", totalEncrypted: 0, postLintClean: false,
+      expect(encryptStrings({
+        path: root,
+        outDir: join(root, "encoded"),
+        seed,
+        dryRun,
+        allowPlaintextSurvivors: true,
+      })).toMatchObject({
+        status: "partial", totalEncrypted: 0, postLintClean: false,
       });
     }
   });
