@@ -21,7 +21,7 @@ Modern AI reverse-engineering agents (e.g., `morluto/rea`) connect LLMs to Ghidr
 
 - **Web, Node.js & Desktop**: JavaScript (CommonJS & ES Modules), TypeScript (`.ts`/`.tsx`), HTML bundles, Source Maps (`.map`), Electron `.asar` archives & Electron Fuses, Bun standalone executables.
 - **Native & Compile-Time Headers**: ELF64 executables & shared libraries (`.so` mapped `.enclave` `PT_LOAD` decoy islands + `W^X`), Mach-O / Universal FAT binaries, Windows PE32/PE32+ (`.exe`/`.dll`), Go/Flutter symbol & buildinfo shields, plus compile-time C/C++, Rust, and Go headers (`bla emit-headers --lang c|rust|go`).
-- **Virtual Machines & Bytecode**: WebAssembly (`.wasm`), Python source (`.py`) & CPython bytecode (`.pyc`), Android Dalvik (`.dex`), APK/AAB/IPA/JAR archives, Android binary `AndroidManifest.xml`, R8/ProGuard dictionaries, JVM `.class`, .NET CLR managed assemblies, Erlang/OTP `.beam`, EVM Solidity bytecode.
+- **Virtual Machines & Bytecode**: WebAssembly (`.wasm`), Python source (`.py`) & CPython bytecode (`.pyc`), Android Dalvik (`.dex`), admission-bounded ZIP archives (identified APK protection requests are refused — see the archive-integrity notes), Android binary `AndroidManifest.xml`, R8/ProGuard dictionaries, JVM `.class`, .NET CLR managed assemblies, Erlang/OTP `.beam`, EVM Solidity bytecode.
 - **Data, Firmware & Edge AI Models**: SQLite databases (`.sqlite`/`.db`), Safetensors (`.safetensors` — bit-exact tensor preservation), GGUF v2/v3 (`.gguf` — alignment-preserving metadata shield), Apple PropertyLists (`.plist`), UF2 firmware, NVIDIA PTX modules (`.ptx`), and `libpcap` captures (`.pcap`).
 
 ## 3. Core CLI Commands
@@ -60,7 +60,7 @@ export default defineConfig({
 });
 ```
 
-Also exports `blaRollupPlugin`, `blaWebpackPlugin`, and `blaEsbuildPlugin`.
+Also exports `blaRollupPlugin`, the `BlaWebpackPlugin` class, and `blaEsbuildPlugin`.
 
 ## 5. Honesty Red Line (Security Boundaries)
 
