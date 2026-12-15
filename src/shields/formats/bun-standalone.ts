@@ -1,3 +1,4 @@
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
@@ -66,6 +67,85 @@ export function detectBunStandaloneGraph(bytes: Buffer): BunCarrierDetection {
   const idx = bytes.indexOf(BUN_TRAILER);
   if (idx >= 0) return { kind: "embedded-sentinel", sentinelOffset: idx };
   return { kind: "none" };
+}
+
+const BUN_SCAN_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * File-backed twin of {@link detectBunStandaloneGraph} with identical
+ * results: appended-trailer claims come from the last `SUFFIX_BYTES + 8`
+ * bytes, and the embedded-sentinel probe streams the file in bounded
+ * chunks (with a trailer-length overlap) instead of materialising it.
+ * Callers that only need the classification of a potentially huge native
+ * binary (the MCP write planner) use this instead of a whole-file read.
+ */
+export function detectBunStandaloneGraphInFile(filePath: string): BunCarrierDetection {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return { kind: "none" };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const readAt = (offset: number, length: number): Buffer => {
+      const buf = Buffer.allocUnsafe(length);
+      let read = 0;
+      while (read < length) {
+        const n = readSync(fd, buf, read, length - read, offset + read);
+        if (n <= 0) break;
+        read += n;
+      }
+      return buf.subarray(0, read);
+    };
+    const tailLen = Math.min(size, SUFFIX_BYTES + 8);
+    const tail = tailLen > 0 ? readAt(size - tailLen, tailLen) : Buffer.alloc(0);
+    const tailAt = (end: number): boolean =>
+      end >= SUFFIX_BYTES &&
+      end <= tailLen &&
+      tail.subarray(end - BUN_TRAILER.length, end).equals(BUN_TRAILER);
+    const tailClaim = (end: number): { payloadOffset: number; payloadLength: number } | null => {
+      if (end < SUFFIX_BYTES || end > tailLen) return null;
+      const at = end - SUFFIX_BYTES;
+      const byteCount = tail.readBigUInt64LE(at);
+      const length = byteCount + BigInt(SUFFIX_BYTES);
+      const absoluteEnd = size - tailLen + end;
+      if (length > BigInt(absoluteEnd)) return null;
+      return {
+        payloadOffset: absoluteEnd - Number(length),
+        payloadLength: Number(length),
+      };
+    };
+    if (tailAt(tailLen)) {
+      const c = tailClaim(tailLen);
+      if (c) return { kind: "appended-trailer", ...c };
+    }
+    if (size >= SUFFIX_BYTES + 8 && tailAt(tailLen - 8)) {
+      const c = tailClaim(tailLen - 8);
+      if (c) return { kind: "appended-trailer-sized", ...c };
+    }
+    // Embedded sentinel: streaming scan, trailer-length overlap so a
+    // sentinel straddling a chunk boundary is still found at its
+    // absolute offset.
+    const overlap = BUN_TRAILER.length - 1;
+    let carry = Buffer.alloc(0);
+    let carryStart = 0;
+    for (let offset = 0; offset < size; offset += BUN_SCAN_CHUNK_BYTES) {
+      const chunk = readAt(offset, Math.min(BUN_SCAN_CHUNK_BYTES, size - offset));
+      if (chunk.length === 0) break;
+      const haystack = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+      const idx = haystack.indexOf(BUN_TRAILER);
+      if (idx >= 0) {
+        return { kind: "embedded-sentinel", sentinelOffset: carryStart + idx };
+      }
+      const keep = Math.min(overlap, haystack.length);
+      carry = Buffer.from(haystack.subarray(haystack.length - keep));
+      carryStart = offset + chunk.length - keep;
+    }
+    return { kind: "none" };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export interface BunDecoyModule {

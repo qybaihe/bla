@@ -2,6 +2,7 @@ import {
   detectBunStandaloneGraph,
   type BunCarrierDetection,
 } from "./bun-standalone.js";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { REA_INTERNAL_LIMITS } from "../../identity.js";
 import { hasManagedClrMetadata } from "../../core/detector.js";
@@ -2075,6 +2076,155 @@ export function detectNativeEofAppendHazard(bytes: Buffer): NativeEofAppendHazar
   }
 
   return "none";
+}
+
+/**
+ * File-backed twin of {@link detectNativeEofAppendHazard} with identical
+ * results on every input the buffer version classifies: Mach-O load
+ * commands are read per slice from the header's own `sizeofcmds` (the same
+ * bound the buffer helper enforces), PE optional-header checks read one
+ * measured head window, and the Deno / PyInstaller / ZIP-SFX probes read
+ * only the trailing 64 KiB + 22 bytes. Lets callers that only need the
+ * classification (the MCP write planner) probe a multi-hundred-MiB
+ * native binary without materialising it.
+ */
+export function detectNativeEofAppendHazardInFile(filePath: string): NativeEofAppendHazard {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return "none";
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size < 16) return "none";
+    const readAt = (offset: number, length: number): Buffer => {
+      if (offset < 0 || length <= 0 || offset >= size) return Buffer.alloc(0);
+      const want = Math.min(length, size - offset);
+      const buf = Buffer.allocUnsafe(want);
+      let read = 0;
+      while (read < want) {
+        const n = readSync(fd, buf, read, want - read, offset + read);
+        if (n <= 0) break;
+        read += n;
+      }
+      return buf.subarray(0, read);
+    };
+    const head = readAt(0, Math.min(size, 4096));
+    if (head.length < 16) return "none";
+    const magicBE = head.readUInt32BE(0);
+
+    // 1. Mach-O thin or Universal Fat binary carrying LC_CODE_SIGNATURE.
+    //    Per-slice load commands are read at sliceOff with the same
+    //    sizeofcmds bound the buffer helper enforces against sliceLength.
+    const sliceHasCodeSignature = (sliceOff: number, sliceLen: number): boolean => {
+      if (sliceOff < 0 || sliceLen < 32 || sliceOff + sliceLen > size) return false;
+      const header = readAt(sliceOff, Math.min(sliceLen, 32));
+      if (header.length < 28) return false;
+      const sliceMagicBE = header.readUInt32BE(0);
+      const is64LE = sliceMagicBE === 0xcffaedfe;
+      const is64BE = sliceMagicBE === 0xfeedfacf;
+      const is32LE = sliceMagicBE === 0xcefaedfe;
+      const is32BE = sliceMagicBE === 0xfeedface;
+      if (!is64LE && !is64BE && !is32LE && !is32BE) return false;
+      const isLE = is64LE || is32LE;
+      const headerSize = is64LE || is64BE ? 32 : 28;
+      const u32at = (buf: Buffer, off: number) =>
+        isLE ? buf.readUInt32LE(off) : buf.readUInt32BE(off);
+      const ncmds = u32at(header, 16);
+      const sizeofcmds = u32at(header, 20);
+      if (ncmds === 0 || ncmds > 4096 || headerSize + sizeofcmds > sliceLen) return false;
+      const cmds = readAt(sliceOff + headerSize, sizeofcmds);
+      for (let i = 0, cur = 0; i < ncmds && cur + 8 <= cmds.length; i++) {
+        const cmd = u32at(cmds, cur);
+        const cmdsize = u32at(cmds, cur + 4);
+        if (cmdsize < 8 || cur + cmdsize > cmds.length) break;
+        if (cmd === 0x1d) return true;
+        cur += cmdsize;
+      }
+      return false;
+    };
+    if (
+      magicBE === 0xcffaedfe ||
+      magicBE === 0xfeedfacf ||
+      magicBE === 0xcefaedfe ||
+      magicBE === 0xfeedface
+    ) {
+      if (sliceHasCodeSignature(0, size)) return "macho-code-signature";
+    } else if (magicBE === 0xcafebabe && size >= 28) {
+      const nfat = head.readUInt32BE(4);
+      if (nfat >= 1 && nfat <= 30 && 8 + nfat * 20 <= size) {
+        const fatHeader = readAt(0, 8 + nfat * 20);
+        for (let i = 0; i < nfat; i++) {
+          const entryOff = 8 + i * 20;
+          const sliceOff = fatHeader.readUInt32BE(entryOff + 8);
+          const sliceSize = fatHeader.readUInt32BE(entryOff + 12);
+          if (sliceHasCodeSignature(sliceOff, sliceSize)) {
+            return "macho-code-signature";
+          }
+        }
+      }
+    }
+
+    // 2. PE32 / PE32+ carrying Authenticode (DataDirectory[4]).
+    if (head[0] === 0x4d && head[1] === 0x5a && size >= 0x40) {
+      const lfanew = head.readUInt32LE(0x3c);
+      if (lfanew >= 0x40 && lfanew + 26 <= size) {
+        // One measured window covering the signature, optional-header magic,
+        // NumberOfRvaAndSizes, and DataDirectory[4] (+8) for both PE32/PE32+.
+        const dd4End = lfanew + 24 + 144 + 8;
+        const peHead = readAt(lfanew, Math.min(dd4End - lfanew, size - lfanew));
+        if (
+          peHead.length >= 26 &&
+          peHead.readUInt32LE(0) === 0x00004550
+        ) {
+          const optOff = 24;
+          const optMagic = peHead.readUInt16LE(optOff);
+          const rvaCountOff =
+            optMagic === 0x10b ? optOff + 92 : optMagic === 0x20b ? optOff + 108 : -1;
+          const dd4Off =
+            optMagic === 0x10b ? optOff + 128 : optMagic === 0x20b ? optOff + 144 : -1;
+          if (rvaCountOff > 0 && dd4Off + 8 <= peHead.length) {
+            const numRva = peHead.readUInt32LE(rvaCountOff);
+            if (numRva >= 5) {
+              const certOffset = peHead.readUInt32LE(dd4Off);
+              const certSize = peHead.readUInt32LE(dd4Off + 4);
+              if (certOffset > 0 && certSize > 0) {
+                return "pe-authenticode-signature";
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3-5. Tail probes: Deno (64 B), PyInstaller cookie (64 KiB), ZIP EOCD
+    // (64 KiB + 22 B search window), exactly as the buffer version scans.
+    const tailLen = Math.min(size, 65_557);
+    const tail = readAt(size - tailLen, tailLen);
+    const tail64 = tail.subarray(Math.max(0, tail.length - 64));
+    if (tail64.includes(DENO_STANDALONE_MAGIC)) return "deno-standalone";
+    if (tail.includes(PYINSTALLER_COOKIE_MAGIC)) return "pyinstaller-archive";
+    if (size >= 22) {
+      const tailStart = size - tail.length;
+      for (let pos = tail.length - 22; pos >= 0; pos--) {
+        if (
+          tail[pos] === 0x50 &&
+          tail[pos + 1] === 0x4b &&
+          tail[pos + 2] === 0x05 &&
+          tail[pos + 3] === 0x06
+        ) {
+          const absolutePos = tailStart + pos;
+          if (absolutePos + 22 + tail.readUInt16LE(pos + 20) === size) {
+            return "zip-sfx-trailer";
+          }
+        }
+      }
+    }
+    return "none";
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
