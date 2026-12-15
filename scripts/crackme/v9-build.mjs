@@ -57,7 +57,10 @@ const seal = {
     "P2 full WASM RE + online/SMT vs clear commitment remains possible — gates do not claim white-box secrecy.",
   note: "Public commitment: prove a solve by publishing SHA-256(FLAG{...}) matching flagSha256. Plaintext key/flag/seed are not in git; no key digest is published (no offline key oracle).",
 };
-const sealPath = secrets.mode === "release" && outIdx < 0 ? SEAL_PATH : join(outDir, "SEAL.json");
+// `outDir` already contains the runtime `seal.json`; writing `SEAL.json` beside
+// it overwrites that runtime seal on case-insensitive filesystems (APFS/NTFS).
+const sealPath =
+  secrets.mode === "release" && outIdx < 0 ? SEAL_PATH : join(outDir, "BUILD_SEAL.json");
 writeJson(sealPath, seal);
 console.log(`[crackme:v9:build] ${secrets.mode} bundle → ${outDir}`);
 for (const [rel, meta] of Object.entries(result.artifacts)) {

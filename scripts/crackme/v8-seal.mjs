@@ -27,6 +27,7 @@ import {
   sha256Hex,
   validateSecrets,
 } from "./v8-lib.mjs";
+import { sealProducerVersionError } from "./seal-version.mjs";
 
 const fail = (m) => {
   console.error(`[crackme:v8:seal] FAIL: ${m}`);
@@ -52,7 +53,8 @@ try {
   if (seal.selfSeal !== true) fail("SEAL must pin selfSeal=true");
   if (seal.llmDirectives !== false || seal.emitManifest !== false) fail("SEAL must pin llmDirectives=false, emitManifest=false");
   const pkgVersion = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version);
-  if (seal.blaVersion !== pkgVersion) fail(`SEAL blaVersion ${seal.blaVersion} != package.json ${pkgVersion}`);
+  const sealVersionError = sealProducerVersionError(seal.blaVersion, pkgVersion);
+  if (sealVersionError) fail(sealVersionError);
   if (!/^[0-9a-f]{64}$/.test(seal.flagSha256)) fail("SEAL flagSha256 missing");
 
   for (const rel of COMMITTED_FILES) {

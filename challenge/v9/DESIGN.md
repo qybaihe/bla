@@ -50,5 +50,8 @@ npm run build
 CRACKME_V9_KEY='…' CRACKME_V9_FLAG='FLAG{…}' npm run crackme:v9:build
 npm run crackme:v9:seal
 # fixture-only CI path (no release secrets):
-npm run crackme:v9:build -- --fixture
+npm run crackme:v9:build -- --fixture [--out <dir>]
+# Default release mode writes challenge/v9/SEAL.json; --fixture / --out writes
+# BUILD_SEAL.json inside the output directory so it never overwrites the
+# runtime seal.json on case-insensitive filesystems (APFS / Windows).
 ```

@@ -15,12 +15,15 @@ import {
 } from "./defense-score-honesty.js";
 import { sha256Hex } from "./integrity-coverage.js";
 import { verifySidecarTarget } from "./verify-sidecar.js";
+import { unpackAsarBuffer } from "../shields/formats/asar.js";
 import { inspectNativeBinary } from "../shields/formats/native.js";
 import { inspectSqliteBuffer } from "../shields/formats/sqlite.js";
 import { inspectWasmBinary, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
 import { canonicalSelfDigest } from "../shields/runtime/self-seal.js";
 import { jsModuleHasHoistedDependencyGraph } from "../shields/javascript/ast-shield.js";
 import {
+  ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
+  ASAR_SIDECAR_MAIN_JS_MARKER,
   BUN_SIDECAR_COMPANION_SUFFIX,
   MAX_SIDECAR_VERIFY_PART_BYTES,
   WASM_SIDECAR_SECTION_NAME,
@@ -243,6 +246,25 @@ function parsePythonSidecarPreamble(text: string): ParsedSidecarPreamble {
     JSON.parse(sidecarsMatch[1]!),
     JSON.parse(seedMatch[1]!),
   );
+}
+
+/**
+ * An ASAR claims a sidecar binding when it carries `.bla/sidecar.v1.json` or a
+ * main-JS strip⇒fail preamble. Stripping only the archive note leaves the
+ * preamble behind, which must still fail closed instead of passing verify.
+ */
+function asarClaimsSidecarBinding(bytes: Buffer): boolean {
+  try {
+    return unpackAsarBuffer(bytes).some(
+      (member) =>
+        member.relativePath === ASAR_SIDECAR_ARCHIVE_NOTE_PATH ||
+        (member.link === undefined &&
+          /\.(?:[cm]?js)$/i.test(member.relativePath) &&
+          member.content.includes(ASAR_SIDECAR_MAIN_JS_MARKER)),
+    );
+  } catch {
+    return false;
+  }
 }
 
 function verifyBoundSidecarsOffline(
@@ -591,6 +613,8 @@ export function verifyTarget(
         ) {
           effectiveSidecarEntangleEnabled = true;
         }
+      } else if (fmt === "electron-asar") {
+        effectiveSidecarEntangleEnabled = asarClaimsSidecarBinding(targetBytes);
       } else if (fmt === "wasm") {
         effectiveSidecarEntangleEnabled =
           wasmSidecarLoaderHookApplied ||

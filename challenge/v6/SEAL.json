@@ -1,7 +1,8 @@
 {
   "schema": "bla-crackme-v6-seal/v2",
   "mode": "release",
-  "blaVersion": "3.10.10",
+  "blaVersion": "1.6.0",
+  "builtWithCommit": "171e67ec1f0d51af1dabe12f704525c1dbb9f3a6",
   "recipe": "npm run crackme:build (hardenProject == `bla harden <dir> --intensity bankrupt --seed <seed>`)",
   "seed": "bla-crackme-v6-harden-native-2026-11",
   "intensity": "bankrupt",

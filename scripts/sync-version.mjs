@@ -72,32 +72,11 @@ try {
   noteSkip("package-lock.json", err);
 }
 
-// Keep CrackMe SEAL blaVersion labels in lockstep with package.json (CI
-// v7-seal rejects seal.blaVersion !== package.json.version). Digests stay
-// untouched — only the version metadata field is rewritten.
-for (const rel of [
-  "challenge/v6/SEAL.json",
-  "challenge/v7/SEAL.json",
-  "challenge/v8/SEAL.json",
-  "challenge/v9/SEAL.json",
-]) {
-  const sealPath = resolve(root, rel);
-  try {
-    const sealText = readFileSync(sealPath, "utf8");
-    const next = sealText.replace(
-      /"blaVersion"\s*:\s*"[^"]+"/,
-      `"blaVersion": "${version}"`,
-    );
-    if (next !== sealText) {
-      writeFileSync(sealPath, next, "utf8");
-      console.log(`Synced ${rel} blaVersion -> ${version}`);
-    } else {
-      console.log(`${rel} blaVersion already at ${version}`);
-    }
-  } catch (err) {
-    noteSkip(rel, err);
-  }
-}
+// CrackMe `SEAL.json#blaVersion` records the engine version that actually
+// produced the committed `hardened/` bytes, not the package release version.
+// Rebuilding published bundles requires private release secrets; stamping the
+// new package version onto unrebuilt artifacts misrepresents old output as
+// current-engine output, so version bumps intentionally leave SEALs alone.
 
 for (const rel of ["README.md", "docs/readme/README_zh.md"]) {
   const docPath = resolve(root, rel);

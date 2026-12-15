@@ -48,11 +48,40 @@ describe("version and public-claim drift", () => {
     // noticed.
     expect(readdirSync(join(ROOT, "docs", "releases"))).toContain(`v${version}.md`);
 
+    // CrackMe SEAL `blaVersion` identifies the engine version that actually
+    // produced the committed `hardened/` bytes, not the current package
+    // version. Release rebuilds require private release secrets, so
+    // `sync-version.mjs` must never stamp a newer package version onto stale
+    // artifacts. Update these pins only when `hardened/` is genuinely rebuilt.
+    const committedChallengeProvenance: Record<
+      string,
+      { readonly blaVersion: string; readonly builtWithCommit: string }
+    > = {
+      v6: {
+        blaVersion: "1.6.0",
+        builtWithCommit: "171e67ec1f0d51af1dabe12f704525c1dbb9f3a6",
+      },
+      v7: {
+        blaVersion: "1.6.1",
+        builtWithCommit: "e621d8e4ce39ce0a4b0cfc6cb107714565e8b14b",
+      },
+      v8: {
+        blaVersion: "2.0.0",
+        builtWithCommit: "2dc4eea2411a272feb4fb820ad836fe4f36b725f",
+      },
+      v9: {
+        blaVersion: "3.0.0",
+        builtWithCommit: "2c5ea508cf43bc2b7b234a32533fe68659c62f60",
+      },
+    };
     for (const entry of readdirSync(join(ROOT, "challenge"), { withFileTypes: true })) {
       if (!entry.isDirectory() || !/^v\d+$/.test(entry.name)) continue;
       const sealRel = `challenge/${entry.name}/SEAL.json`;
-      const seal = JSON.parse(read(sealRel)) as { blaVersion?: string };
-      expect(seal.blaVersion, sealRel).toBe(version);
+      const seal = JSON.parse(read(sealRel)) as { blaVersion?: string; builtWithCommit?: string };
+      const provenance = committedChallengeProvenance[entry.name];
+      expect(provenance, `${sealRel}: record the producer engine version and build commit`).toBeDefined();
+      expect(seal.blaVersion, sealRel).toBe(provenance!.blaVersion);
+      expect(seal.builtWithCommit, sealRel).toBe(provenance!.builtWithCommit);
     }
 
     for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {

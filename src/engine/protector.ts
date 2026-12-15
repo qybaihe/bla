@@ -1392,7 +1392,13 @@ function protectTargetInner(
           ...(selfSealTransformOption(options, absOutput) !== undefined ? { selfSeal: selfSealTransformOption(options, absOutput)! } : {}),
         },
       );
-      decoyBridgeContent = Buffer.from(decoyBridgeJs.code, "utf8");
+      // Finalize the bridge's self-digest on its own member bytes before any
+      // sidecar binding hashes it. `writeFileAtomicSync` would otherwise
+      // replace the placeholder inside the packed archive after the sidecar
+      // digest was computed, bricking an untouched archive at startup.
+      decoyBridgeContent = finalizeSelfSealSelfDigest(
+        Buffer.from(decoyBridgeJs.code, "utf8"),
+      ).content;
       protectedFiles.push({
         relativePath: ASAR_DECOY_BRIDGE_PATH,
         content: decoyBridgeContent,
@@ -1477,7 +1483,12 @@ function protectTargetInner(
     }
 
     const repacked = packAsarBuffer(protectedFiles);
-    writeProtectedOutput(absOutput, repacked);
+    // ASAR members finalize their own JS self-digests above; never run the JS
+    // placeholder rewriter over the packed archive buffer.
+    writeRawFileAtomicSync(absOutput, repacked, undefined, {
+      allowLinkWriteThrough: options.inPlace === true,
+    });
+    onOutput?.(absOutput);
     binarySectionsPatched = 1 + asarAmplification.files.length;
     counteredVectors.add("electron-ipc-bridge");
     counteredVectors.add("js-static-semantics");

@@ -15,11 +15,13 @@ npm run crackme:v9 -- '<16-char-key>'
 
 ## 历史
 
-| 版本 | 状态 | 说明 |
+| 版本 | 状态 | 实际构建引擎与说明 |
 |---|---|---|
-| v9 Sovereign | **当前** | **3.0 引擎** + 四阶段 Agent 织入（`weaveScore: 100`）+ `sidecar_entangle` + 受保护 `seal.json` |
-| v8 Aegis | 快照（2.0） | `challenge/v8/`，2.0 引擎 + R1–R12 配方；unlock-in-WASM |
-| v7 Meridian | 快照 | `challenge/v7/`，明文在私有 store，未用 2.0 重 harden |
-| v6 Harden-Native | 快照（1.6.1） | `challenge/v6/`，教学用 lane / preserve-exports |
+| v9 Sovereign | **当前** | **bla-agents 3.0.0**（`2c5ea50`）+ 四阶段 Agent 织入（`weaveScore: 100`）+ `sidecar_entangle` + 受保护 `seal.json` |
+| v8 Aegis | 快照 | `challenge/v8/`，**bla-agents 2.0.0**（`2dc4eea`）+ R1–R12 配方；unlock-in-WASM |
+| v7 Meridian | 快照 | `challenge/v7/`，**bla-agents 1.6.1**（`e621d8e`），明文在私有 store |
+| v6 Harden-Native | 快照 | `challenge/v6/`，**bla-agents 1.6.0**（`171e67e`），教学用 lane / preserve-exports |
 | v6-tiered-protect | 归档 | `challenge/archive/v6-tiered-protect/`（#38） |
 | v5.2 | 归档 | `challenge/archive/v5/` |
+
+> 版本说明：各版本 `SEAL.json` 的 `blaVersion` 与 `builtWithCommit` 记录的是**实际产出 `hardened/` 字节**的引擎版本与提交。正式发布包的重构建需要维护者持有的私有 `CRACKME_V*_KEY` / `CRACKME_V*_FLAG`，因此 `scripts/sync-version.mjs` 在版本号升级时不会改写未重构建挑战的 `blaVersion`。

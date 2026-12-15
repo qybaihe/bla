@@ -124,10 +124,13 @@ Version-agnostic on purpose: the steps below must stay correct for every
 release line, so they never name a concrete version. (An earlier revision
 pinned v1.4.0 here and would have cut the wrong release.)
 
-1. Bump with `npm run release:patch` (or `release:minor`): it runs
-   `sync-version.mjs` across every version surface (identity, lockfile,
-   SEALs, READMEs, plugin manifests, website, STATE, skills) and
-   commits `chore(release): bla-agents v<version>`.
+1. Write `CHANGELOG.md` and `docs/releases/v<version>.md`, then bump with
+   `npm run release:patch` (or `release:minor`): it runs `sync-version.mjs`
+   across every version surface (identity, lockfile, READMEs, plugin manifests,
+   website, STATE, NIGHTLY, skills) and commits
+   `chore(release): bla-agents v<version>`. CrackMe `SEAL.json#blaVersion` stays
+   pinned to the engine version that actually built the committed `hardened/`
+   bytes (release rebuilds require private release secrets).
 2. Final gate matrix on the Node floor (`engines.node`) **and** current LTS
    (+ Wabt for redteam):
    `npm run build && npm test && npm run benchmark && npm run verify:rea && npm run redteam:rea`

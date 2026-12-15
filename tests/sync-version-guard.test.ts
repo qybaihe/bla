@@ -172,4 +172,38 @@ describe("sync-version.mjs semver guard", () => {
     expect(run.status).toBe(0);
     expect(`${run.stderr}${run.stdout}`).toContain("not present, skipped");
   });
+
+  it("never stamps the package version onto unrebuilt CrackMe SEAL artifacts", () => {
+    const root = makeSandbox("9.9.9");
+    const sealDir = join(root, "challenge", "v9");
+    mkdirSync(sealDir, { recursive: true });
+    const sealPath = join(sealDir, "SEAL.json");
+    const originalSeal = `${JSON.stringify(
+      {
+        schema: "bla-crackme-v9-seal/v1",
+        blaVersion: "3.0.0",
+        builtWithCommit: "2c5ea508cf43bc2b7b234a32533fe68659c62f60",
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(sealPath, originalSeal, "utf8");
+
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(0);
+    expect(readFileSync(sealPath, "utf8")).toBe(originalSeal);
+  });
+
+  it("accepts historical CrackMe producer versions and rejects future or malformed ones", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // @ts-expect-error seal-version.mjs ships no type declarations.
+    const { sealProducerVersionError } = await import("../scripts/crackme/seal-version.mjs");
+    expect(sealProducerVersionError("3.0.0", "3.10.11")).toBeNull();
+    expect(sealProducerVersionError("3.10.11", "3.10.11")).toBeNull();
+    expect(sealProducerVersionError("3.11.0", "3.10.11")).toMatch(/newer than/);
+    expect(sealProducerVersionError("4.0.0", "3.10.11")).toMatch(/newer than/);
+    expect(sealProducerVersionError("not-a-version", "3.10.11")).toMatch(/not a valid semver/);
+  });
 });

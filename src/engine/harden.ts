@@ -145,7 +145,12 @@ import {
   sha256Hex,
   withoutHostSelfCoverage,
 } from "./integrity-coverage.js";
-import { lstatUnlinkedPath, realpathOnDisk, writeFileAtomicSync } from "./protector.js";
+import {
+  lstatUnlinkedPath,
+  realpathOnDisk,
+  writeFileAtomicSync,
+  writeRawFileAtomicSync,
+} from "./protector.js";
 import {
   computeHardenRunId,
   HARDEN_SUMMARY_FILE_NAME,
@@ -4305,7 +4310,12 @@ function hardenProjectCore(
                 working.map((m) => [m.relativePath, m.content]),
               ),
             });
-            expectedHex = verified.expectedHex ?? verified.note?.digest;
+            if (!verified.ok) {
+              throw new Error(
+                `ASAR sidecar archive note failed verification for ${entryAbs}: ${verified.reason ?? "integrity binding mismatch"}`,
+              );
+            }
+            expectedHex = verified.expectedHex;
           }
           if (!expectedHex) continue;
           const alreadyMain =
@@ -4329,7 +4339,7 @@ function hardenProjectCore(
             continue; // note + preamble already present
           }
           const repacked = packAsarBuffer(working);
-          writeFileAtomicSync(entryAbs, repacked, undefined, {
+          writeRawFileAtomicSync(entryAbs, repacked, undefined, {
             allowLinkWriteThrough: false,
           });
         }

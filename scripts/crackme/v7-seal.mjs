@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { sealProducerVersionError } from "./seal-version.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const V7 = join(ROOT, "challenge", "v7");
@@ -35,10 +36,12 @@ const seal = JSON.parse(readFileSync(SEAL, "utf8"));
 must(seal.schema === "bla-crackme-v7-seal/v1", "bad schema");
 must(seal.intensity === "bankrupt" && seal.llmDirectives === false && seal.emitManifest === false, "knobs");
 must(seal.product === "Meridian", "product");
-// The seal must record the BLA version that produced the artifacts — a stale
-// blaVersion means the hardened bundle drifted behind a version bump.
+// blaVersion records the engine version that actually produced the committed
+// hardened bytes (release rebuilds need private secrets, so sync-version.mjs
+// never stamps a newer package version onto unrebuilt artifacts).
 const pkgVersion = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version);
-must(seal.blaVersion === pkgVersion, `SEAL blaVersion ${seal.blaVersion} != package.json ${pkgVersion}`);
+const sealVersionError = sealProducerVersionError(seal.blaVersion, pkgVersion);
+must(!sealVersionError, sealVersionError);
 
 for (const rel of [...MODULES, "data/catalog.json"]) {
   const buf = readFileSync(join(DIST, rel));
