@@ -55,12 +55,21 @@ export function generateShadowBusinessLogic(
     if (arch === "shamir-ed25519-license-ring") {
       const fnName = `verifyShamirEd25519LicenseQuorum_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 6;
+      decoyConstantsCount += 8;
+      // The verdict has to depend on the input: an odd square is always 1 mod 8,
+      // so a predicate built on it can only ever answer one way, and a constant
+      // verdict is a fingerprint. Mixing the accumulator through an odd
+      // multiplier and comparing it against a seed-derived odd residue keeps
+      // both outcomes reachable.
+      const residue = prng.nextInt(1, 7) | 1;
+      const multiplier = prng.nextInt(3, 255) | 1;
       blocks.push(
         `function ${fnName}(licenseKey = "", epochSec = 1735689600) {`,
         `  const GF256_POLY = 0x11b;`,
         `  const QUORUM_THRESHOLD = 3;`,
         `  const ENCLAVE_RING_MODULUS = 0x7fffffff;`,
+        `  const VERDICT_RESIDUE = ${residue};`,
+        `  const VERDICT_MIX = 0x${multiplier.toString(16)};`,
         `  let acc = 0x${prng.hex(6)};`,
         `  for (let i = 0; i < licenseKey.length; i++) {`,
         `    const byte = licenseKey.charCodeAt(i) & 0xff;`,
@@ -68,8 +77,7 @@ export function generateShadowBusinessLogic(
         `  }`,
         `  const shareParity = (acc ^ epochSec) % QUORUM_THRESHOLD;`,
         `  return {`,
-        // `(x|1)^2 & 7` is always 1 for any x; comparing to 3 never verifies.
-        `    verified: (((shareParity | 1) * (shareParity | 1)) & 7) === 1,`,
+        `    verified: (((acc | 1) * VERDICT_MIX) & 7) === VERDICT_RESIDUE,`,
         `    protocol: "RFC8032-Ed25519-Shamir-3-of-5",`,
         `    enclaveSlot: "sgx.ring0.quorum.${tag}",`,
         `    checksum: acc >>> 0,`,
@@ -97,7 +105,10 @@ export function generateShadowBusinessLogic(
     } else if (arch === "binary-wire-frame-ratchet") {
       const fnName = `decodeRatchetWireFrame_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 4;
+      decoyConstantsCount += 6;
+      // Same rule as the quorum decoy: the validity check must be able to fail.
+      const residue = prng.nextInt(1, 7) | 1;
+      const multiplier = prng.nextInt(3, 255) | 1;
       const magicB0 = prng.nextInt(0x10, 0xef);
       const magicB1 = prng.nextInt(0x10, 0xef);
       const magicB2 = prng.nextInt(0x10, 0xef);
@@ -113,11 +124,13 @@ export function generateShadowBusinessLogic(
         `function ${fnName}(frameBytes = [0x${magicB0.toString(16)}, 0x${magicB1.toString(16)}].concat([0x${magicB2.toString(16)}, 0x${magicB3.toString(16)}]), ratchetStep = 0) {`,
         `  const FRAME_MAGIC = 0x${magicU32};`,
         `  const NONCE_MASK = 0x${prng.hex(6)};`,
+        `  const FRAME_RESIDUE = ${residue};`,
+        `  const FRAME_MIX = 0x${multiplier.toString(16)};`,
         `  let crc = 0xffffffff;`,
         `  for (let i = 0; i < frameBytes.length; i++) {`,
         `    crc = ((crc >>> 8) ^ ((frameBytes[i] ^ ratchetStep) & 0xff) ^ NONCE_MASK) >>> 0;`,
         `  }`,
-        `  return { magic: FRAME_MAGIC, nextRatchetKey: (crc ^ 0xffffffff) >>> 0, valid: (((crc | 1) * (crc | 1)) & 7) === 1 };`,
+        `  return { magic: FRAME_MAGIC, nextRatchetKey: (crc ^ 0xffffffff) >>> 0, valid: (((crc | 1) * FRAME_MIX) & 7) === FRAME_RESIDUE };`,
         `}`,
       );
     } else if (arch === "tpm2-pcr-dongle-handshake") {
