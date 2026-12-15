@@ -3052,7 +3052,7 @@ export async function handleMcpRequest(
             ? args.public_key_path : undefined;
           if (args.require_pinned_key === true && (!manifestPath || !publicKeyPath)) {
             verifyPayload.manifestVerification = {
-              ok: false, signed: false, pinned: false, artifactVerified: false,
+              ok: false, signed: false, pinned: false, authenticated: false, artifactVerified: false,
               reason: "require_pinned_key requires both manifest_path and public_key_path.",
             };
             refused = true;
