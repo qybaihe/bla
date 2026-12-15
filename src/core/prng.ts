@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   realisticIdentifier,
   type IdentifierStyle,
@@ -32,7 +32,18 @@ export class SeededPrng {
   #state: number;
   readonly seedString: string;
 
-  constructor(seed: string | number = "bla-default-seed-v1") {
+  constructor(seed?: string | number) {
+    // No fixed default: omitting the seed mints a per-instance random seed so
+    // two default instances never share one predictable stream. Callers that
+    // need reproducibility (builds) pass an explicit seed.
+    if (seed === undefined) {
+      seed = randomBytes(16).toString("hex");
+    }
+    if (String(seed) === "bla-default-seed-v1") {
+      throw new Error(
+        "SeededPrng: the legacy fixed default seed was refused; pass an explicit seed (or omit it for a random per-instance seed).",
+      );
+    }
     this.seedString = String(seed);
     const digest = createHash("sha256").update(this.seedString).digest();
     this.#state = digest.readUInt32LE(0) ^ digest.readUInt32LE(4) ^ 0x9e3779b9;
