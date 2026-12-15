@@ -679,7 +679,11 @@ export interface HardenDiscoveryResult {
    * (project-relative, capped). They ship unprotected.
    */
   readonly excluded?: readonly string[];
-  /** Exact number of protectable files matched the caller's exclude list. */
+  /**
+   * Uncapped number of excluded protectable files observed during this pass.
+   * When `truncated` is true, unseen files beyond the walk boundary are not
+   * included in this count.
+   */
   readonly excludedCount?: number;
 }
 
