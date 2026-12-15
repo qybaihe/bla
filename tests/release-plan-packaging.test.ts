@@ -23,6 +23,22 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * Windows refuses a file symlink without Developer Mode or elevation
+ * (`EPERM`). The symlink case cannot run there, so it has to be reported as
+ * skipped instead of failing the whole suite (or, worse, passing silently).
+ */
+function canCreateFileSymlink(): boolean {
+  const dir = tempDir("bla-symlink-probe-");
+  try {
+    symlinkSync(join(dir, "target"), join(dir, "link"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+const canCreateSymlinks = canCreateFileSymlink();
+
 function digestOf(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
@@ -60,7 +76,7 @@ describe("dual release tarball packaging", () => {
     },
   );
 
-  it(
+  it.skipIf(!canCreateSymlinks)(
     "refuses to hash a symlinked tarball instead of reporting a digest for a linked file",
     { timeout: 120_000 },
     () => {
