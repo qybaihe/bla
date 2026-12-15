@@ -116,10 +116,23 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   const sectionLiteral = JSON.stringify(WASM_SIDECAR_SECTION_NAME);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
   const markerLiteral = JSON.stringify(WASM_SIDECAR_LOADER_MARKER);
-  const baseUrlLiteral =
-    typeof options.baseUrl === "string" && options.baseUrl.length > 0
-      ? JSON.stringify(options.baseUrl)
-      : "null";
+  // SF-22: pin a baked baseUrl to an absolute http(s) URL at generation time.
+  // Anything else (javascript:, protocol-relative, relative) is refused so a
+  // poisoned option can never steer sidecar fetches off-origin.
+  let bakedBaseUrl: string | null = null;
+  if (typeof options.baseUrl === "string" && options.baseUrl.length > 0) {
+    let parsed: URL;
+    try {
+      parsed = new URL(options.baseUrl);
+    } catch {
+      throw new Error(`baseUrl must be an absolute http(s) URL: ${options.baseUrl}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`baseUrl must be an absolute http(s) URL: ${options.baseUrl}`);
+    }
+    bakedBaseUrl = parsed.href;
+  }
+  const baseUrlLiteral = bakedBaseUrl === null ? "null" : JSON.stringify(bakedBaseUrl);
 
   const lines: string[] = [];
   lines.push(`(function(){`);
@@ -227,9 +240,19 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`  }`);
   lines.push(`  function __sha256(u8) { return crypto.subtle.digest("SHA-256", u8).then(function(d){ return __hex(d); }); }`);
   lines.push(`  function __identity(bytes) { return __sha256(__strip(bytes)); }`);
+  // SF-22: refuse cross-origin sidecar resolution. The digest check stays
+  // fail-closed either way; this keeps a hijacked page/base from steering
+  // fetches (and the failure mode) off the pinned origin.
+  lines.push(`  function __sameOrigin(url) {`);
+  lines.push(`    try {`);
+  lines.push(`      var b = new URL(__base());`);
+  lines.push(`      return url.origin === b.origin;`);
+  lines.push(`    } catch (_eOrigin) { return false; }`);
+  lines.push(`  }`);
   lines.push(`  function __readSidecar(label, base) {`);
   lines.push(`    var url;`);
   lines.push(`    try { url = new URL(label, base); } catch (_eUrl) { return Promise.resolve(__te.encode("missing:" + String(label))); }`);
+  lines.push(`    if (!__sameOrigin(url)) return Promise.resolve(__te.encode("missing:" + String(label)));`);
   lines.push(`    return fetch(url.href).then(function(r){`);
   lines.push(`      if (!r || !r.ok) return __te.encode("missing:" + String(label));`);
   lines.push(`      return r.arrayBuffer().then(function(ab){ return new Uint8Array(ab); });`);
