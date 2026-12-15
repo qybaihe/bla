@@ -5,6 +5,7 @@ import _traverse, { type Binding, type NodePath, type Scope } from "@babel/trave
 import _generate from "@babel/generator";
 import * as t from "@babel/types";
 import { generateProjectSeed } from "../../core/config.js";
+import { withLlmDirectives } from "../../core/llm-directives.js";
 import { SeededPrng, deriveSeedLabel } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { generateChaffPayloads } from "../chaff/chaff-generator.js";
@@ -2015,6 +2016,23 @@ function analyseCommonJsUsage(ast: t.File): {
 }
 
 export function transformJavaScriptWithBlaShield(
+  source: string,
+  options: JsTransformOptions = {},
+): JsShieldTransformResult {
+  // The risky/benign catalog switch reads the ambient withLlmDirectives
+  // stack (protector wraps the whole protect call). An explicit per-call
+  // option must not be silently ignored by direct library callers: when
+  // given, it wins for this transform; when omitted, the ambient stack
+  // (and therefore existing protector behavior) is unchanged.
+  if (options.llmDirectives !== undefined) {
+    return withLlmDirectives(options.llmDirectives, () =>
+      transformJavaScriptWithBlaShieldInner(source, options),
+    );
+  }
+  return transformJavaScriptWithBlaShieldInner(source, options);
+}
+
+function transformJavaScriptWithBlaShieldInner(
   source: string,
   options: JsTransformOptions = {},
 ): JsShieldTransformResult {
