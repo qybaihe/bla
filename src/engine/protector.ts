@@ -19,6 +19,7 @@ import {
 import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { detectArtifactFormat, isTypeScriptDeclarationPath } from "../core/detector.js";
 import { assertSafeOutputPath } from "../core/output-path.js";
+import { MAX_BINARY_AUDIT_BYTES } from "./auditor.js";
 import { withLlmDirectives } from "../core/llm-directives.js";
 import { SeededPrng } from "../core/prng.js";
 import { generateProjectSeed } from "../core/config.js";
@@ -956,6 +957,13 @@ function protectTargetInner(
   const inputStat = lstatUnlinkedPath(absInput, options.inPlace === true);
   if (!inputStat) throw new Error(`Unsupported or missing target path: ${absInput}`);
   const format = detectArtifactFormat(absInput);
+  // SF-02: refuse a single oversized input by name before any whole-file read.
+  // Directory targets are walked member-by-member under their own caps.
+  if (format !== "directory" && inputStat.size > MAX_BINARY_AUDIT_BYTES) {
+    throw new Error(
+      `Refusing to protect ${basename(absInput)}: ${inputStat.size} bytes exceeds the ${MAX_BINARY_AUDIT_BYTES}-byte read ceiling; not loaded into memory`,
+    );
+  }
   if (format === "directory" && inputStat.isSymbolicLink()) lstatUnlinkedPath(absInput);
   if (format === "unknown") {
     throw new Error(`Unsupported or missing target path: ${absInput}`);

@@ -5,6 +5,7 @@ import { parse } from "@babel/parser";
 import _traverse from "@babel/traverse";
 import * as t from "@babel/types";
 import { detectArtifactFormat } from "../core/detector.js";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { buildDefenseCoverageContract } from "../core/coverage-contract.js";
 import { estimateAgentReverseEngineeringCosts, leadingAgentEstimate } from "../core/token-estimator.js";
 import type {
@@ -563,16 +564,26 @@ export function auditTarget(
 export interface AuditTargetOptions {
   /**
    * Override the read ceiling for text/source formats (JS/TS/HTML/sourcemap/
-   * Python/source plist). Binary containers stay uncapped: `#295` closed an
-   * unconditional cap because `.asar`, `.gguf`, `.safetensors`, `.dll` and
-   * native binaries routinely exceed it. Tests lower this to exercise the
-   * refusal without a 64 MiB fixture.
+   * Python/source plist). Binary containers get their own generous ceiling
+   * (`MAX_BINARY_AUDIT_BYTES`, SF-02): `.asar`, `.gguf`, `.safetensors`,
+   * `.dll` and native binaries routinely exceed the text ceiling, but an
+   * unbounded whole-file read still OOMs the host on a hostile/sparse input.
+   * Tests lower these to exercise the refusal without huge fixtures.
    */
   readonly maxTextBytes?: number;
+  /** Override the binary-container read ceiling (SF-02). */
+  readonly maxBinaryBytes?: number;
 }
 
 /** Text/source formats are read whole into memory, so they get a ceiling. */
 const MAX_TEXT_AUDIT_BYTES = 64 * 1024 * 1024;
+/**
+ * Binary containers are also buffered whole by their inspectors, so they get
+ * a refusal ceiling too — generous enough for legitimate release artifacts
+ * (multi-hundred-MiB models/binaries) while still bounding a sparse/hostile
+ * input instead of OOMing the audit host.
+ */
+export const MAX_BINARY_AUDIT_BYTES = 512 * 1024 * 1024;
 const TEXT_AUDIT_FORMATS: ReadonlySet<ArtifactFormat> = new Set<ArtifactFormat>([
   "javascript",
   "typescript",
@@ -588,40 +599,35 @@ const TEXT_AUDIT_FORMATS: ReadonlySet<ArtifactFormat> = new Set<ArtifactFormat>(
  * `unreadableFiles` and returns a `partial` report; the single-file path threw,
  * so `bla audit app.js --json` printed a bare EPERM and no JSON at all.
  *
- * Text/source formats are stat'ed first and refused above `maxTextBytes`
- * before `readFileSync`: a text file is scanned in memory, so a multi-gigabyte
- * or sparse one must be named rather than loaded. Binary containers keep the
- * uncapped read on purpose (see `#295` and `AuditTargetOptions.maxTextBytes`).
+ * Every format is read through one descriptor with an enforced ceiling
+ * (SF-02): text formats at `maxTextBytes`, binary containers at
+ * `MAX_BINARY_AUDIT_BYTES`. A stat-then-readFileSync shape cannot promise
+ * that ceiling (the file can grow, be a FIFO, or swap to a link), so the
+ * read goes through `readBoundedRegularFile` (`lstat` → `O_NOFOLLOW` →
+ * `fstat`). Oversized inputs are named in `unreadableFiles`, never loaded.
  */
 function readAuditTargetBytes(
   absPath: string,
   unreadableFiles: string[],
   format: ArtifactFormat,
   maxTextBytes: number,
+  maxBinaryBytes: number = MAX_BINARY_AUDIT_BYTES,
 ): Buffer | undefined {
-  if (TEXT_AUDIT_FORMATS.has(format)) {
-    let size: number;
-    try {
-      size = statSync(absPath).size;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "unreadable";
-      unreadableFiles.push(`${basename(absPath)}: ${code}`);
-      return undefined;
-    }
-    if (size > maxTextBytes) {
-      unreadableFiles.push(
-        `${basename(absPath)}: ${size} bytes is above the ${maxTextBytes}-byte text-scan ceiling; not read`,
-      );
-      return undefined;
-    }
-  }
-  try {
-    return readFileSync(absPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code ?? "unreadable";
-    unreadableFiles.push(`${basename(absPath)}: ${code}`);
+  const ceiling = TEXT_AUDIT_FORMATS.has(format) ? maxTextBytes : maxBinaryBytes;
+  const bounded = readBoundedRegularFile(absPath, ceiling);
+  if (bounded.kind === "ok") return bounded.bytes;
+  if (bounded.kind === "too-large") {
+    unreadableFiles.push(
+      `${basename(absPath)}: ${bounded.bytes} bytes is above the ${ceiling}-byte read ceiling; not read`,
+    );
     return undefined;
   }
+  if (bounded.kind === "not-regular") {
+    unreadableFiles.push(`${basename(absPath)}: ${bounded.detail}`);
+    return undefined;
+  }
+  unreadableFiles.push(`${basename(absPath)}: ENOENT`);
+  return undefined;
 }
 
 function auditTargetUncached(
@@ -856,6 +862,7 @@ function auditTargetUncached(
             unreadableFiles,
             format,
             options.maxTextBytes ?? MAX_TEXT_AUDIT_BYTES,
+            options.maxBinaryBytes ?? MAX_BINARY_AUDIT_BYTES,
           );
     byteSize = rawBytes?.length ?? 0;
     sha256 = createHash("sha256").update(rawBytes ?? Buffer.alloc(0)).digest("hex");
