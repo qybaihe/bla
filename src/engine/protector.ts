@@ -1045,6 +1045,23 @@ function protectTargetInner(
   const noteSidecarSkips = (skipped: readonly string[]): void => {
     for (const p of skipped) sidecarEntangleSkipped.add(p);
   };
+  /**
+   * Surface bindings the JS renamer deliberately pinned (direct eval,
+   * `with`, scope-model disagreements) through `protectionWarnings`, the
+   * same channel as the browser-binding skip: a report that implies a
+   * full rename while identifiers survive verbatim understates what was
+   * not done. `where` labels the member for multi-script/multi-file runs.
+   */
+  const noteRenameSkips = (
+    skipped: readonly string[] | undefined,
+    where?: string,
+  ): void => {
+    if (skipped === undefined || skipped.length === 0) return;
+    const label = where !== undefined ? ` in ${where}` : "";
+    protectionWarnings.push(
+      `${skipped.length} binding(s)${label} were not renamed and keep their original names (${skipped.slice(0, 8).join(", ")}${skipped.length > 8 ? ", …" : ""}): direct eval, with, or scope pinning can observe them.`,
+    );
+  };
   let wasmSidecarLoaderHookApplied = false;
   let pycSidecarLoaderHookApplied = false;
   let ggufSidecarLoaderHookApplied = false;
@@ -1139,6 +1156,7 @@ function protectTargetInner(
       ...(preRefinedCarrier === "module" ? { sourceType: "module" } : {}),
       ...(selfSealOpt !== undefined ? { selfSeal: selfSealOpt } : {}),
     });
+    noteRenameSkips(transformed.renameSkippedBindings);
     if (transformed.selfSealEnabled) selfSealApplied = true;
     let finalCode = transformed.code;
 
@@ -1235,6 +1253,10 @@ function protectTargetInner(
             seed: scriptSeed,
             sourceType: tagKind.isModule ? "module" : "script",
           });
+          noteRenameSkips(
+            res.renameSkippedBindings,
+            `${basename(absInput)}#script-${currentIndex}`,
+          );
           inlineScriptsTransformed++;
           decoyFunctionsInjected += res.decoyFunctionsInjected;
           fakeCrossReferencesCreated += res.fakeCrossReferencesCreated;
@@ -1308,6 +1330,7 @@ function protectTargetInner(
           seed: `${seed}:${vf.relativePath}`,
           filename: vf.relativePath,
         });
+        noteRenameSkips(res.renameSkippedBindings, vf.relativePath);
         const honey = generateHoneySourceMap(
           basename(vf.relativePath),
           res.code.split("\n").length,
