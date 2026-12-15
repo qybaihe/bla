@@ -57,9 +57,17 @@ function readBlockMagicsOk(bytes: Buffer, offset: number): boolean {
   );
 }
 
-/** True when the buffer begins with a complete, well-formed UF2 block. */
+/**
+ * True when the buffer consists of complete, well-formed 512-byte UF2 blocks
+ * (SF-21). Every block is checked — a valid first block must not admit a
+ * container whose later blocks are corrupt.
+ */
 export function isUf2Container(bytes: Buffer): boolean {
-  return readBlockMagicsOk(bytes, 0);
+  if (bytes.length < UF2_BLOCK_BYTES || bytes.length % UF2_BLOCK_BYTES !== 0) return false;
+  for (let off = 0; off < bytes.length; off += UF2_BLOCK_BYTES) {
+    if (!readBlockMagicsOk(bytes, off)) return false;
+  }
+  return true;
 }
 
 export function inspectUf2Firmware(bytes: Buffer): Uf2Inspection {
