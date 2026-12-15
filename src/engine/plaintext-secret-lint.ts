@@ -1216,7 +1216,11 @@ export function discoverAndLintPlaintextSecrets(
   directory: string,
   options: {
     readonly allowPlaintextString?: boolean;
-    /** Opt-in: scan every JS/HTML/TS source, not only entitlement-shaped filenames. */
+    /**
+     * RF-03: discovery scans every JS/HTML/TS source by default so a secret
+     * in e.g. `src/config.js` is not missed. Pass `false` explicitly to
+     * restrict the walk to entitlement-shaped filenames.
+     */
     readonly scanAllFiles?: boolean;
   } = {},
 ): PlaintextSecretReport[] {
@@ -1229,7 +1233,7 @@ export function discoverAndLintPlaintextSecrets(
   }
   const files: string[] = [];
   const notes: string[] = [];
-  walkTargets(abs, 0, files, options.scanAllFiles === true, notes);
+  walkTargets(abs, 0, files, options.scanAllFiles !== false, notes);
   // Hardened output is decoys by design; lint what it was built from.
   for (const f of withoutKnownBlaOutputs(files)) {
     try {

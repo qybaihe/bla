@@ -592,7 +592,9 @@ export function scanPackagingGates(
   const plaintextSecrets = keep(
     discoverAndLintPlaintextSecrets(absDir, {
       allowPlaintextString: options.allowPlaintextString,
-      scanAllFiles: options.plaintextSecretScanAll === true,
+      // RF-03: scan-all is the default now; the legacy flag only narrows when
+      // a caller explicitly passes false through the typed option.
+      scanAllFiles: options.plaintextSecretScanAll !== false,
     }),
   );
   const integrityCoverageGaps: string[] = [];

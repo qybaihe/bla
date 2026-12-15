@@ -129,7 +129,7 @@ Options:
   --offset <n>                harden: skip the first n discovered artifacts and pass a prior nextOffset to page a large tree
   --allow-lane-independent    Allow harden/defend of lane-independent JS gates (issue #40.1); OFF by default
   --allow-plaintext-seal      Allow bankrupt harden despite plaintext/reversible seal JSON (round-2); OFF by default
-  --plaintext-secret-scan-all  lint: scan every JS/HTML/TS source for cleartext secrets, not just entitlement-shaped filenames; OFF by default
+  --plaintext-secret-scan-all  lint: scan every JS/HTML/TS source for cleartext secrets, not just entitlement-shaped filenames; ON by default (kept for compatibility)
   --allow-js-wasm-hydrate-dump  Allow bankrupt despite JS←WASM hydrate param-dump (round-5); OFF by default
   --allow-wasm-xor-mask-sidecar  Allow bankrupt despite WASM XOR-mask-beside-blob packs (round-6); OFF by default
   --allow-wasm-seal-xor-known-plaintext  Allow bankrupt despite seal.revision XOR known-plaintext packs (round-7); OFF by default
