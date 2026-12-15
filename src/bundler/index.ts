@@ -377,9 +377,14 @@ function declaredWebpackSourceMaps(code: string, assetName: string): string[] {
         } catch {
           continue;
         }
-        const path = posix.isAbsolute(decoded)
-          ? posix.normalize(decoded).slice(1)
-          : posix.join(posix.dirname(assetName), decoded);
+        // SF-07: the declared URL is attacker-controlled text. Confine it to
+        // the asset's own directory: absolute URLs and `..` escapes are refused
+        // so they can never reach deleteAsset/emitAsset outside the chunk.
+        if (posix.isAbsolute(decoded)) continue;
+        const dir = posix.dirname(assetName);
+        const path = posix.normalize(posix.join(dir, decoded));
+        if (path === ".." || path.startsWith("../")) continue;
+        if (dir !== "." && path !== dir && !path.startsWith(`${dir}/`)) continue;
         if (path.endsWith(".map")) paths.push(path);
       }
     }
