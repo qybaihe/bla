@@ -15,6 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { parse } from "@babel/parser";
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
@@ -111,6 +112,66 @@ function finding(
   };
 }
 
+/**
+ * SF-18: AST pass over real call expressions. Catches computed member access
+ * (`crypto['createDecipheriv'](...)`, template-literal names) that raw regex
+ * misses, and — when the source parses cleanly — proves invocation so
+ * comment/string-only mentions can be downgraded. Returns null when the
+ * source does not parse (regex heuristics then stand as before).
+ */
+function detectAstCipherCalls(text: string): { hasCreateCipherIv: boolean } | null {
+  let ast: ReturnType<typeof parse>;
+  try {
+    ast = parse(text, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      errorRecovery: false,
+      plugins: ["decorators-legacy"],
+    });
+  } catch {
+    return null;
+  }
+  let found = false;
+  const visit = (node: unknown): void => {
+    if (found || node === null || typeof node !== "object") return;
+    const rec = node as Record<string, unknown>;
+    if (rec.type === "CallExpression") {
+      const callee = rec.callee as Record<string, unknown> | undefined;
+      if (callee?.type === "Identifier" && callee.name === "createDecipheriv" || callee?.name === "createCipheriv") {
+        found = true;
+        return;
+      }
+      if (callee?.type === "MemberExpression") {
+        const prop = callee.property as Record<string, unknown> | undefined;
+        const name =
+          callee.computed === true && prop?.type === "StringLiteral" && typeof prop.value === "string"
+            ? prop.value
+            : callee.computed === true && prop?.type === "TemplateLiteral"
+              ? ""
+              : prop?.type === "Identifier" && typeof prop.name === "string"
+                ? prop.name
+                : "";
+        if (name === "createDecipheriv" || name === "createCipheriv") {
+          found = true;
+          return;
+        }
+        const obj = callee.object as Record<string, unknown> | undefined;
+        if (obj?.type === "Identifier" && obj.name === "subtle") {
+          found = true;
+          return;
+        }
+      }
+    }
+    for (const value of Object.values(rec)) {
+      if (Array.isArray(value)) for (const child of value) visit(child);
+      else if (value !== null && typeof value === "object") visit(value);
+      if (found) return;
+    }
+  };
+  visit(ast.program);
+  return { hasCreateCipherIv: found };
+}
+
 function detectSignals(text: string): {
   hasCreateCipherIv: boolean;
   hasWrapKeyMaterial: boolean;
@@ -175,7 +236,24 @@ export function lintJsAesUnwrapSource(
   const truncated = source.length > MAX_SCAN_CHARS;
   const text = truncated ? source.slice(0, MAX_SCAN_CHARS) : source;
   const sha256Prefix = createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
-  const signals = detectSignals(text);
+  const regexSignals = detectSignals(text);
+  // SF-18: a clean parse is authoritative for invocation. AST-found calls
+  // (including computed access) turn the cipher signal on; a clean parse
+  // with no AST call turns a regex-only mention (comment/string) off.
+  const astCipher = detectAstCipherCalls(text);
+  const signals =
+    astCipher === null
+      ? regexSignals
+      : {
+          ...regexSignals,
+          hasCreateCipherIv: astCipher.hasCreateCipherIv,
+          evidence: {
+            ...regexSignals.evidence,
+            ...(astCipher.hasCreateCipherIv && !regexSignals.evidence.cipher
+              ? { cipher: "createDecipheriv/createCipheriv (AST)" }
+              : {}),
+          },
+        };
   const findings: JsAesUnwrapFinding[] = [];
 
   if (signals.hasWrapKeyMaterial) {
@@ -213,6 +291,11 @@ export function lintJsAesUnwrapSource(
     signals.hasCreateCipherIv &&
     signals.hasWrapKeyMaterial &&
     signals.hasFixedSealedHdr;
+  // SF-18: an AST-proven call beside key material is already the footgun
+  // (recoverable wrap key at the call site); the fixed header only raises
+  // it to the named combo. Refusal follows either error pair.
+  const callWithKey =
+    signals.hasCreateCipherIv && signals.hasWrapKeyMaterial;
   if (combo) {
     findings.push(
       finding(
@@ -239,7 +322,7 @@ export function lintJsAesUnwrapSource(
     }
   }
   const deduped = [...byId.values()];
-  const shouldRefuseBankrupt = combo;
+  const shouldRefuseBankrupt = combo || callWithKey;
 
   return {
     schema: JS_AES_UNWRAP_SCHEMA,
