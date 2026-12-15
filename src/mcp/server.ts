@@ -1,5 +1,9 @@
 import { BLA_IDENTITY } from "../identity.js";
-import { escapeNonAsciiForTerminal, stringifySanitizedJson } from "../core/terminal-text.js";
+import {
+  escapeNonAsciiForTerminal,
+  sanitizeTerminalText,
+  stringifySanitizedJson,
+} from "../core/terminal-text.js";
 import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
@@ -3468,7 +3472,10 @@ export async function handleMcpRequest(
                 text: stringifySanitizedJson(payload, null, 2),
               },
             ],
-            structuredContent: payload,
+            // SF-06: structuredContent gets the same treatment as the text
+            // channel (controls escaped, host paths redacted) and is derived
+            // from that sanitized text so the two channels cannot diverge.
+            structuredContent: sanitizeMcpPayload(payload),
             // A refused write is a tool-level error the agent must act on.
             isError: refused,
           },
@@ -3500,12 +3507,35 @@ export async function handleMcpRequest(
           },
         ],
         // docs/cli-and-mcp.md promises every tool result carries the JSON in
-        // structuredContent, including the last-resort error result.
-        structuredContent: { error },
+        // structuredContent, including the last-resort error result. SF-06:
+        // escape controls there too (redaction already ran above).
+        structuredContent: { error: escapeNonAsciiForTerminal(error) },
         isError: true,
       },
     };
   }
+}
+
+/**
+ * SF-06: produce the `structuredContent` twin of a tool payload. Strings are
+ * terminal-sanitized (controls/bidi become `?`) and host absolute paths are
+ * redacted to `<path>`, recursively. Numbers/booleans/null pass through;
+ * Buffers and other objects are left to JSON semantics (payloads are
+ * JSON-shaped by construction). Bounded so a cyclic/hostile payload cannot
+ * recurse forever.
+ */
+function sanitizeMcpPayload(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return redactAbsolutePaths(sanitizeTerminalText(value));
+  if (depth > 24) return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeMcpPayload(item, depth + 1));
+  if (value !== null && typeof value === "object" && !(value instanceof Buffer)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      out[redactAbsolutePaths(sanitizeTerminalText(key))] = sanitizeMcpPayload(child, depth + 1);
+    }
+    return out;
+  }
+  return value;
 }
 
 function realpathIfPresent(root: string): string | undefined {
