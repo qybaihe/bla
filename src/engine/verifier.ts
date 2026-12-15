@@ -43,6 +43,11 @@ import {
 export interface VerifyTargetOptions {
   readonly selfSealEnabled?: boolean;
   readonly sidecarEntangleEnabled?: boolean;
+  /**
+   * @deprecated Caller claims are no longer trusted for this credit (SF-05).
+   * Rename credit now comes only from byte comparison under
+   * `autoDetectBindings`. Accepted for compatibility and ignored.
+   */
   readonly wasmExportRenameApplied?: boolean;
   readonly numericTemplateLeakKnown?: boolean;
   /**
@@ -700,20 +705,24 @@ export function verifyTarget(
     }
   }
 
-  let effectiveWasmExportRenameApplied = options.wasmExportRenameApplied === true;
+  // SF-05: a caller flag never manufactures this credit. The rename is
+  // credited only from byte evidence: when auto-detect is on and an original
+  // is supplied, compare export tables. The protected module legitimately
+  // renames the original's public exports (appending `enclave_export_` decoys),
+  // so the evidence is an original export name that no longer resolves in the
+  // protected bytes — not merely a new decoy name. Without byte evidence the
+  // value stays false even if a caller claims otherwise.
+  let effectiveWasmExportRenameApplied = false;
   if (
     autoDetect &&
-    options.wasmExportRenameApplied === undefined &&
     afterAudit.detectedFormat === "wasm" &&
     targetBytes &&
     originalPath
   ) {
     try {
-      const origExports = new Set(inspectWasmBinary(readFileSync(resolve(originalPath))).exportNames);
-      const targetExports = inspectWasmBinary(targetBytes).exportNames.filter(
-        (n) => !n.startsWith("enclave_export_"),
-      );
-      if (targetExports.some((n) => !origExports.has(n))) {
+      const origExports = inspectWasmBinary(readFileSync(resolve(originalPath))).exportNames;
+      const targetExports = new Set(inspectWasmBinary(targetBytes).exportNames);
+      if (origExports.some((n) => !targetExports.has(n))) {
         effectiveWasmExportRenameApplied = true;
       }
     } catch {
@@ -836,7 +845,7 @@ export function verifyTarget(
         priority: "medium",
         reason: gap.summary,
         instruction:
-          "Protect the WASM artifact at maximum/bankrupt intensity (specifying only public ABI exports in wasm_preserve_exports) and pass wasm_export_rename_applied: true to bla_verify.",
+          "Protect the WASM artifact at maximum/bankrupt intensity (specifying only public ABI exports in wasm_preserve_exports), then verify with the original artifact so the rename is detected from bytes (autoDetectBindings). A caller flag alone earns no credit.",
         recommendedMcpTool: "bla_defend",
         recommendedArgs: {
           input_path: originalPath ? resolve(originalPath) : absTarget,
@@ -869,6 +878,9 @@ export function verifyTarget(
       status: "not-tested",
       reason: "No original-versus-protected programme execution or equivalence oracle was run.",
     },
+    // SF-05: surface the byte-derived credit so callers can distinguish
+    // "rename detected from bytes" from "caller claimed a rename".
+    ...(effectiveWasmExportRenameApplied ? { wasmExportRenameApplied: true as const } : {}),
     defenseScore: honesty.cappedScore,
     defenseScoreRaw: honesty.rawScore,
     defenseScoreGaps: honesty.gaps.map((g) => ({

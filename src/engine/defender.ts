@@ -259,7 +259,9 @@ export function defendTarget(
     // while verifyTarget operates on the directory as a single artifact.
     selfSealEnabled: protection.detectedFormat !== "directory" && protection.selfSeal === true,
     sidecarEntangleEnabled: protection.sidecarEntangle === true,
-    wasmExportRenameApplied: protection.wasmExportRenameApplied === true,
+    // SF-05: rename credit comes from byte comparison inside verifyTarget,
+    // not from this protection-derived flag.
+    autoDetectBindings: true,
   });
 
   const afterEst = leadingAgentEstimate(protection.afterAudit.agentEstimates);
