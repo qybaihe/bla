@@ -380,7 +380,9 @@ function removeOwnedSkillSupportFiles(
   skillDirectory: string,
   recorded: Readonly<Record<string, string>> | undefined,
   bundled: ReadonlyMap<string, string>,
-  force: boolean,
+  // SF-08: --force no longer unlinks by itself. Kept in the signature for
+  // compatibility; removal always requires a hash match below.
+  _force?: boolean,
 ): void {
   const rels = new Set<string>([...Object.keys(recorded ?? {}), ...bundled.keys()]);
   const touchedDirs = new Set<string>();
@@ -393,7 +395,7 @@ function removeOwnedSkillSupportFiles(
     if (full === root || !full.startsWith(`${root}${sep}`)) continue;
     if (!existsSync(full)) continue;
     const current = sha256Hex(readFileSync(full));
-    if (force || current === recorded?.[rel] || current === bundled.get(rel)) {
+    if (current === recorded?.[rel] || current === bundled.get(rel)) {
       unlinkSync(full);
       touchedDirs.add(dirname(full));
     }
@@ -929,10 +931,16 @@ export function runUninstall(options: UninstallRunOptions = {}): UninstallRunRes
         const ownedByAnyManifest = Object.values(manifest.clients).some(
           (rec) => rec.skillPath === skillPath && rec.writtenSkillSha256 === currentSkillSha,
         );
+        // SF-08: the unmodified-bytes fallback only applies when this client
+        // actually had an install record (legacy installs). With no record at
+        // all, matching bundled bytes proves nothing about ownership. And
+        // --force no longer deletes by itself: it only forces removal when
+        // ownership is already proven by a manifest hash above.
         const ownedByFallbackUnmodified =
-          manifestRecord === undefined && mcpRemoved && currentSkillSha === bundledSkillHash;
+          manifestRecord !== undefined && mcpRemoved && currentSkillSha === bundledSkillHash;
+        const provenOwned = ownedByThisManifest || ownedByAnyManifest || ownedByFallbackUnmodified;
 
-        if (ownedByThisManifest || ownedByAnyManifest || ownedByFallbackUnmodified || options.force) {
+        if (provenOwned) {
           if (!options.dryRun) {
             unlinkSync(skillPath);
             // Remove supporting bundle files BLA wrote (unmodified only), then
