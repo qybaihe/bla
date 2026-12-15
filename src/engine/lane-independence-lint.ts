@@ -12,6 +12,7 @@
  */
 
 
+import { parse } from "@babel/parser";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
@@ -381,6 +382,77 @@ function finding(
  * (harden) or exit 2 (CLI). A source longer than `MAX_SCAN_CHARS` also yields a
  * "warning" finding that names the unscanned tail; a warning never refuses.
  */
+/**
+ * SF-18: AST pass for chained per-index compares through computed access
+ * (`key["charCodeAt"](0) === 65`), which regex misses. Returns the chained
+ * count on a clean parse (0 when comments/strings were the only evidence),
+ * or null when the source does not parse (regex verdict stands).
+ */
+function detectAstChainedPerIndex(source: string): number | null {
+  let ast: ReturnType<typeof parse>;
+  try {
+    ast = parse(source, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      errorRecovery: false,
+      plugins: ["decorators-legacy"],
+    });
+  } catch {
+    return null;
+  }
+  const isPerIndexCompare = (node: Record<string, unknown>): boolean => {
+    if (node.type !== "BinaryExpression") return false;
+    if (node.operator !== "===" && node.operator !== "==") return false;
+    const side = (n: unknown): boolean => {
+      if (n === null || typeof n !== "object") return false;
+      const rec = n as Record<string, unknown>;
+      // <secret>["charCodeAt"](<int>) / <secret>.charCodeAt(<int>) / <secret>[<int>]
+      if (rec.type === "CallExpression") {
+        const callee = rec.callee as Record<string, unknown> | undefined;
+        if (callee?.type !== "MemberExpression") return false;
+        const obj = callee.object as Record<string, unknown> | undefined;
+        if (obj?.type !== "Identifier" || typeof obj.name !== "string") return false;
+        if (!isSecretLikeIdentifier(obj.name)) return false;
+        const prop = callee.property as Record<string, unknown> | undefined;
+        const name =
+          callee.computed === true && prop?.type === "StringLiteral" && typeof prop.value === "string"
+            ? prop.value
+            : prop?.type === "Identifier" && typeof prop.name === "string"
+              ? prop.name
+              : "";
+        return name === "charCodeAt" || name === "codePointAt";
+      }
+      if (rec.type === "MemberExpression" && rec.computed === true) {
+        const obj = rec.object as Record<string, unknown> | undefined;
+        if (obj?.type !== "Identifier" || typeof obj.name !== "string") return false;
+        if (!isSecretLikeIdentifier(obj.name)) return false;
+        const prop = rec.property as Record<string, unknown> | undefined;
+        return prop?.type === "NumericLiteral";
+      }
+      return false;
+    };
+    return side(node.left) || side(node.right);
+  };
+  let best = 0;
+  const countChain = (node: Record<string, unknown>): number => {
+    if (node.type === "LogicalExpression" && node.operator === "&&") {
+      return countChain(node.left as Record<string, unknown>) + countChain(node.right as Record<string, unknown>);
+    }
+    return isPerIndexCompare(node) ? 1 : 0;
+  };
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== "object") return;
+    const rec = node as Record<string, unknown>;
+    if (rec.type === "LogicalExpression") best = Math.max(best, countChain(rec));
+    for (const value of Object.values(rec)) {
+      if (Array.isArray(value)) for (const child of value) visit(child);
+      else if (value !== null && typeof value === "object") visit(value);
+    }
+  };
+  visit(ast.program);
+  return best;
+}
+
 export function lintLaneIndependence(source: string): LaneIndependenceReport {
   const findings: LaneIndependenceFinding[] = [];
   const sourceChars = source.length;
@@ -446,13 +518,18 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
     );
   }
 
-  if (CHAINED_PER_INDEX_COMPARE.test(text)) {
+  // SF-18: on a clean parse the AST decides this rule (computed access counts,
+  // comment-only text does not). Unparseable sources keep the regex verdict.
+  const astChain = detectAstChainedPerIndex(text);
+  const chainedHit =
+    astChain === null ? CHAINED_PER_INDEX_COMPARE.test(text) : astChain >= 3;
+  if (chainedHit) {
     const m = text.match(CHAINED_PER_INDEX_COMPARE);
     findings.push(
       finding(
         "chained-per-index-compare",
         "Chained per-index charCodeAt/bracket comparisons joined with &&/and — allows byte-by-byte key recovery without whole-key mixing.",
-        m?.[0] ?? "",
+        m?.[0] ?? "AST chained per-index compares",
       ),
     );
   }
