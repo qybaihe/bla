@@ -3590,16 +3590,24 @@ export interface StdioLineProcessor {
  */
 export function createStdioLineProcessor(hooks: StdioLineProcessorHooks): StdioLineProcessor {
   let buffer = "";
-  let discarding = false;
+  // SF-06: discarding counts BYTES of the refused frame (its declared
+  // Content-Length), never "to the next newline" — a framed body can contain
+  // newlines, and stopping there would re-parse fragments as NDJSON lines.
+  let discardRemainingBytes = 0;
   let pendingContentBytes: number | null = null;
   let awaitingHeaderBlankLine = false;
   return {
     push(chunk: string): void {
-      if (discarding) {
-        const nl = chunk.indexOf("\n");
-        if (nl < 0) return;
-        discarding = false;
-        buffer = chunk.slice(nl + 1);
+      if (discardRemainingBytes > 0) {
+        const chunkBytes = Buffer.from(chunk, "utf8");
+        if (chunkBytes.length <= discardRemainingBytes) {
+          discardRemainingBytes -= chunkBytes.length;
+          if (discardRemainingBytes > 0) return;
+          buffer = "";
+        } else {
+          buffer = chunkBytes.subarray(discardRemainingBytes).toString("utf8");
+          discardRemainingBytes = 0;
+        }
       } else {
         buffer += chunk;
       }
@@ -3642,10 +3650,21 @@ export function createStdioLineProcessor(hooks: StdioLineProcessorHooks): StdioL
           if (!Number.isFinite(parsedBytes) || parsedBytes > MAX_STDIO_LINE_CHARS * 4) {
             pendingContentBytes = null;
             awaitingHeaderBlankLine = false;
+            // Discard exactly the declared (finite) length, minus whatever
+            // body bytes already sit in this push's buffer. An unparseable
+            // header discards nothing beyond this line.
+            const alreadyBuffered = Buffer.byteLength(buffer, "utf8");
+            // Cap the discard at the absolute window: a declared length far
+            // beyond it can never be honoured byte-for-byte without eating
+            // the next valid frame, so resync after the window instead.
+            const discardWindow = MAX_STDIO_LINE_CHARS * 4;
+            discardRemainingBytes = Number.isFinite(parsedBytes)
+              ? Math.max(0, Math.min(parsedBytes, discardWindow) - alreadyBuffered)
+              : 0;
             buffer = "";
-            discarding = true;
             hooks.onOversizedLine?.();
-            return;
+            if (discardRemainingBytes > 0) return;
+            continue;
           }
           pendingContentBytes = parsedBytes;
           awaitingHeaderBlankLine = true;
@@ -3664,7 +3683,10 @@ export function createStdioLineProcessor(hooks: StdioLineProcessorHooks): StdioL
         buffer = "";
         pendingContentBytes = null;
         awaitingHeaderBlankLine = false;
-        discarding = true;
+        // No declared length to honour here: skip to the next newline only
+        // (NDJSON oversized garbage), never into framed-body territory.
+        const nl = chunk.indexOf("\n");
+        if (nl >= 0) buffer = chunk.slice(nl + 1);
         hooks.onOversizedLine?.();
       }
     },
