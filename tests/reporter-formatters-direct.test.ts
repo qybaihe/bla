@@ -148,6 +148,27 @@ describe("formatProtectionResult (direct)", () => {
     } as unknown as ProtectionResult;
     expect(() => formatProtectionResult(res)).toThrow(/no estimates|returned no estimates/i);
   });
+
+  it("does not announce successful injection when the engine skipped protection", () => {
+    const res = {
+      inputPath: "app.plist",
+      outputPath: "out.plist",
+      detectedFormat: "apple-plist",
+      intensity: "bankrupt",
+      seed: "rep-seed",
+      originalSha256: "a".repeat(64),
+      protectedSha256: "a".repeat(64),
+      metrics,
+      counteredReaVectors: [],
+      protectionSkipped: "XML plist root element is not a <dict>",
+      beforeAudit: audit({}),
+      afterAudit: audit({}),
+      elapsedMs: 1,
+    } as unknown as ProtectionResult;
+    const out = formatProtectionResult(res);
+    expect(out).toContain("Protection Skipped");
+    expect(out).not.toContain("Successfully Injected");
+  });
 });
 
 describe("formatDoctorReport (direct)", () => {
@@ -245,5 +266,13 @@ describe("formatOneClickDefenseReport (direct)", () => {
     expect(out).toContain("NOT VERIFIED");
     expect(out).toContain("WARN");
     expect(out).not.toContain("\u001b[31m.js");
+
+    const skippedOut = formatOneClickDefenseReport({
+      ...rep,
+      overallSuccess: false,
+      protection: { protectionSkipped: "unsupported artifact" },
+    } as unknown as OneClickDefenseReport);
+    expect(skippedOut).toContain("Protection Skipped");
+    expect(skippedOut).not.toContain("Hardening Complete");
   });
 });
