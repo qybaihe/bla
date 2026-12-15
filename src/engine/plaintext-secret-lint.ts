@@ -1196,7 +1196,7 @@ function buildWalkHonestyReport(root: string, notes: readonly string[]): Plainte
     findings: [
       {
         id: "plaintext-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `Plaintext-secret discovery did not inspect every candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
@@ -1204,10 +1204,10 @@ function buildWalkHonestyReport(root: string, notes: readonly string[]): Plainte
         literal: "",
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: plaintext-secret discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: plaintext-secret discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or scan the remaining files directly before treating the artifact as clean.",
   };
 }

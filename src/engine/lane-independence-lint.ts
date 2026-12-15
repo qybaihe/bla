@@ -392,7 +392,7 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
   if (truncated) {
     findings.push({
       id: "lane-scan-truncated",
-      severity: "warning",
+      severity: "error",
       summary: `Lane-independence scan truncated: only the first ${MAX_SCAN_CHARS} of ${sourceChars} characters were scanned; the tail was not inspected.`,
       evidence: `scanned 0..${MAX_SCAN_CHARS} of ${sourceChars} chars`,
     });
@@ -472,7 +472,7 @@ export function lintLaneIndependence(source: string): LaneIndependenceReport {
   if (tableWindowTruncated) {
     findings.push({
       id: "lane-table-scan-truncated",
-      severity: "warning",
+      severity: "error",
       summary: `Lane-independence table inspection stopped at its cap (${MAX_TABLES_EXAMINED} tables / ${MAX_TABLE_USES_EXAMINED} uses); later tables were not inspected.`,
       evidence: `tables=${MAX_TABLES_EXAMINED} uses=${MAX_TABLE_USES_EXAMINED}`,
     });
@@ -584,19 +584,19 @@ function buildWalkHonestyReport(
     findings: [
       {
         id: "lane-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `Lane-independence discovery did not lint every JS/TS candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
         evidence: notes.join("; ").slice(0, 400),
       },
     ],
-    looksLaneIndependent: false,
+    looksLaneIndependent: true,
     scannedChars: 0,
     sourceChars: 0,
     truncated: true,
     oneLineAdvice:
-      `WARNING: lane-independence discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: lane-independence discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or lint the remaining files directly before treating the artifact as clean.",
   };
 }
@@ -615,19 +615,19 @@ function buildOversizedInputReport(
     findings: [
       {
         id: "lane-input-oversized",
-        severity: "warning",
+        severity: "error",
         summary:
           `Lane-independence lint did not inspect ${file}: it is ${bytes} bytes, past the ` +
           `${MAX_LANE_INPUT_BYTES}-byte read ceiling, so no lane was examined.`,
         evidence: `${bytes} bytes > ${MAX_LANE_INPUT_BYTES} bytes`,
       },
     ],
-    looksLaneIndependent: false,
+    looksLaneIndependent: true,
     scannedChars: 0,
     sourceChars: bytes,
     truncated: true,
     oneLineAdvice:
-      `WARNING: lane-independence lint did not inspect this file (${bytes} bytes is past the ` +
+      `ERROR: lane-independence lint did not inspect this file (${bytes} bytes is past the ` +
       `${MAX_LANE_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
   };
 }

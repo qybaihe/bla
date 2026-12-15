@@ -442,14 +442,14 @@ function buildWalkGapReport(dir: string, gaps: readonly string[]): SealCommitmen
     findings: [
       finding(
         "seal-walk-truncated",
-        "warning",
+        "error",
         `Seal-sidecar discovery did not finish (${gaps.length} cut-off(s): unreadable, over depth, or past the ${MAX_SEAL_FILES}-file cap), so a plaintext or reversible seal beyond that point would go unreported`,
         gaps.slice(0, 4).join(", "),
       ),
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
-    oneLineAdvice: `WARNING: Seal-sidecar discovery is incomplete (${gaps.length} cut-off(s)); lint the remaining directories directly before treating the artifact as clean.`,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
+    oneLineAdvice: `ERROR: Seal-sidecar discovery is incomplete (${gaps.length} cut-off(s)); lint the remaining directories directly before treating the artifact as clean.`,
   };
 }
 

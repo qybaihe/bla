@@ -274,7 +274,7 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): WasmParamCar
     findings: [
       {
         id: "clear-wasm-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `WASM param-carrier discovery did not lint every .wasm candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
         evidence: notes.join("; ").slice(0, 400),
@@ -282,11 +282,11 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): WasmParamCar
         magic: "",
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     truncated: true,
     oneLineAdvice:
-      `WARNING: WASM param-carrier discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      `ERROR: WASM param-carrier discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
       "lint the remaining modules directly before treating the tree as clean.",
   };
 }

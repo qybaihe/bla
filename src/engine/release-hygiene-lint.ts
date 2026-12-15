@@ -295,8 +295,8 @@ export function discoverAndLintReleaseHygiene(
           summary: `Release-hygiene scan of "${abs}" stopped at its depth or file-count limit, or could not read ${walkGaps.length} path(s), so a leaked .env, private key or debug-symbol file below that point would go unreported`,
         },
       ],
-      shouldRefuseBankrupt: false,
-      oneLineAdvice: `The release-hygiene walk over "${abs}" did not finish (${walkGaps.length} cutoff/unreadable path(s)); inspect the tree by hand before releasing.`,
+      shouldRefuseBankrupt: true,
+      oneLineAdvice: `ERROR: The release-hygiene walk over "${abs}" did not finish (${walkGaps.length} cutoff/unreadable path(s)); inspect the tree by hand before releasing.`,
     });
   }
   return out;

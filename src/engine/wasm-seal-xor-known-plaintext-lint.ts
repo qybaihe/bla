@@ -404,7 +404,7 @@ function buildDiscoveryGapReport(
     findings: [
       {
         id: "wasm-seal-xor-discovery-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `WASM seal-XOR discovery did not lint every .wasm candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
@@ -414,10 +414,10 @@ function buildDiscoveryGapReport(
         clen: 0,
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: WASM seal-XOR discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: WASM seal-XOR discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
   };
 }

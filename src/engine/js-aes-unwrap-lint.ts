@@ -321,14 +321,14 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): JsAesUnwrapR
     findings: [
       {
         id: "js-aes-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `JS AES unwrap discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
         evidence: notes.join("; ").slice(0, 400),
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     hasWrapKeyMaterial: false,
     hasCreateCipherIv: false,
     hasFixedSealedHdr: false,

@@ -469,7 +469,7 @@ function buildDiscoveryGapReport(
     findings: [
       {
         id: "wasm-xor-mask-discovery-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `WASM XOR-mask sidecar discovery did not lint every .wasm candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
@@ -479,10 +479,10 @@ function buildDiscoveryGapReport(
         maskLen: 0,
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: WASM XOR-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: WASM XOR-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
   };
 }

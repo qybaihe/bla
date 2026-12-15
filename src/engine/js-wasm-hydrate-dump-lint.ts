@@ -277,21 +277,21 @@ function buildOversizedInputReport(abs: string, bytes: number): JsWasmHydrateDum
     findings: [
       {
         id: "js-wasm-hydrate-dump-input-oversized",
-        severity: "warning",
+        severity: "error",
         summary:
           `JS←WASM hydrate lint did not inspect ${abs}: it is ${bytes} bytes, past the ` +
           `${MAX_HYDRATE_DUMP_INPUT_BYTES}-byte read ceiling, so no hydrate sink was examined.`,
         evidence: `${bytes} bytes > ${MAX_HYDRATE_DUMP_INPUT_BYTES} bytes`,
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     hasMemoryBufferRead: false,
     hasHydrateCall: false,
     hasParamLayoutDecode: false,
     truncated: true,
     oneLineAdvice:
-      `WARNING: js-wasm-hydrate-dump lint did not inspect this file (${bytes} bytes is past the ` +
+      `ERROR: js-wasm-hydrate-dump lint did not inspect this file (${bytes} bytes is past the ` +
       `${MAX_HYDRATE_DUMP_INPUT_BYTES}-byte read ceiling); split it or lint it directly before treating the artifact as clean.`,
   };
 }
@@ -328,20 +328,20 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): JsWasmHydrat
     findings: [
       {
         id: "js-wasm-hydrate-dump-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `JS←WASM hydrate discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
         evidence: notes.join("; ").slice(0, 400),
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     hasMemoryBufferRead: false,
     hasHydrateCall: false,
     hasParamLayoutDecode: false,
     truncated: true,
     oneLineAdvice:
-      `WARNING: JS←WASM hydrate discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      `ERROR: JS←WASM hydrate discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
       "lint the remaining files directly before treating the tree as clean.",
   };
 }
