@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { inspectWasmBinary, protectWasmBinary } from "../src/shields/formats/wasm.js";
@@ -51,7 +51,7 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     expect(infoAfter.validMagic).toBe(true);
     expect(infoAfter.debugModuleName).toContain("tee_hardware_enclave_transport_stub_");
     expect(infoAfter.customSectionNames.some((n) => n.startsWith("bla.") || n.startsWith("enclave."))).toBe(false);
-    expect(protectedRes.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(protectedRes.buffer.toString("utf8")).toContain("enclave_session_lease_");
     expect(protectedRes.buffer.toString("utf8")).toContain("DarwinProcessOwnershipInspectionError");
 
     // Validate with V8's native WebAssembly engine and execute exported function
@@ -89,7 +89,7 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     expect(protectedPy.canaryTokensEmbedded).toBeGreaterThanOrEqual(2);
     expect(protectedPy.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
     expect(protectedPy.code).toContain("CANARY_TOKENS");
-    expect(protectedPy.code).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(protectedPy.code).toContain("enclave_session_lease_");
     expect(protectedPy.code).toContain("DarwinProcessOwnershipInspectionError");
     expect(protectedPy.code).toContain("https:/canary_");
     // Live warm + shared slot: decoys are not empty unreferenced stubs

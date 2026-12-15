@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+﻿import { describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -118,7 +118,7 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     expect(protectedSqlite.generatedTrapColumnsAdded).toBe(3);
     expect(protectedSqlite.buffer.toString("utf8")).toContain("canary_transport_redaction");
     expect(protectedSqlite.buffer.toString("utf8")).toContain("system_diagnostic_log");
-    expect(protectedSqlite.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(protectedSqlite.buffer.toString("utf8")).toContain("enclave_session_lease_");
     expect(protectedSqlite.buffer.toString("utf8")).toContain("DarwinProcessOwnershipInspectionError");
 
     const afterInfo = inspectSqliteBuffer(protectedSqlite.buffer);
@@ -193,7 +193,7 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     }
   });
 
-  it("adds Safetensors and GGUF canary metadata using each container’s supported structure", () => {
+  it("adds Safetensors and GGUF canary metadata using each containerâ€™s supported structure", () => {
     const rawSafetensors = buildSafetensorsBuffer({
       attn_weights: { dtype: "F32", shape: [2, 2], data_offsets: [0, 16] },
     });
@@ -212,7 +212,7 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     expect(protSt.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
     expect(protSt.buffer.toString("utf8")).toContain("enclave.canary.token.0");
     expect(protSt.buffer.toString("utf8")).toContain("enclave.diagnostic.0");
-    expect(protSt.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(protSt.buffer.toString("utf8")).toContain("enclave_session_lease_");
     expect(protSt.buffer.toString("utf8")).toContain("enclave_topology_seal");
 
     const afterSt = inspectModelBuffer(protSt.buffer);
@@ -233,7 +233,7 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     expect(protGguf.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
     expect(protGguf.buffer.toString("latin1")).toContain("enclave.canary.token.0");
     expect(protGguf.buffer.toString("latin1")).toContain("enclave.diagnostic.0");
-    expect(protGguf.buffer.toString("latin1")).toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(protGguf.buffer.toString("latin1")).toContain("enclave_session_lease_");
 
     const afterGguf = inspectModelBuffer(protGguf.buffer);
     expect(afterGguf.validModel).toBe(true);

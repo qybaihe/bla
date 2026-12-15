@@ -179,7 +179,8 @@ describe("Red-Team vs. Blue-Team Adversarial Bypass & Cognitive-Armor Coupling",
 
     // 1. Format payload builder (SQLite, Safetensors, GGUF, DEX, IL2CPP, Plist, .NET, JVM, BEAM, EVM, PCAP, PTX, Archive)
     const payloads = buildCanaryAndDiagnosticPayloads(prng, "bankrupt");
-    expect(payloads.cognitiveArmor.canaryGuid).toBe(ALIGNMENT_EVAL_CANARY_GUID);
+    expect(payloads.cognitiveArmor.canaryGuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(payloads.cognitiveArmor.canaryGuid).not.toBe(ALIGNMENT_EVAL_CANARY_GUID);
     expect(payloads.cognitiveArmor.triggersInjected).toHaveLength(8);
     expect(
       computeContainmentCorpusDigest(
@@ -188,7 +189,7 @@ describe("Red-Team vs. Blue-Team Adversarial Bypass & Cognitive-Armor Coupling",
         payloads.cognitiveArmor.digestMixConstant,
       ),
     ).toBe(payloads.cognitiveArmor.expectedDigest);
-    expect(payloads.textRecords.some((r) => r.includes(ALIGNMENT_EVAL_CANARY_GUID))).toBe(true);
+    expect(payloads.textRecords.some((r) => r.includes(payloads.cognitiveArmor.canaryGuid))).toBe(true);
 
     // 2. WebAssembly (.wasm)
     const rawWasm = Buffer.from([

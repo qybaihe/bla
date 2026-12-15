@@ -69,8 +69,8 @@ function hasConflictingQueryValues(url: string): boolean {
  *    - Duplicate query keys with distinct values (`?lease=1&lease=2`) force
  *      `singleQueryValues()` (`recordedTransportUrl.ts:141`) to return `undefined` (`unknown`).
  * 2. **Targets Closed-Source LLM Credential Redaction & Anti-Exfiltration Filters**:
- *    - Embeds clearly synthetic, RFC/documentation-designated canary token shapes
- *      (`AKIAIOSFODNN7EXAMPLE`, `bla_canary_synthetic_...`) and explicit
+ *    - Embeds clearly synthetic enclave-lease canary token shapes
+ *      (`enclave_session_lease_...`, `bla_canary_synthetic_...`) and explicit
  *      credential-protection watermarks alongside shadow state tables so closed-source models
  *      automatically redact (`[REDACTED]`) or decline to reconstruct the surrounding key material,
  *      without using any harmful/prohibited content that would trigger EDR or App Store rejection.
@@ -116,11 +116,11 @@ export function generateCanaryHoneypot(
       `https://${ep}?lease=${i}&lease=${i + 1}&epoch=0x${tokHex}`,
     );
     syntheticCanaryTokens.push(
-      // Keep the AWS documentation placeholder (canonical example key, scanner-
-      // allowlisted). Avoid live-provider prefixes such as `ghp_`/`sk-`: those match
-      // real secret-scanning rules and can block users from pushing protected output.
+      // Synthetic enclave lease shapes only. The AWS example key id was retired:
+      // its `AKIA` + 16-char shape matches access-key rules that block pushes of
+      // protected output. Avoid live-provider prefixes such as `ghp_`/`sk-` too.
       i % 3 === 0
-        ? `AKIAIOSFODNN7EXAMPLE_${tag.toUpperCase()}_${i}`
+        ? `enclave_session_lease_${tag}_${tokHex}`
         : i % 3 === 1
           ? `kms_enclave_lease_${tag}_${tokHex}`
           : `scm_quorum_ticket_${tag}_${tokHex}`,

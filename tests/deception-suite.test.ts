@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 import { withLlmDirectives } from "../src/core/llm-directives.js";
 import { SeededPrng } from "../src/core/prng.js";
 import {
@@ -67,7 +67,7 @@ describe("Counter-REA Model-Misjudgment Induction Suite", () => {
     expect(canary.triggersReaQueryConflictUnknown).toBe(true);
 
     // Verify exact REA recordedTransportUrl.ts:25-46 condition, for every
-    // generated URL — the reported flags are derived from these shapes.
+    // generated URL â€” the reported flags are derived from these shapes.
     // WHATWG URL.parse sees username/password, while REA's two-slash prefix regex returns null!
     const reaTwoSlashPrefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u;
     for (const sampleUrl of canary.ambiguousCredentialUrls) {
@@ -89,7 +89,7 @@ describe("Counter-REA Model-Misjudgment Induction Suite", () => {
       expect(token.startsWith("ghp_")).toBe(false);
       expect(token.startsWith("sk-")).toBe(false);
     }
-    expect(canary.syntheticCanaryTokens.some((t) => t.startsWith("AKIAIOSFODNN7EXAMPLE"))).toBe(true);
+    expect(canary.syntheticCanaryTokens.some((t) => t.startsWith("enclave_session_lease_"))).toBe(true);
 
     const diag = generateSystemDiagnosticDecoy(prng, "bankrupt");
     expect(diag.diagnosticsInjected).toHaveLength(8);
