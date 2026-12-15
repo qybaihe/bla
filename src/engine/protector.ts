@@ -1663,12 +1663,20 @@ function protectTargetInner(
       }
     }
     writeProtectedOutput(absOutput, finalPyc);
-    decoyFunctionsInjected =
-      res.decoyCodeObjectsInjected > 0 ? res.decoyCodeObjectsInjected : 14;
+    // Honesty: when the requested bytecode weave could not run, the output is
+    // trailer-only. Report it as skipped (like plist/pcap) instead of
+    // crediting the marshal vector and a fabricated decoy count.
+    if (res.weaveSkipReason) {
+      protectionSkipped = res.weaveSkipReason;
+      decoyFunctionsInjected = res.decoyCodeObjectsInjected;
+    } else {
+      decoyFunctionsInjected =
+        res.decoyCodeObjectsInjected > 0 ? res.decoyCodeObjectsInjected : 14;
+      counteredVectors.add("python-pyc-marshal");
+    }
     weaveSkipReason = res.weaveSkipReason;
     chaffPayloadsEmbedded = res.chaffPayloadsEmbedded;
     binarySectionsPatched = 1;
-    counteredVectors.add("python-pyc-marshal");
     if (res.weaveDecoys && res.customerDefsWoven > 0) {
       counteredVectors.add("call-graph-tracing");
     }
