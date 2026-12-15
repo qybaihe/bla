@@ -241,7 +241,16 @@ export function lintJsWasmHydrateDumpSource(
     }
   }
   const deduped = [...byId.values()];
-  const shouldRefuseBankrupt = combo;
+  // SF-18: a truncated scan never reads as clean.
+  if (truncated && !deduped.some((f) => f.id === "js-wasm-hydrate-dump-walk-truncated")) {
+    deduped.push({
+      id: "js-wasm-hydrate-dump-walk-truncated",
+      severity: "error",
+      summary: `JS←WASM hydrate scan truncated at ${MAX_SCAN_CHARS} characters; the tail was not linted and may hide a memory dump.`,
+      evidence: `scanChars=${MAX_SCAN_CHARS}`,
+    });
+  }
+  const shouldRefuseBankrupt = combo || truncated;
 
   return {
     schema: JS_WASM_HYDRATE_DUMP_SCHEMA,
@@ -328,20 +337,20 @@ function buildWalkGapReport(abs: string, notes: readonly string[]): JsWasmHydrat
     findings: [
       {
         id: "js-wasm-hydrate-dump-walk-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `JS←WASM hydrate discovery did not lint every candidate under ${abs}; the inventory is incomplete, so an empty finding list is not a clean scan.`,
         evidence: notes.join("; ").slice(0, 400),
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     hasMemoryBufferRead: false,
     hasHydrateCall: false,
     hasParamLayoutDecode: false,
     truncated: true,
     oneLineAdvice:
-      `WARNING: JS←WASM hydrate discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
+      `ERROR: JS←WASM hydrate discovery is incomplete (${notes.length} cut-off(s)); raise the walk limits or ` +
       "lint the remaining files directly before treating the tree as clean.",
   };
 }
