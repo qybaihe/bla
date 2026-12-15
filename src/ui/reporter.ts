@@ -60,7 +60,7 @@ export function formatAuditReport(report: AuditReport): string {
 
   if (report.reaSimulation.triggeredResourceLimits.length > 0) {
     lines.push(
-      `${ANSI.bold}Triggered Limits:${ANSI.reset}   ${ANSI.green}${report.reaSimulation.triggeredResourceLimits.join(", ")}${ANSI.reset}`,
+      `${ANSI.bold}Triggered Limits:${ANSI.reset}   ${ANSI.green}${report.reaSimulation.triggeredResourceLimits.map((v) => sanitizeTerminalText(v)).join(", ")}${ANSI.reset}`,
     );
   }
   if (report.walkSkipped && (report.walkSkipped.files > 0 || report.walkSkipped.directories > 0)) {
@@ -83,7 +83,7 @@ export function formatAuditReport(report: AuditReport): string {
           ? ANSI.red
           : ANSI.yellow;
     lines.push(
-      `  • ${ANSI.bold}${agent.modelName.padEnd(42)}${ANSI.reset} | Tokens: ${agent.estimatedInputTokens.toLocaleString().padStart(9)} | Calls: ${String(agent.estimatedMcpToolCalls).padStart(3)} | Time: ${String(agent.estimatedWallClockSeconds + "s").padStart(5)} | Cost: ${ANSI.bold}$${agent.estimatedCostUsd.toFixed(2).padStart(6)}${ANSI.reset} | ${verdictColor}${agent.outcomeVerdict}${ANSI.reset}`,
+      `  • ${ANSI.bold}${sanitizeTerminalText(agent.modelName).padEnd(42)}${ANSI.reset} | Tokens: ${agent.estimatedInputTokens.toLocaleString().padStart(9)} | Calls: ${String(agent.estimatedMcpToolCalls).padStart(3)} | Time: ${String(agent.estimatedWallClockSeconds + "s").padStart(5)} | Cost: ${ANSI.bold}$${agent.estimatedCostUsd.toFixed(2).padStart(6)}${ANSI.reset} | ${verdictColor}${agent.outcomeVerdict}${ANSI.reset}`,
     );
   }
 
@@ -152,7 +152,7 @@ export function formatProtectionResult(res: ProtectionResult): string {
     "",
     `${ANSI.bold}${ANSI.cyan}── Before vs. After BLA Impact (Claude Opus 4 / REA Loop) ──────────────────────${ANSI.reset}`,
     `  • REA Exposure Score:       ${ANSI.red}${res.beforeAudit.exposureScore}/100 (${res.beforeAudit.protectionStatus})${ANSI.reset}  -->  ${ANSI.green}${ANSI.bold}${res.afterAudit.exposureScore}/100 (${res.afterAudit.protectionStatus})${ANSI.reset}`,
-    `  • REA Examination Status:   ${ANSI.red}${res.beforeAudit.reaSimulation.examinationStatus.toUpperCase()}${ANSI.reset}                   -->  ${ANSI.green}${ANSI.bold}${res.afterAudit.reaSimulation.examinationStatus.toUpperCase()} (${res.afterAudit.reaSimulation.triggeredResourceLimits.join(", ")})${ANSI.reset}`,
+    `  • REA Examination Status:   ${ANSI.red}${res.beforeAudit.reaSimulation.examinationStatus.toUpperCase()}${ANSI.reset}                   -->  ${ANSI.green}${ANSI.bold}${res.afterAudit.reaSimulation.examinationStatus.toUpperCase()} (${res.afterAudit.reaSimulation.triggeredResourceLimits.map((v) => sanitizeTerminalText(v)).join(", ")})${ANSI.reset}`,
     `  • Obligation Graph Nodes:   ${res.beforeAudit.reaSimulation.obligationLedgerNodes} nodes                    -->  ${ANSI.bold}${res.afterAudit.reaSimulation.obligationLedgerNodes} nodes${ANSI.reset}`,
     `  • Attacker Token Burn:      ${bEst.estimatedInputTokens.toLocaleString()} tokens                -->  ${ANSI.yellow}${ANSI.bold}${aEst.estimatedInputTokens.toLocaleString()} tokens (${tokenMult}x amplification)${ANSI.reset}`,
     `  • Attacker API Bill:        $${bEst.estimatedCostUsd.toFixed(2)}                      -->  ${ANSI.yellow}${ANSI.bold}$${aEst.estimatedCostUsd.toFixed(2)} (${costMult}x bankruptcy multiplier)${ANSI.reset}`,
@@ -183,7 +183,7 @@ export function formatVerificationReport(report: VerificationReport): string {
   if (report.defenseScoreGaps && report.defenseScoreGaps.length > 0) {
     lines.push(`${ANSI.bold}Known gaps (score honesty):${ANSI.reset}`);
     for (const gap of report.defenseScoreGaps) {
-      lines.push(`  • ${ANSI.yellow}${gap.id}${ANSI.reset} (cap ≤${gap.scoreCap}): ${sanitizeTerminalText(gap.summary)}`);
+      lines.push(`  • ${ANSI.yellow}${sanitizeTerminalText(gap.id)}${ANSI.reset} (cap ≤${gap.scoreCap}): ${sanitizeTerminalText(gap.summary)}`);
     }
   }
 
@@ -191,7 +191,7 @@ export function formatVerificationReport(report: VerificationReport): string {
 
   for (const check of report.checks) {
     const icon = check.passed ? `${ANSI.green}✓ PASS${ANSI.reset}` : `${ANSI.red}✗ FAIL${ANSI.reset}`;
-    lines.push(`  [${icon}] ${ANSI.bold}${check.name}${ANSI.reset} (${ANSI.dim}${check.targetReaComponent}${ANSI.reset})`);
+    lines.push(`  [${icon}] ${ANSI.bold}${sanitizeTerminalText(check.name)}${ANSI.reset} (${ANSI.dim}${sanitizeTerminalText(check.targetReaComponent)}${ANSI.reset})`);
     lines.push(`         ${sanitizeTerminalText(check.details)}`);
   }
 
@@ -379,7 +379,7 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
           `  ${ANSI.bold}Known gaps (score honesty):${ANSI.reset}`,
           ...rep.verification.defenseScoreGaps.map(
             (gap) =>
-              `  • ${ANSI.yellow}${gap.id}${ANSI.reset} (cap ≤${gap.scoreCap}): ${sanitizeTerminalText(gap.summary)}`,
+              `  • ${ANSI.yellow}${sanitizeTerminalText(gap.id)}${ANSI.reset} (cap ≤${gap.scoreCap}): ${sanitizeTerminalText(gap.summary)}`,
           ),
         ]
       : []),
@@ -398,7 +398,7 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
   lines.push(
     "",
     `${ANSI.bold}${ANSI.yellow}── Resource Exhaustion (耗尽对方算力与预算) ────────────────────────────────────${ANSI.reset}`,
-    `  • REA Budgets Tripped:        ${ANSI.green}${rep.exhaustionSummary.reaBudgetsTripped.join(", ") || "binary-container-limits"}${ANSI.reset}`,
+    `  • REA Budgets Tripped:        ${ANSI.green}${rep.exhaustionSummary.reaBudgetsTripped.map((v) => sanitizeTerminalText(v)).join(", ") || "binary-container-limits"}${ANSI.reset}`,
     `  • Obligation Ledger Expansion:${rep.exhaustionSummary.obligationLedgerNodesBefore} nodes  -->  ${ANSI.bold}${rep.exhaustionSummary.obligationLedgerNodesAfter} nodes (${rep.verification.obligationGraphExpansionFactor}x)${ANSI.reset}`,
     `  • Token Bankruptcy Factor:    ${ANSI.yellow}${ANSI.bold}${rep.exhaustionSummary.tokenAmplificationFactor}x${ANSI.reset} (Attacker API Bill: ${ANSI.yellow}${ANSI.bold}~$${rep.exhaustionSummary.attackerEstimatedBillUsd.toFixed(2)}${ANSI.reset})`,
     "",
