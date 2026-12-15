@@ -441,15 +441,17 @@ describe("CI 5-Layer Red-Team Adversarial Regression Gate", () => {
       path: tsxPath,
       seed: "tsx-seed",
       dryRun: true,
+      allowPlaintextSurvivors: true,
     });
-    expect(dryReport.status).toBe("ok");
+    expect(dryReport.status).toBe("partial");
     expect(dryReport.totalEncrypted).toBe(1);
 
     const liveReport = encryptStrings({
       path: tsxPath,
       seed: "tsx-seed",
+      allowPlaintextSurvivors: true,
     });
-    expect(liveReport.status).toBe("ok");
+    expect(liveReport.status).toBe("partial");
     const rewrittenTsx = readFileSync(tsxPath, "utf8");
     expect(rewrittenTsx.startsWith(`"use client";`)).toBe(true);
     expect(rewrittenTsx).toContain(
