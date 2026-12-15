@@ -976,11 +976,11 @@ function collectHardenableArtifacts(
       );
     }
     const format = detectArtifactFormat(abs);
-    if (allowedFormats && !allowedFormats.has(format)) {
-      return { artifacts: [], readErrors: [], skipped };
-    }
     if (!isProtectableFormat(format)) {
       throw new Error(`Unsupported artifact format at ${abs}`);
+    }
+    if (allowedFormats && !allowedFormats.has(format)) {
+      return { artifacts: [], readErrors: [], skipped };
     }
     return {
       artifacts: [{ path: abs, format, relativePath: basename(abs) }],

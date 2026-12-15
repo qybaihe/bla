@@ -78,4 +78,41 @@ describe("artifact discovery format filters", () => {
     expect(response?.error).toMatchObject({ code: -32602 });
     expect(JSON.stringify(response?.error)).toContain("must be one of");
   });
+
+  it("filters single-file targets without hiding unsupported input formats", () => {
+    const root = fixture();
+    const jsFile = join(root, "dist", "app.js");
+    expect(discoverHardenTargets(jsFile, { formats: ["javascript"] }).artifacts).toHaveLength(1);
+    expect(discoverHardenTargets(jsFile, { formats: ["wasm"] }).artifacts).toEqual([]);
+
+    const readme = join(root, "README.md");
+    writeFileSync(readme, "# notes\n", "utf8");
+    expect(() => discoverHardenTargets(readme, { formats: ["wasm"] })).toThrow(
+      /Unsupported artifact format/,
+    );
+  });
+
+  it("does not let non-matching formats consume the discovery page cap", () => {
+    const root = fixture();
+    for (let i = 0; i < 12; i++) {
+      writeFileSync(
+        join(root, "dist", `a-${String(i).padStart(2, "0")}.wasm`),
+        Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+      );
+    }
+    const report = discoverHardenTargets(root, { maxArtifacts: 2, formats: ["javascript"] });
+    expect(report.artifacts.map((a) => a.relativePath)).toEqual(["dist/app.js"]);
+    expect(report.truncated).toBe(false);
+  });
+
+  it("counts every excluded file beyond the bounded excluded sample", () => {
+    const root = fixture();
+    for (let i = 0; i < 30; i++) {
+      writeFileSync(join(root, "dist", `skip-${String(i).padStart(2, "0")}.js`), "module.exports = 1;\n", "utf8");
+    }
+    const report = discoverHardenTargets(root, { exclude: ["dist/*.js"] });
+    expect(report.artifacts.map((a) => a.relativePath)).toEqual(["dist/app.wasm"]);
+    expect(report.excludedCount).toBe(31);
+    expect(report.excluded?.length).toBeLessThan(31);
+  });
 });
