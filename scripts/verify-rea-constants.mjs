@@ -30,18 +30,99 @@ const BLA_ROOT = resolve(__dirname, "..");
 const REA_ROOT_ENV = (process.env.REA_ROOT ?? "").trim();
 const REA_ROOT = resolve(REA_ROOT_ENV || join(BLA_ROOT, "..", "rea"));
 
-/** Evaluate a simple numeric TS/Python initializer (`64 * 1024`, `1_048_576`, `65_536`). */
+/**
+ * Evaluate a simple numeric TS/Python initializer (`64 * 1024`, `1_048_576`,
+ * `65_536`) with a bounded token evaluator — never `Function`/`eval` (SF-23).
+ * Grammar: decimal integers, `+ - * /`, parentheses, unary +/-, whitespace.
+ * Anything else throws `unsupported numeric expression`.
+ */
 function evalNumericExpr(expr) {
   const cleaned = expr
     .replace(/_/g, "")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "")
     .trim();
-  if (!/^[\d\s*+\-().]+$/.test(cleaned)) {
+  if (!/^[\d\s*+\-()./]+$/.test(cleaned) || cleaned.length === 0) {
     throw new Error(`unsupported numeric expression: ${expr}`);
   }
-  // eslint-disable-next-line no-new-func
-  return Number(Function(`"use strict"; return (${cleaned});`)());
+  // Tokenize numbers and operators.
+  const tokens = [];
+  let i = 0;
+  while (i < cleaned.length) {
+    const ch = cleaned[i];
+    if (ch === " " || ch === "\t") { i++; continue; }
+    if (ch >= "0" && ch <= "9") {
+      let j = i;
+      while (j < cleaned.length && cleaned[j] >= "0" && cleaned[j] <= "9") j++;
+      tokens.push(Number(cleaned.slice(i, j)));
+      i = j;
+      continue;
+    }
+    if ("+-*/()".includes(ch)) { tokens.push(ch); i++; continue; }
+    throw new Error(`unsupported numeric expression: ${expr}`);
+  }
+  // Shunting-yard → RPN, then stack evaluation. Unary +/- handled by seeding
+  // an implicit 0 before a leading/sign operator.
+  const prec = { "+": 1, "-": 1, "*": 2, "/": 2 };
+  const rpn = [];
+  const ops = [];
+  let prevWasOperator = true; // start-of-expression counts as operator position
+  for (const tok of tokens) {
+    if (typeof tok === "number") { rpn.push(tok); prevWasOperator = false; continue; }
+    if (tok === "(") { ops.push(tok); prevWasOperator = true; continue; }
+    if (tok === ")") {
+      let matched = false;
+      while (ops.length > 0) {
+        const top = ops.pop();
+        if (top === "(") { matched = true; break; }
+        rpn.push(top);
+      }
+      if (!matched) throw new Error(`unsupported numeric expression: ${expr}`);
+      // A closed group is an operand; the next token may be a binary operator.
+      prevWasOperator = false;
+      continue;
+    }
+    // Operator. Unary +/− at expression start or after '(' / another operator:
+    // rewrite `-x` as `0 - x` at the same precedence (insert the 0 operand).
+    if ((tok === "+" || tok === "-") && prevWasOperator) {
+      if (tok === "-") rpn.push(0);
+      // fall through: the sign itself becomes the binary operator vs the 0
+      // (for unary plus, `x` alone is correct; pushing '+' would break arity,
+      // so only '-' continues into the binary path).
+      if (tok === "+") continue;
+    }
+    while (ops.length > 0) {
+      const top = ops[ops.length - 1];
+      if (top === "(") break;
+      if (prec[top] >= prec[tok]) rpn.push(ops.pop());
+      else break;
+    }
+    ops.push(tok);
+    prevWasOperator = true;
+  }
+  while (ops.length > 0) {
+    const top = ops.pop();
+    if (top === "(") throw new Error(`unsupported numeric expression: ${expr}`);
+    rpn.push(top);
+  }
+  const stack = [];
+  for (const tok of rpn) {
+    if (typeof tok === "number") { stack.push(tok); continue; }
+    if (stack.length < 2) throw new Error(`unsupported numeric expression: ${expr}`);
+    const right = stack.pop();
+    const left = stack.pop();
+    if (tok === "+") stack.push(left + right);
+    else if (tok === "-") stack.push(left - right);
+    else if (tok === "*") stack.push(left * right);
+    else if (tok === "/") {
+      if (right === 0) throw new Error(`unsupported numeric expression (division by zero): ${expr}`);
+      stack.push(left / right);
+    } else {
+      throw new Error(`unsupported numeric expression: ${expr}`);
+    }
+  }
+  if (stack.length !== 1) throw new Error(`unsupported numeric expression: ${expr}`);
+  return Number(stack[0]);
 }
 
 function walkFiles(root, exts, out = []) {
