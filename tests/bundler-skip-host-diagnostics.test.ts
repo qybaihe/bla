@@ -53,11 +53,11 @@ describe("bundler skips reach host diagnostics", () => {
     expect(hostWarnings.some((w) => w.includes("broken.js"))).toBe(true);
   });
 
-  it("Webpack: compilation.warnings receives the skip summary", () => {
+  it("Webpack: compilation.warnings receives the skip summary as an Error", () => {
     const plugin = new BlaWebpackPlugin({ seed: "host-diag-webpack" });
     let processAssets: ((assets: Record<string, { source: () => string }>) => void) | undefined;
     const compilation = {
-      warnings: [] as string[],
+      warnings: [] as Error[],
       hooks: {
         processAssets: {
           tap: (
@@ -85,7 +85,9 @@ describe("bundler skips reach host diagnostics", () => {
     } as never);
     if (!processAssets) throw new Error("webpack processAssets hook was not registered");
     captureConsoleWarn(() => processAssets!(assets));
-    expect(compilation.warnings.some((w) => w.includes("UNPROTECTED"))).toBe(true);
+    expect(compilation.warnings.length).toBeGreaterThan(0);
+    expect(compilation.warnings.every((w) => w instanceof Error)).toBe(true);
+    expect(compilation.warnings.some((w) => w.message.includes("UNPROTECTED"))).toBe(true);
   });
 
   it("esbuild: onEnd result carries warnings for skipped files", async () => {

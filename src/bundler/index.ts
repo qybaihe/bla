@@ -497,7 +497,7 @@ export class BlaWebpackPlugin {
           if (summary !== null) {
             const warnings = (compilation as { warnings?: unknown[] }).warnings;
             if (Array.isArray(warnings)) {
-              warnings.push(summary);
+              warnings.push(new Error(summary));
               skips.clear();
             } else {
               skips.report();
