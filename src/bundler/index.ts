@@ -305,8 +305,16 @@ export function blaRollupPlugin(options: BlaBundlerPluginOptions = {}) {
         );
         this.emitFile({ type: "asset", fileName: mapName, source: honeyMap.jsonString });
         if (outputOptions.sourcemap && outputOptions.sourcemap !== "hidden") {
+          // The honey map is emitted at `mapName` (relative to the bundle root),
+          // so the URL has to keep that path. Using the basename pointed a chunk
+          // in a subdirectory at a map path that does not exist.
           const mapUrl = outputOptions.sourcemapBaseUrl
-            ? new URL(posix.basename(mapName), outputOptions.sourcemapBaseUrl).toString()
+            ? new URL(
+                mapName,
+                outputOptions.sourcemapBaseUrl.endsWith("/")
+                  ? outputOptions.sourcemapBaseUrl
+                  : `${outputOptions.sourcemapBaseUrl}/`,
+              ).toString()
             : posix.relative(posix.dirname(chunk.fileName), mapName);
           chunk.code += `\n//# sourceMappingURL=${mapUrl}\n`;
         }
@@ -486,8 +494,22 @@ export class BlaWebpackPlugin {
                 chaff,
               );
               const honeySource = createWebpackRawSource(honeyMap.jsonString);
-              if (assets[mapName]) compilation.updateAsset(mapName, honeySource);
-              else compilation.emitAsset?.(mapName, honeySource);
+              if (assets[mapName]) {
+                compilation.updateAsset(mapName, honeySource);
+              } else if (compilation.emitAsset) {
+                compilation.emitAsset(mapName, honeySource);
+              } else {
+                // No way to write the honey map: say so instead of dropping it
+                // silently, so the build report names the missing shield.
+                noteSkip(
+                  "honey source map could not be emitted: the compilation exposes no emitAsset",
+                  {
+                    fileName: mapName,
+                    failBuildOnError,
+                    onSkip: (f, reason) => skips.note(f, reason),
+                  },
+                );
+              }
             }
           }
           // Same honest build-end summary the Rollup plugin prints, routed
