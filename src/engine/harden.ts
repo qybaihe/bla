@@ -261,6 +261,8 @@ interface DiscoverySkipLedger {
   readonly hardenedOutputs: string[];
   /** Protectable files the caller's `exclude` list left out. */
   readonly excluded: string[];
+  /** Exact excluded count, independent of the capped sample above. */
+  excludedCount: number;
 }
 
 export interface DiscoveredArtifact {
@@ -677,6 +679,8 @@ export interface HardenDiscoveryResult {
    * (project-relative, capped). They ship unprotected.
    */
   readonly excluded?: readonly string[];
+  /** Exact number of protectable files matched the caller's exclude list. */
+  readonly excludedCount?: number;
 }
 
 function isProtectableFormat(format: ArtifactFormat): boolean {
@@ -756,6 +760,7 @@ function collectRootArtifacts(
   skipped: DiscoverySkipLedger,
   stateRoot: string | undefined,
   isExcluded: ((relativePath: string) => boolean) | undefined,
+  allowedFormats: ReadonlySet<ArtifactFormat> | undefined,
 ): DiscoveredArtifact[] {
   const formats = new Map<string, ArtifactFormat>();
   const relOf = (full: string): string =>
@@ -806,11 +811,13 @@ function collectRootArtifacts(
       if (name.endsWith(".bla-sidecar.v1.json")) return false;
       // The caller's explicit keep-out list: reported, never silently dropped.
       if (isExcluded?.(relOf(full)) === true) {
+        skipped.excludedCount += 1;
         if (skipped.excluded.length < MAX_REPORTED_SKIPPED_TOOLING) {
           skipped.excluded.push(relOf(full));
         }
         return false;
       }
+      if (allowedFormats && !allowedFormats.has(format)) return false;
       // Output of an earlier run written anywhere else (`bla_defend` with an
       // explicit output path, build output promoted by `apply`): hardening it
       // again hardens the decoys, and the packaging gates then refuse them.
@@ -859,7 +866,12 @@ function collectRootArtifacts(
  */
 export function discoverHardenableArtifacts(
   directory: string = process.cwd(),
-  options: { readonly maxArtifacts?: number; readonly offset?: number; readonly outputDirectory?: string } = {},
+  options: {
+    readonly maxArtifacts?: number;
+    readonly offset?: number;
+    readonly outputDirectory?: string;
+    readonly formats?: readonly ArtifactFormat[];
+  } = {},
 ): readonly DiscoveredArtifact[] {
   return discoverHardenTargets(directory, options).artifacts;
 }
@@ -884,12 +896,17 @@ export function discoverHardenTargets(
     readonly stateRoot?: string;
     /** Paths / globs to leave out (see `compileExcludeMatcher`). */
     readonly exclude?: readonly string[];
+    /** Optional protectable-format filter applied before pagination. */
+    readonly formats?: readonly ArtifactFormat[];
   } = {},
 ): HardenDiscoveryResult {
   const abs = resolve(directory);
   const maxArtifacts = Math.max(1, Math.floor(options.maxArtifacts ?? MAX_DISCOVERED_ARTIFACTS));
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const excludeDir = options.outputDirectory ? resolve(options.outputDirectory) : undefined;
+  const allowedFormats = options.formats && options.formats.length > 0
+    ? new Set(options.formats)
+    : undefined;
   // Collect one past the page end so truncated/nextOffset stay honest.
   const { artifacts: all, readErrors, skipped } = collectHardenableArtifacts(
     abs,
@@ -899,6 +916,7 @@ export function discoverHardenTargets(
     options.stateRoot,
     compileExcludeMatcher(options.exclude),
     options.configuredBuildRoot,
+    allowedFormats,
   );
   const page = all.slice(offset, offset + maxArtifacts);
   const truncated = all.length > offset + maxArtifacts;
@@ -916,6 +934,7 @@ export function discoverHardenTargets(
       ? { skippedHardenedOutputs: skipped.hardenedOutputs.slice() }
       : {}),
     ...(skipped.excluded.length > 0 ? { excluded: skipped.excluded.slice() } : {}),
+    ...(skipped.excludedCount > 0 ? { excludedCount: skipped.excludedCount } : {}),
   };
 }
 
@@ -927,6 +946,7 @@ function collectHardenableArtifacts(
   stateRoot?: string,
   isExcluded?: (relativePath: string) => boolean,
   configuredRoot?: string,
+  allowedFormats?: ReadonlySet<ArtifactFormat>,
 ): {
   readonly artifacts: readonly DiscoveredArtifact[];
   readonly readErrors: readonly string[];
@@ -939,6 +959,7 @@ function collectHardenableArtifacts(
     sourceFiles: 0,
     hardenedOutputs: [],
     excluded: [],
+    excludedCount: 0,
   };
   if (stats.isFile()) {
     // Refuse to re-harden an output BLA already wrote, the same way the
@@ -951,6 +972,9 @@ function collectHardenableArtifacts(
       );
     }
     const format = detectArtifactFormat(abs);
+    if (allowedFormats && !allowedFormats.has(format)) {
+      return { artifacts: [], readErrors: [], skipped };
+    }
     if (!isProtectableFormat(format)) {
       throw new Error(`Unsupported artifact format at ${abs}`);
     }
@@ -991,6 +1015,7 @@ function collectHardenableArtifacts(
         skipped,
         stateRoot,
         isExcluded,
+        allowedFormats,
       ),
     );
   }
@@ -1008,6 +1033,7 @@ function collectHardenableArtifacts(
         skipped,
         stateRoot,
         isExcluded,
+        allowedFormats,
       ),
     );
   }
