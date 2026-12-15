@@ -469,7 +469,10 @@ export function verifyTarget(
     id: "token-bankruptcy-amplification",
     name: "Agent Token & Cost Bankruptcy Amplification (>= 10x)",
     targetReaComponent: "MCP Context Window & Retained Evidence Paging",
-    passed: tokenAmp >= 10 || afterEst.estimatedInputTokens >= 80_000,
+    // RF-04: amplification is a ratio, so it needs a measured baseline. With
+    // only the assumed baseline the check cannot pass — a large artifact's
+    // absolute token estimate is size, not evidence of amplification.
+    passed: baselineSource === "measured" && tokenAmp >= 10,
     details:
       baselineSource === "measured"
         ? `Token amplification: ${tokenAmp}x (${afterEst.estimatedInputTokens.toLocaleString()} tokens, ~$${afterEst.estimatedCostUsd.toFixed(2)})`
