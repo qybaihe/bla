@@ -235,9 +235,13 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
               if (p < end) p++;
             }
           } else {
-            // passive / declarative — skip body length only
+            // RF-02: passive segments carry packs too (memory.init drops them
+            // in at runtime). Extract them like active payloads; memOff stays
+            // 0 because a passive segment has no fixed memory offset.
             let dlen = 0;
             [dlen, p] = readUleb(buffer, p);
+            if (p + dlen > end) break;
+            out.push({ memOff: 0, payload: Buffer.from(buffer.subarray(p, p + dlen)) });
             p += dlen;
             continue;
           }
@@ -337,9 +341,12 @@ export function lintWasmXorMaskSidecarBuffer(
   const findings: WasmXorMaskSidecarFinding[] = [];
   const payloads = extractWasmDataPayloads(scanned);
   for (const { memOff, payload } of payloads) {
-    // Scan a few bases inside the payload (data@0 is the common case).
-    const bases = [0];
-    if (payload.length > 256) bases.push(64, 128, 256);
+    // RF-02: scan stepped bases across the whole payload (packs hide at
+    // arbitrary prefixes). The recognizer itself is the precision gate
+    // (entropy + layout + rounds/clen), so a 16-byte step stays sharp while
+    // covering offsets the old [0,64,128,256] list never tried.
+    const bases: number[] = [0];
+    for (let b = 16; b + MIN_BLOB + MASK_LEN <= payload.length; b += 16) bases.push(b);
     for (const base of bases) {
       if (base >= payload.length) continue;
       const hit = looksLikeXorMaskedEntitlementPack(payload, base);
