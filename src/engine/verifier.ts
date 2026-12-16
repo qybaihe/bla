@@ -449,7 +449,7 @@ export function verifyTarget(
       id: "binary-container-shield",
       name: "Binary Container & Custom Section Shield",
       targetReaComponent: `inspect_${afterAudit.detectedFormat.replace("-", "_")}`,
-      passed: afterAudit.protectionStatus === "BLA_PROTECTED",
+      passed: afterAudit.exposureScore <= 15,
       details: `Container status: ${afterAudit.protectionStatus} (Exposure score: ${afterAudit.exposureScore}/100)`,
     });
   }
