@@ -521,4 +521,56 @@ describe("harden apply / restore", () => {
     expect(readFileSync(join(dir, "dist", "main.cjs"), "utf8")).toBe(MAIN);
     expect(readFileSync(join(dir, "dist", "config.json.bla-sidecar.json"), "utf8")).toBe("rebuilt\n");
   }, 30000);
+
+  it("keeps the backup generation when restore has to leave a changed file alone", () => {
+    const dir = makeBuiltProject();
+    const stateRoot = tempDir("bla-apply-state-");
+    const options = {
+      directory: dir,
+      apply: true,
+      applyStateRoot: stateRoot,
+      intensity: "balanced" as const,
+      seed: "apply-seed",
+    };
+    const applied = hardenProject(options);
+    expect(applied.apply?.status).toBe("applied");
+    const backupDirectory = applied.apply?.backupDirectory;
+    expect(typeof backupDirectory).toBe("string");
+
+    // Someone edits the promoted file: its bytes are neither the original nor the
+    // hardened output, so restore must leave it alone.
+    const hotPatched = "module.exports = 1;\n";
+    writeFileSync(join(dir, "dist", "main.cjs"), hotPatched, "utf8");
+
+    const first = restoreHardenedProject(dir, { applyStateRoot: stateRoot });
+    expect(first.status).toBe("restored");
+    expect(first.restored).toEqual(["dist/license.cjs"]);
+    expect(first.skippedModified).toEqual(["dist/main.cjs"]);
+    expect(readFileSync(join(dir, "dist", "main.cjs"), "utf8")).toBe(hotPatched);
+
+    // The point of the fix: the skipped file's original is still on disk, and the
+    // state entry that indexes it was not dropped, so the backup can still be used.
+    expect(first.backupsKept).toBe(true);
+    const stateDirectory = resolveApplyStateDirectory(dir, stateRoot);
+    expect(loadApplyState(stateDirectory)).toBeDefined();
+    expect(existsSync(join(backupDirectory!, "dist", "main.cjs"))).toBe(true);
+    expect(readFileSync(join(backupDirectory!, "dist", "main.cjs"), "utf8")).toBe(MAIN);
+  }, 60000);
+
+  it("drops the state entry once every original came back", () => {
+    const dir = makeBuiltProject();
+    const stateRoot = tempDir("bla-apply-state-");
+    const applied = hardenProject({
+      directory: dir,
+      apply: true,
+      applyStateRoot: stateRoot,
+      intensity: "balanced",
+      seed: "apply-seed",
+    });
+    expect(applied.apply?.status).toBe("applied");
+    const restored = restoreHardenedProject(dir, { applyStateRoot: stateRoot });
+    expect(restored.status).toBe("restored");
+    expect(restored.backupsKept).toBeUndefined();
+    expect(loadApplyState(resolveApplyStateDirectory(dir, stateRoot))).toBeUndefined();
+  }, 60000);
 });

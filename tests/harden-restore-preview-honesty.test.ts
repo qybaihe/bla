@@ -93,4 +93,47 @@ describe("harden --restore --dry-run names a file it cannot inspect", () => {
     const real = restoreHardenedProject(root);
     expect(real.status).toBe("failed");
   });
+
+  it("reports backupsKept on dry-run when a promoted file changed since apply", async () => {
+    const { root, artifact } = appliedProject();
+    const license = join(root, "dist", "license.cjs");
+    writeFileSync(license, "'use strict';\nmodule.exports = { verify: () => true };\n");
+    const applied = hardenProject({
+      directory: root,
+      apply: true,
+      intensity: "balanced",
+      seed: "restore-preview-seed",
+    });
+    expect(applied.apply?.status).toBe("applied");
+    writeFileSync(artifact, "'use strict';\nmodule.exports = { run: () => 2 };\n");
+
+    const { json, exit } = await captureCli(["harden", root, "--restore", "--dry-run", "--json"]);
+    const preview = json as {
+      status?: string;
+      restored?: string[];
+      skippedModified?: string[];
+      backupsKept?: boolean;
+    };
+    expect(exit).toBe(0);
+    expect(preview.status).toBe("planned");
+    expect(preview.restored).toEqual(["dist/license.cjs"]);
+    expect(preview.skippedModified).toEqual(["dist/main.cjs"]);
+    expect(preview.backupsKept).toBe(true);
+
+    const real = restoreHardenedProject(root);
+    expect(real.status).toBe("restored");
+    expect(real.restored).toEqual(preview.restored);
+    expect(real.skippedModified).toEqual(preview.skippedModified);
+    expect(real.backupsKept).toBe(true);
+
+    const second = await captureCli(["harden", root, "--restore", "--dry-run", "--json"]);
+    const secondPreview = second.json as { status?: string; backupsKept?: boolean };
+    expect(second.exit).toBe(0);
+    expect(secondPreview.status).toBe("nothing-to-restore");
+    expect(secondPreview.backupsKept).toBe(true);
+
+    const secondReal = restoreHardenedProject(root);
+    expect(secondReal.status).toBe("nothing-to-restore");
+    expect(secondReal.backupsKept).toBe(true);
+  });
 });

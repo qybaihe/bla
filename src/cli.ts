@@ -844,6 +844,7 @@ function previewHardenRestore(directory: string): HardenApplyReport {
     removed,
     skippedModified,
     backupDirectory,
+    ...(problems.length === 0 && skippedModified.length > 0 ? { backupsKept: true } : {}),
     ...(unreadable.length > 0 ? { unreadable } : {}),
   };
 }
@@ -993,7 +994,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
               `${action} ${restored.restored?.length ?? 0} original file(s):\n${(restored.restored ?? []).map((f) => `  ↩ ${sanitizeTerminalText(f)}`).join("\n")}`,
             );
           } else if (restored.status === "nothing-to-restore") {
-            console.log("Nothing to restore: no build output here currently holds applied hardened files.");
+            console.log(
+              restored.backupsKept === true
+                ? "Nothing was put back: every applied file changed since apply, so restore left them alone."
+                : "Nothing to restore: no build output here currently holds applied hardened files.",
+            );
           } else {
             console.log(`Restore ${restored.status}: ${sanitizeTerminalText(restored.reason ?? "")}`);
           }
@@ -1005,6 +1010,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           if (!parsed.json && (restored.skippedModified?.length ?? 0) > 0) {
             console.log(
               `${parsed.dryRun ? "Would leave alone" : "Left alone"} (changed since apply, e.g. rebuilt): ${(restored.skippedModified ?? []).map((f) => sanitizeTerminalText(f)).join(", ")}`,
+            );
+          }
+          if (!parsed.json && restored.backupsKept === true) {
+            console.log(
+              `Kept the originals of the file(s) above in ${sanitizeTerminalText(restored.backupDirectory ?? "the state directory")}; the state entry was not dropped, so the backup is still usable.`,
             );
           }
           if (!parsed.json && (restored.unreadable?.length ?? 0) > 0) {
