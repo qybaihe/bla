@@ -171,6 +171,9 @@ jobs:
           fi
           if [ ! -f "${REA_ROOT}/dist/go/GoBinaryImage.js" ]; then
             echo "Building REA dist for red-team…"
-            (cd "$REA_ROOT" && npm install --ignore-scripts && npx tsc -p tsconfig.build.json)
+            # Build with the compiler that checkout's own install produced: a
+            # registry-resolved compiler can come from a third-party tree inside a
+            # job that carries a token. Fail loudly if typescript is not there.
+            (cd "$REA_ROOT" && npm install --ignore-scripts && ./node_modules/.bin/tsc -p tsconfig.build.json)
           fi
           npm run redteam:rea
