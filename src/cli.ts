@@ -12,6 +12,7 @@ import { inspectReleaseExposure } from "./core/release-exposure.js";
 import { buildSarifReport } from "./core/sarif.js";
 import { sanitizeTerminalText, stringifySanitizedJson } from "./core/terminal-text.js";
 import { verifyManifestFile } from "./core/manifest-verify.js";
+import { assertSafeOutDir } from "./core/output-path.js";
 import type { ProtectionIntensity } from "./core/types.js";
 import { auditTarget } from "./engine/auditor.js";
 import { protectTarget, resolveProtectOutputPath, writeFileAtomicSync } from "./engine/protector.js";
@@ -1580,6 +1581,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         });
         if (parsed.output) {
           const outPath = resolve(parsed.output);
+          // SF-01: same admission as other writing commands — refuse VCS /
+          // dependency trees and symlinked ancestors before writing anything.
+          assertSafeOutDir(dirname(outPath));
           writeFileAtomicSync(outPath, emitted.content, "utf8");
           if (parsed.json) {
             console.log(stringifySanitizedJson({ ...emitted, outputPath: outPath }, null, 2));
