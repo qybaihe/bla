@@ -21,6 +21,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { parse } from "@babel/parser";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
@@ -332,18 +333,50 @@ export function rewriteStablePanelDeriveSymbols(
       to: panelLocalDeriveReplacementName(seedRoot, "deriveLocal"),
     });
   }
-  // Replace longer names first to avoid partial overlap (none expected, but safe).
+  // SF-18: rewrite identifiers only, at exact Babel token offsets, applied
+  // back-to-front so earlier offsets stay valid. String literals and comments
+  // carrying the same spelling are data, not ABI, and survive byte-exact.
+  // `deriveLocal` keeps its extra guard: a preceding dot is a property access
+  // on some other object and must never be renamed.
+  const byFrom = new Map(renames.map((r) => [r.from, r.to]));
   let code = source;
-  for (const { from, to } of [...renames].sort((a, b) => b.from.length - a.from.length)) {
-    if (from === "deriveLocal") {
-      // Word-boundary safe replace for the local identifier. A preceding dot is
-      // a property access on some other object — legal alongside a local
-      // function of the same name — and renaming it would change the program's
-      // behavior instead of just hiding the stable ABI.
-      code = code.replace(/(?<![\w$.])deriveLocal\b/g, to);
-    } else {
-      code = code.split(from).join(to);
+  try {
+    const ast = parse(source, {
+      sourceType: "unambiguous",
+      allowReturnOutsideFunction: true,
+      errorRecovery: true,
+      plugins: ["decorators-legacy"],
+    });
+    const edits: { readonly start: number; readonly end: number; readonly to: string }[] = [];
+    const visit = (node: unknown): void => {
+      if (node === null || typeof node !== "object") return;
+      const rec = node as Record<string, unknown>;
+      if (rec.type === "Identifier" && typeof rec.name === "string" && typeof rec.start === "number" && typeof rec.end === "number") {
+        const to = byFrom.get(rec.name);
+        if (to !== undefined) {
+          const start = rec.start;
+          const before = start > 0 ? source[start - 1] : "";
+          const isPropertyAccess = before === ".";
+          if (!(rec.name === "deriveLocal" && isPropertyAccess)) {
+            edits.push({ start, end: rec.end, to });
+          }
+        }
+      }
+      for (const value of Object.values(rec)) {
+        if (Array.isArray(value)) for (const child of value) visit(child);
+        else if (value !== null && typeof value === "object") visit(value);
+      }
+    };
+    visit(ast.program ?? ast);
+    edits.sort((a, b) => b.start - a.start);
+    for (const edit of edits) {
+      code = code.slice(0, edit.start) + edit.to + code.slice(edit.end);
     }
+    if (edits.length === 0) return { code: source, rewrote: false, renames: [] };
+  } catch {
+    // Unparseable source: fall back to no rewrite (fail-visible via lint) rather
+    // than corrupting text with a blind textual replace.
+    return { code: source, rewrote: false, renames: [] };
   }
   return { code, rewrote: true, renames };
 }
