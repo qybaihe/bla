@@ -92,6 +92,12 @@ export interface HardenApplyReport {
   /** Files `restore` left alone because they changed after the promotion. */
   readonly skippedModified?: readonly string[];
   /**
+   * `restore` could not put every original back (a file changed after apply), so
+   * it kept the backup generation instead of deleting it. The originals of the
+   * files listed in `skippedModified` live only there.
+   */
+  readonly backupsKept?: boolean;
+  /**
    * `harden --restore --dry-run`: files the preview could not inspect (not a
    * regular file, or unreadable). The real restore fails on these, so they are
    * never folded into `skippedModified` or left out of the report.
@@ -481,6 +487,22 @@ function restoreAppliedOriginalsLocked(
         unlinkDestination(step.destination);
         removed.push(step.file.relativePath);
       }
+    }
+    if (skippedModified.length > 0) {
+      // Commit only when every file came back. A skipped file's original exists
+      // only in this generation, so deleting it here would leave that file
+      // permanently unrestorable while the report still said "restored".
+      return {
+        status: restored.length + removed.length > 0 ? "restored" : "nothing-to-restore",
+        restored,
+        ...(removed.length > 0 ? { removed } : {}),
+        skippedModified,
+        backupsKept: true,
+        backupDirectory: originalsDir,
+        reason:
+          `restore left ${skippedModified.length} file(s) alone because they changed after apply; ` +
+          `their originals are still in the backup generation`,
+      };
     }
     unlinkDestination(join(stateDirectory, STATE_FILE_NAME));
     // The state entry is gone and all restores succeeded. Clean the committed
