@@ -146,7 +146,9 @@ describe("read-only discover + zero-write dry-run", () => {
     const root = project(1);
     const before = snapshot(root);
     const code = await runCli(["harden", root, "--dry-run", "--json"]);
-    expect(code).toBe(0);
+    // A dry-run writes nothing, so it is not a successful harden: exit 2 like
+    // the other "nothing was protected" refusal paths.
+    expect(code).toBe(2);
     expect(snapshot(root)).toEqual(before);
   });
 });
