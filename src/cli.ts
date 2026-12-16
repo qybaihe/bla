@@ -105,7 +105,7 @@ Commands:
   mcp                         Start the BLA Model Context Protocol (MCP) server over stdio
 
 Options:
-  -o, --output <path>         Output file or directory path (for protect / emit-headers)
+  -o, --output <path>         Output file or directory path (protect, emit-headers, audit, inspect-release)
   --base-dir <path>           Base directory for resolving relative sidecar paths (verify-sidecar)
   --in-place                  Overwrite input target in-place (for protect)
   --intensity <preset>        stealth | balanced | maximum | bankrupt
@@ -829,6 +829,16 @@ function previewHardenRestore(directory: string): HardenApplyReport {
   };
 }
 
+/**
+ * Writes a rendered report to a caller-supplied path with the same admission
+ * every other writer applies (no VCS/dependency trees, no symlinked ancestors).
+ */
+function writeReportFile(target: string, contents: string): void {
+  const outPath = resolve(target);
+  assertSafeOutDir(dirname(outPath));
+  writeFileAtomicSync(outPath, contents, "utf8");
+}
+
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   const parsed = parseCliArgs(argv);
 
@@ -942,7 +952,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = inspectReleaseExposure(target);
-        console.log(stringifySanitizedJson(report, null, 2));
+        const rendered = stringifySanitizedJson(report, null, 2) ?? "";
+        if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered}
+`);
+        else console.log(rendered);
         return report.status === "complete" ? 0 : 2;
       }
 
@@ -1424,13 +1437,14 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = auditTarget(target);
-        if (parsed.sarif) {
-          console.log(stringifySanitizedJson(buildSarifReport(report), null, 2));
-        } else if (parsed.json) {
-          console.log(stringifySanitizedJson(report, null, 2));
-        } else {
-          console.log(formatAuditReport(report));
-        }
+        const rendered = parsed.sarif
+          ? stringifySanitizedJson(buildSarifReport(report), null, 2)
+          : parsed.json
+            ? stringifySanitizedJson(report, null, 2)
+            : formatAuditReport(report);
+        if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered ?? ""}
+`);
+        else console.log(rendered);
         // CI gating parity with defend/verify: exposureScore is 0 (fully shielded)
         // to 100 (completely exposed), so fail when it exceeds the threshold.
         if (parsed.failUnder !== undefined && report.exposureScore > parsed.failUnder) {
