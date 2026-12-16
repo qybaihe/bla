@@ -185,6 +185,15 @@ export function isHoneySourceMapObject(parsed: unknown): boolean {
 }
 
 /**
+ * Upper bound on one inline base64 map the recognizer decodes. A real honey
+ * map is a few KB; a hostile file can carry a multi-megabyte data URI, and
+ * decoding it at full size only to find it is not a honey map burns memory and
+ * CPU for nothing. Oversized payloads are skipped, so the auditor keeps
+ * reporting them as a real source-map leak (the conservative verdict).
+ */
+export const MAX_HONEY_SOURCE_MAP_BASE64_CHARS = 1024 * 1024;
+
+/**
  * Scan a JS source string for an inline honey source map (base64 data URI, as
  * BLA emits via `inlineDirective`) and structurally test its decoded content.
  * Replaces the auditor's old fixed-literal / fixed-base64-fragment includes().
@@ -195,8 +204,10 @@ export function containsHoneySourceMap(rawSource: string): boolean {
     /sourceMappingURL=data:application\/json;(?:charset=[^;,]+;)?base64,([A-Za-z0-9+/=]+)/g;
   let match: RegExpExecArray | null;
   while ((match = b64re.exec(rawSource)) !== null) {
+    const payload = match[1]!;
+    if (payload.length > MAX_HONEY_SOURCE_MAP_BASE64_CHARS) continue;
     try {
-      const json = Buffer.from(match[1]!, "base64").toString("utf8");
+      const json = Buffer.from(payload, "base64").toString("utf8");
       if (isHoneySourceMapObject(JSON.parse(json) as unknown)) return true;
     } catch {
       /* not a decodable JSON map; keep scanning */
