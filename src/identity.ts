@@ -19,6 +19,15 @@ export const BLA_IDENTITY = Object.freeze({
 });
 
 /**
+ * Version of the `--json` report envelope the CLI prints.
+ *
+ * Agents and CI gates parse these reports; naming the shape lets a consumer
+ * detect a breaking field change instead of silently reading the wrong
+ * contract.
+ */
+export const BLA_REPORT_SCHEMA_VERSION = "bla-agents-report/v1" as const;
+
+/**
  * Exact internal resource limits & sentinels extracted from REA (`morluto/rea`):
  * - `src/domain/javascript/javascriptSemanticResourceLimits.ts`
  * - `src/domain/javascript/javascriptStaticAnalysis.ts`
