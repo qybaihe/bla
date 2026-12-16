@@ -277,6 +277,15 @@ export interface VerifyWeaveOptions {
    * `all`: every verified source file must pass.
    */
   readonly scope?: "auto" | "all";
+  /**
+   * Run every crown-jewel check, including on output that already looks
+   * hardened. The default exempts raw-boolean / cleartext-compare / lane /
+   * no-op-weave / cosmetic-gate checks on a post-harden labyrinth so a
+   * re-verification of  output is not reported as broken; that
+   * exemption also hides the same defects in an unwoven file. Use strict to
+   * ask for a verdict with no exemptions.
+   */
+  readonly strict?: boolean;
 }
 
 export const WEAVE_AGENT_PLAYBOOK: readonly WeaveAgentPlaybookPhase[] =
@@ -2418,6 +2427,7 @@ function verifyJsWeaveFile(
   relPath: string,
   format: ArtifactFormat,
   source: string,
+  strict = false,
 ): {
   readonly fileReport: WeaveFileVerification;
   readonly actions: readonly WeaveAgentAction[];
@@ -3256,6 +3266,7 @@ function verifyJsWeaveFile(
       source,
     );
   const isPostHardenLabyrinth =
+    !strict &&
     discoveredFunctions.length > 24 &&
     ((blaShieldedTagCount >= 8 &&
       (hasPostHardenInterlock || source.includes("Math.imul("))) ||
@@ -4007,7 +4018,7 @@ export function verifyWeaveTarget(
       if (format === "html-bundle" && src.trim().length === 0) {
         continue;
       }
-      verified.push(verifyJsWeaveFile(file, relPath, format, src));
+      verified.push(verifyJsWeaveFile(file, relPath, format, src, options.strict === true));
     } else if (format === "python-source") {
       const src = readFileSync(file, "utf8");
       verified.push(verifyPythonWeaveFile(file, relPath, src));
