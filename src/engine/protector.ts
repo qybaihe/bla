@@ -1663,8 +1663,7 @@ function protectTargetInner(
       }
     }
     writeProtectedOutput(absOutput, finalPyc);
-    decoyFunctionsInjected =
-      res.decoyCodeObjectsInjected > 0 ? res.decoyCodeObjectsInjected : 14;
+    decoyFunctionsInjected = res.decoyCodeObjectsInjected;
     weaveSkipReason = res.weaveSkipReason;
     chaffPayloadsEmbedded = res.chaffPayloadsEmbedded;
     binarySectionsPatched = 1;
