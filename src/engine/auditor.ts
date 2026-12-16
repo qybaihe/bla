@@ -1912,10 +1912,16 @@ function auditTargetUncached(
     );
   }
 
+  // A bounded walk that left a member unread or past a cap is not a finished
+  // scan, so it must not carry the top verdict either. `parseStatus` already
+  // names the gap; this keeps `protectionStatus`, the headline and the coverage
+  // contract from contradicting it. Parse recovery (`recovered`/`failed`) is a
+  // different signal and keeps its historical verdict.
+  const scanFinished = sim.parseStatus !== "partial";
   const protectionStatus: AuditReport["protectionStatus"] =
-    exposureScore <= 15
+    exposureScore <= 15 && scanFinished
       ? "BLA_PROTECTED"
-      : exposureScore <= 50
+      : exposureScore <= 50 || (exposureScore <= 15 && !scanFinished)
         ? "PARTIALLY_SHIELDED"
         : "UNPROTECTED";
 

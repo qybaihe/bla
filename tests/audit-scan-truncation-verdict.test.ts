@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditTarget } from "../src/engine/auditor.js";
+import { protectTarget } from "../src/engine/protector.js";
 
 /**
  * A bounded walk that left entries out used to still report
@@ -36,5 +37,34 @@ describe("audit scan truncation verdict", () => {
     const report = auditTarget(root);
     expect(report.reaSimulation.parseStatus).toBe("complete");
     expect(report.walkSkipped).toBeUndefined();
+  });
+
+  it("does not publish a protected verdict for a tree it could not finish", () => {
+    const root = scratch();
+    const source = join(root, "app.js");
+    writeFileSync(
+      source,
+      'export function verifyLicense(key) { return key.startsWith("ENT-") && key.length === 28; }\n',
+      "utf8",
+    );
+    const hardened = join(root, "app.hardened.js");
+    protectTarget({
+      inputPath: source,
+      outputPath: hardened,
+      intensity: "bankrupt",
+      seed: "partial-verdict",
+    });
+
+    // Guard the fixture: on its own the hardened artifact does reach the top band,
+    // so the assertion below is about the unfinished scan, not a weak artifact.
+    expect(auditTarget(hardened).protectionStatus).toBe("BLA_PROTECTED");
+
+    writeFileSync(join(root, "huge.bin"), Buffer.alloc(2 * 1024 * 1024 + 1));
+    const report = auditTarget(root);
+    expect(report.reaSimulation.parseStatus).toBe("partial");
+    expect(report.protectionStatus).not.toBe("BLA_PROTECTED");
+    expect(report.protectionStatus).toBe("PARTIALLY_SHIELDED");
+    expect(report.headlineWarning).not.toContain("SHIELD ACTIVE");
+    expect(report.coverageContract?.clientArtifact.status).toBe("not-protected");
   });
 });
