@@ -70,6 +70,8 @@ export interface EncryptStringsFileResult {
   readonly outPath: string;
   /** False when this file's transformed output still trips the plaintext-secret lint. */
   readonly postLintClean?: boolean;
+  /** Set when this file was not rewritten at all, and why. */
+  readonly blocked?: string;
 }
 
 export interface EncryptStringsReport {
@@ -388,6 +390,8 @@ function isNonReplaceableStringPosition(path: {
 function collectJsLiteralSpans(source: string): {
   spans: LiteralSpan[];
   prologueEnd: number;
+  /** Names the program itself declares at top level: the decoder stub lands there too. */
+  programNames: Set<string>;
 } {
   try {
     const ast = parse(source, {
@@ -398,6 +402,13 @@ function collectJsLiteralSpans(source: string): {
       plugins: ["typescript", "jsx", "decorators-legacy"],
     });
     const spans: LiteralSpan[] = [];
+    // The stub is spliced at program scope, before the customer statements, and
+    // its two aliases are fixed names. A top-level `let`/`const`/`class`/`function`
+    // of either name would then be a duplicate declaration (a load-time
+    // SyntaxError), so collect what the program already owns.
+    const programNames = new Set<string>();
+    const atProgramScope = (path: { scope: { parent: unknown } }): boolean =>
+      path.scope.parent === null || path.scope.parent === undefined;
     traverse(ast, {
       StringLiteral(path) {
         if (isNonReplaceableStringPosition(path)) return;
@@ -429,14 +440,28 @@ function collectJsLiteralSpans(source: string): {
           spans.push({ start, end, value });
         }
       },
+      VariableDeclarator(path) {
+        if (!atProgramScope(path)) return;
+        if (path.node.id.type === "Identifier") programNames.add(path.node.id.name);
+      },
+      FunctionDeclaration(path) {
+        const id = path.node.id;
+        if (!atProgramScope(path) || id === null || id === undefined) return;
+        programNames.add(id.name);
+      },
+      ClassDeclaration(path) {
+        const id = path.node.id;
+        if (!atProgramScope(path) || id === null || id === undefined) return;
+        programNames.add(id.name);
+      },
     });
     spans.sort((a, b) => a.start - b.start);
     const prologueEnd = ast.program.directives.at(-1)?.end ?? ast.program.interpreter?.end ?? 0;
-    return { spans, prologueEnd };
+    return { spans, prologueEnd, programNames };
   } catch {
     // Without a parse, string positions and directive boundaries cannot be
     // determined safely. The original still goes through the post-lint.
-    return { spans: [], prologueEnd: 0 };
+    return { spans: [], prologueEnd: 0, programNames: new Set<string>() };
   }
 }
 
@@ -479,6 +504,8 @@ function transformJsSource(
   readonly code: string;
   readonly encrypted: string[];
   readonly skipped: number;
+  /** Set when the file must not be rewritten at all; the caller reports it. */
+  readonly blocked?: string;
 } {
   // Never re-encrypt a file that already carries the _blaS decrypt stub. The
   // substring check is only a fast pre-filter; the AST decides, so a program
@@ -491,7 +518,7 @@ function transformJsSource(
     return { code: source, encrypted: [], skipped: 0 };
   }
 
-  const { spans, prologueEnd } = collectJsLiteralSpans(source);
+  const { spans, prologueEnd, programNames } = collectJsLiteralSpans(source);
   const replaceable: LiteralSpan[] = [];
   const unique: string[] = [];
   const seen = new Set<string>();
@@ -509,6 +536,22 @@ function transformJsSource(
   }
   if (unique.length === 0 || replaceable.length === 0) {
     return { code: source, encrypted: [], skipped };
+  }
+
+  // The stub declares `_blaS` / `_blaT` at program scope. Injecting it over a
+  // top-level binding of either name is a load-time SyntaxError, so the pass
+  // refuses the file instead of shipping code that cannot run.
+  for (const reserved of ["_blaS", "_blaT"] as const) {
+    if (programNames.has(reserved)) {
+      return {
+        code: source,
+        encrypted: [],
+        skipped,
+        blocked:
+          `the target declares ${reserved} at program scope, the name the BLA decoder stub also declares; ` +
+          `rename it or encrypt after the build step`,
+      };
+    }
   }
 
   const maxLen = Math.max(
@@ -564,6 +607,7 @@ function transformHtml(
   readonly code: string;
   readonly encrypted: string[];
   readonly skipped: number;
+  readonly blocked?: string;
 } {
   const scriptRe = /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi;
   const allEncrypted: string[] = [];
@@ -647,6 +691,7 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
 
     const files: EncryptStringsFileResult[] = [];
     let postLintClean = true;
+    const blocked: string[] = [];
     let totalEncrypted = 0;
 
     for (const file of targets) {
@@ -660,6 +705,22 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
       const result = isHtml
         ? transformHtml(source, filePrng, includeUrls)
         : transformJsSource(source, filePrng, includeUrls);
+      if (result.blocked !== undefined) {
+        // The file is untouched: report it and move on so the caller can rename
+        // the colliding binding and run again.
+        files.push({
+          path: file,
+          relativeName: normalizedRel,
+          encryptedCount: 0,
+          skippedCount: 0,
+          literals: [],
+          written: false,
+          outPath: outDir ? join(outDir, relFromRoot) : file,
+          blocked: result.blocked,
+        });
+        blocked.push(`${normalizedRel}: ${result.blocked}`);
+        continue;
+      }
 
       const outPath = outDir ? join(outDir, relFromRoot) : file;
       const lint = lintPlaintextSecretsSource(result.code, { path: outPath });
@@ -709,16 +770,27 @@ export function encryptStrings(options: EncryptStringsOptions): EncryptStringsRe
       postLintClean,
       ...(truncated ? { truncated: true } : {}),
       honestyNote: HONESTY,
-      status: postLintClean
-        ? (totalEncrypted === 0 ? "noop" : "ok")
-        : (allowPlaintextSurvivors ? "partial" : "refused"),
-      ...(!postLintClean
-        ? {
-            error: allowPlaintextSurvivors
-              ? "post-transform plaintext-secret lint found survivors; output was written only because allowPlaintextSurvivors=true"
-              : "post-transform plaintext-secret lint refused the result; no refused output was written",
-          }
-        : {}),
+      status:
+        blocked.length > 0
+          ? totalEncrypted === 0
+            ? "refused"
+            : "partial"
+          : postLintClean
+            ? totalEncrypted === 0
+              ? "noop"
+              : "ok"
+            : allowPlaintextSurvivors
+              ? "partial"
+              : "refused",
+      ...(blocked.length > 0
+        ? { error: blocked.join("; ") }
+        : !postLintClean
+          ? {
+              error: allowPlaintextSurvivors
+                ? "post-transform plaintext-secret lint found survivors; output was written only because allowPlaintextSurvivors=true"
+                : "post-transform plaintext-secret lint refused the result; no refused output was written",
+            }
+          : {}),
     };
   } catch (err) {
     return {
