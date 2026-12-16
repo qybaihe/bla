@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.12] — 2026-12-16
+
+Python self-seal `__import__` builtins isolation, `emit-headers` output admission parity, AST-exact panel-derive symbol rewriting, case/separator-tolerant WASM parameter-carrier detection, stepped WASM seal known-plaintext scanning with shared sibling-seal discovery, AST-based lane-independence chained compare detection, bounded inline honey source map decoding, and honest `.pyc` decoy-count reporting — integrating 8 verified community PRs (thanks @DeryFerd; 451 test files / 2,506 tests passing).
+
+### Security
+- **Python self-seal builtins `__import__` qualification (#704):** the injected Python self-seal preamble resolves `_hashlib`, `_sha256`, and `hashlib` imports through the isolated `builtins` alias (`${builtinsAlias}.__import__`), so a customer module that rebinds `__import__` can no longer feed a fake hash module and bypass integrity checks on `importlib.reload()`.
+- **`emit-headers` output path admission (#713):** `bla emit-headers --output` now runs `assertSafeOutDir(dirname(outPath))` before writing, matching every other writing CLI command and refusing VCS metadata trees, `node_modules`, filesystem roots, and symlinked parent directories.
+- **Bounded inline honey source map base64 decode (#751):** `containsHoneySourceMap` skips inline base64 `sourceMappingURL` payloads above 1 MiB (`MAX_HONEY_SOURCE_MAP_BASE64_CHARS`, ~200× larger than genuine BLA honey maps) instead of decoding and `JSON.parse`-ing unbounded data URIs during audit; oversized payloads fall through to the auditor's conservative real-sourcemap-leak finding.
+- **Case- and separator-tolerant WASM parameter-carrier lint (#734):** `lintWasmParamCarrierBuffer` matches tagged carrier magics (`R3PARM`, `R3CIPH`, `R2SEAL`, `SALT`, etc.) case-insensitively (`r3parm`) and accepts ASCII whitespace separators (space, newline, tab) alongside NUL padding, while keeping the binary-blob precision gate for `PARM`/`SALT` so ordinary prose stays clean.
+- **Stepped WASM seal known-plaintext scan (#735):** `lintWasmSealXorKnownPlaintextBuffer` probes 16-byte stepped bases across WASM data segments (closing offset-96 pack evasion) backed by the constant-time 42-byte header recognizer (mask consistency + pad/rounds/clen shape), avoiding the algorithmic-complexity blowup of inner-length-loop scans.
+- **Shared sibling-seal discovery (#716):** `resolveSiblingSealPath` now falls back to `findSiblingSealSidecars` (`entitlement-seal.json`, `license-seal.json`, `catalog-seal.json`, `*.seal.json`) after the classic `seal.json` / `bla-seal.json` / `.bla-seal.json` names, keeping the seal-commitment and WASM known-plaintext lints in agreement. Landed on `main` with a `readonly` array copy before `.sort()`.
+- **AST-based lane-independence chained compare detection (#749):** `lintLaneIndependence` uses a Babel AST pass to detect chained per-index comparisons through computed access (`key["charCodeAt"](0) === ...`, `codePointAt`, `secret[0] === ...`) and ignores comment-only text on a clean parse, falling back to the existing regex when the source does not parse as JS/TS.
+
+### Fixed
+- **AST-exact panel-derive symbol rewriting (#728):** `rewriteStablePanelDeriveSymbols` renames `__vaultPanelDerive*` / `deriveLocal` at exact Babel `Identifier` offsets (applied back-to-front, keeping the `obj.deriveLocal` property-access guard) instead of blind `split`/`join`, so string literals and comments containing those spellings survive byte-exact and unparseable sources are left untouched for the lint to report.
+- **Honest `.pyc` decoy-function counts:** `protectTarget` reports the actual `res.decoyCodeObjectsInjected` count for Python bytecode instead of fabricating `14` when bytecode weaving is disabled or unsupported (trailer-only `.pyc` protection still applies marshal decoy records and reports `weaveSkipReason`).
+
+### Tests
+- **Behavioral regression suites (#704, #713, #728, #734, #735, #716, #749, #751):** adds dedicated suites for Python self-seal `__import__` shadowing, `emit-headers` output admission, panel-derive string/comment preservation, carrier case/separator variants, stepped seal offsets, sibling-seal resolution parity, computed chained compares, inline honey map decode caps, and `.pyc` decoy-count honesty.
+
 ## [3.10.11] - 2026-12-15
 
 ASAR `--self-seal` + `--sidecar-entangle` finalization ordering and fail-closed `bla verify`, case-insensitive CrackMe `seal.json` clobber fix, honest CrackMe SEAL producer provenance, fail-closed `bla_encrypt_strings` post-lint refusal, descriptor-bounded esbuild reads, format-filtered discovery with exact exclusion counts, suite-completeness benchmark verdicts, and restored lockfile registry integrity pins, integrating 16 verified community PRs (thanks @DeryFerd; 442 test files / 2,485 tests passing).
