@@ -1830,10 +1830,13 @@ function executeHardenApply(params: {
       buildRoots,
       rootIsBuildOutput,
       candidates: collectApplyCandidates({
-        projectDirectory: absDir,
-        outputRoot: report.outputDirectory,
-        writtenOutputPaths: [...writtenOutputPaths],
-      }),
+          projectDirectory: absDir,
+          outputRoot: report.outputDirectory,
+          writtenOutputPaths: [...writtenOutputPaths],
+          ...(report.integrityCoveragePath !== undefined
+            ? { coverageMatrixPath: report.integrityCoveragePath }
+            : {}),
+        }),
     }, true);
     promoted = applyReport.status === "applied";
     return withNextSteps(
@@ -2282,7 +2285,12 @@ function mergedExcludeList(
 
 function hardenProjectCore(
   rawOptions: HardenProjectOptions,
-  internal: { readonly buildOutputOnly?: boolean; readonly writtenOutputPaths?: Set<string> },
+  internal: {
+    readonly buildOutputOnly?: boolean;
+    readonly writtenOutputPaths?: Set<string>;
+    /** Set by the core run so `apply` can promote the coverage matrix too. */
+    readonly coverageMatrixPath?: string;
+  },
 ): HardenProjectReport {
   const absDir = resolve(rawOptions.directory ?? process.cwd());
   const projectCfg = loadProjectConfigFor(absDir);
@@ -4544,12 +4552,22 @@ function hardenProjectCore(
         const matrix = integrityCoverageSelfVerified
           ? plannedMatrix
           : withoutHostSelfCoverage(plannedMatrix, entryRel);
+        // The matrix keys its nodes relative to this mirror root, so it stays
+        // here; `apply` promotes it to the root of the hardened tree
+        // explicitly (see collectApplyCandidates in harden-apply.ts), because
+        // mapping it relative to outputRoot would land it beside the mirror
+        // root rather than the promoted build output root.
         integrityCoveragePath = join(outputRoot, "integrity-coverage.json");
         writeFileAtomicSync(
           integrityCoveragePath,
           `${JSON.stringify(matrix, null, 2)}\n`,
           "utf8",
         );
+        // This matrix is part of the artifacts the run wrote. `apply` promotes
+        // it through the dedicated `coverageMatrixPath` field, because its node
+        // keys are relative to this mirror root and it therefore ships beside
+        // the artifacts rather than at the project root.
+        (internal as { coverageMatrixPath?: string }).coverageMatrixPath = integrityCoveragePath;
       }
     } catch {
       integrityCoveragePath = undefined;

@@ -32,7 +32,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { physicalPath } from "../core/output-path.js";
 import { resolveBlaStateRoot } from "../core/output-registry.js";
 import { readPackageRuntimeEntries } from "../core/dev-tooling.js";
@@ -585,15 +585,52 @@ export function collectApplyCandidates(params: {
   readonly projectDirectory: string;
   readonly outputRoot: string;
   readonly writtenOutputPaths: readonly string[];
+  /**
+   * The integrity coverage matrix the run wrote at the mirror root. Its node
+   * keys are relative to that root, so it stays there for `bla verify` to read
+   * beside an artifact; `apply` promotes it to the root of the build tree so
+   * the promoted output keeps the evidence its own verification consumes.
+   */
+  readonly coverageMatrixPath?: string;
 }): HardenApplyCandidate[] {
   const outputRoot = resolve(params.outputRoot);
   const projectRoot = resolve(params.projectDirectory);
   lstatUnlinkedPath(outputRoot);
   lstatUnlinkedPath(projectRoot);
-  return [...new Set(params.writtenOutputPaths.map((path) => resolve(path)))].map((outputPath) => {
+  const artifactPaths = [...new Set(params.writtenOutputPaths.map((path) => resolve(path)))];
+  const matrixPath = params.coverageMatrixPath !== undefined ? resolve(params.coverageMatrixPath) : undefined;
+  if (matrixPath !== undefined) artifactPaths.push(matrixPath);
+  return artifactPaths.map((outputPath) => {
     const rel = toPosix(relative(outputRoot, outputPath));
-    return { outputPath, destinationPath: confinedPath(projectRoot, rel) };
+    // The matrix describes the whole tree, so it ships beside the artifacts it
+    // covers rather than at the project root, where a verify pass that reads it
+    // relative to the matrix directory would not find the pinned nodes.
+    const destinationRel =
+      matrixPath !== undefined && outputPath === matrixPath
+        ? coverageMatrixDestinationRel(artifactPaths, matrixPath, rel)
+        : rel;
+    return { outputPath, destinationPath: confinedPath(projectRoot, destinationRel) };
   });
+}
+
+/**
+ * Project-relative path the promoted matrix takes: the first path segment of
+ * the artifact tree under the mirror root, or the mirror root itself.
+ */
+function coverageMatrixDestinationRel(
+  artifactPaths: readonly string[],
+  matrixPath: string,
+  matrixRel: string,
+): string {
+  const outputRoot = dirname(matrixPath);
+  const artifactDirs = artifactPaths
+    .filter((path) => path !== matrixPath)
+    .map((path) => toPosix(relative(outputRoot, path)))
+    .map((rel) => rel.split("/")[0] ?? "")
+    .filter((segment) => segment.length > 0);
+  const first = artifactDirs[0];
+  if (first === undefined) return matrixRel;
+  return `${first}/${basename(matrixPath)}`;
 }
 
 /** Promote with private backups and an atomic commit of the new backup index. */
