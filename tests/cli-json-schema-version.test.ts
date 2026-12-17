@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,5 +71,55 @@ describe("CLI JSON reports carry a schema version", () => {
     expect(code).toBe(0);
     expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
     expect(readFileSync(output, "utf8").length).toBeGreaterThan(0);
+  });
+
+  it("versions the harden dry-run report", async () => {
+    const dir = makeDir();
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "schema-harden", version: "1.0.0" }), "utf8");
+    writeFileSync(join(dir, "dist", "main.js"), "export const answer = 42;\n", "utf8");
+    captureJson();
+
+    const code = await runCli(["harden", dir, "--dry-run", "--json"]);
+
+    expect(code).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
+  it("versions the one-click defend report", async () => {
+    const dir = makeDir();
+    const input = join(dir, "input.js");
+    const output = join(dir, "defended.js");
+    writeFileSync(input, "export const answer = 42;\n", "utf8");
+    captureJson();
+
+    const code = await runCli(["defend", input, "--seed", "s", "--intensity", "stealth", "-o", output, "--json"]);
+
+    expect(code).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+    expect(readFileSync(output, "utf8").length).toBeGreaterThan(0);
+  });
+
+  it("versions the showcase benchmark report", async () => {
+    captureJson();
+
+    const code = await runCli(["benchmark", "--json"]);
+
+    expect(code).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+  }, 60000);
+
+  it("leaves SARIF output on its own SARIF 2.1.0 schema", async () => {
+    const dir = makeDir();
+    const input = join(dir, "input.js");
+    writeFileSync(input, "export const answer = 42;\n", "utf8");
+    captureJson();
+
+    const code = await runCli(["audit", input, "--sarif"]);
+
+    expect(code).toBe(0);
+    const sarif = parseStdout();
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.schemaVersion).toBeUndefined();
   });
 });

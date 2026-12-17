@@ -12,7 +12,7 @@ import { inspectReleaseExposure } from "./core/release-exposure.js";
 import { buildSarifReport } from "./core/sarif.js";
 import { sanitizeTerminalText, stringifySanitizedJson } from "./core/terminal-text.js";
 import { verifyManifestFile } from "./core/manifest-verify.js";
-import { assertSafeOutDir } from "./core/output-path.js";
+import { assertSafeOutDir, physicalPath } from "./core/output-path.js";
 import type { ProtectionIntensity } from "./core/types.js";
 import { auditTarget } from "./engine/auditor.js";
 import { protectTarget, resolveProtectOutputPath, writeFileAtomicSync } from "./engine/protector.js";
@@ -117,7 +117,7 @@ Commands:
   mcp                         Start the BLA Model Context Protocol (MCP) server over stdio
 
 Options:
-  -o, --output <path>         Output file or directory path (for protect / emit-headers)
+  -o, --output <path>         Output file or directory path (protect, emit-headers, audit, inspect-release)
   --base-dir <path>           Base directory for resolving relative sidecar paths (verify-sidecar)
   --in-place                  Overwrite input target in-place (for protect)
   --intensity <preset>        stealth | balanced | maximum | bankrupt
@@ -640,13 +640,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     (command === "defend" ||
       command === "protect" ||
       command === "init" ||
-      (command === "emit-headers" && output !== undefined))
+      ((command === "emit-headers" || command === "audit" || command === "inspect-release") &&
+        output !== undefined))
   ) {
     argErrors.push(
       command === "defend" || command === "protect"
         ? `--dry-run is not implemented for '${command}' and would still write its output; use 'bla harden --dry-run' for a zero-write preview`
-        : command === "emit-headers"
-          ? "--dry-run is not implemented for 'emit-headers' and would still write its output; omit -o/--output to preview it on stdout"
+        : command === "emit-headers" || command === "audit" || command === "inspect-release"
+          ? `--dry-run is not implemented for '${command}' and would still write its output; omit -o/--output to preview it on stdout`
           : `--dry-run is not implemented for '${command}' and would still write its output`,
     );
   }
@@ -849,6 +850,24 @@ function previewHardenRestore(directory: string): HardenApplyReport {
   };
 }
 
+/**
+ * Writes a rendered report to a caller-supplied path with the same admission
+ * every other writer applies (no VCS/dependency trees, no symlinked ancestors).
+ */
+function writeReportFile(target: string, contents: string, inputTarget: string): void {
+  const outPath = resolve(target);
+  const resolvedInput = resolve(inputTarget);
+  try {
+    if (statSync(resolvedInput).isFile() && physicalPath(outPath) === physicalPath(resolvedInput)) {
+      throw new Error(`Refusing to overwrite the scanned input file with a report: ${resolvedInput}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  assertSafeOutDir(dirname(outPath));
+  writeFileAtomicSync(outPath, contents, "utf8");
+}
+
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   const parsed = parseCliArgs(argv);
 
@@ -962,7 +981,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = inspectReleaseExposure(target);
-        console.log(stringifySanitizedJson(report, null, 2));
+        const rendered = stringifySanitizedJson(report, null, 2) ?? "";
+        if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered}\n`, target);
+        else console.log(rendered);
         return report.status === "complete" ? 0 : 2;
       }
 
@@ -1453,13 +1474,13 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = auditTarget(target);
-        if (parsed.sarif) {
-          console.log(stringifySanitizedJson(buildSarifReport(report), null, 2));
-        } else if (parsed.json) {
-          printJsonReport(report);
-        } else {
-          console.log(formatAuditReport(report));
-        }
+        const rendered = parsed.sarif
+          ? stringifySanitizedJson(buildSarifReport(report), null, 2)
+          : parsed.json
+            ? stringifySanitizedJson(withReportSchemaVersion(report), null, 2)
+            : formatAuditReport(report);
+        if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered ?? ""}\n`, target);
+        else console.log(rendered);
         // CI gating parity with defend/verify: exposureScore is 0 (fully shielded)
         // to 100 (completely exposed), so fail when it exceeds the threshold.
         if (parsed.failUnder !== undefined && report.exposureScore > parsed.failUnder) {

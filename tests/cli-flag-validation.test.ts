@@ -102,6 +102,8 @@ describe("CLI flag validation", () => {
       ["protect", "x.js", "--dry-run", "--json"],
       ["init", ".", "--dry-run"],
       ["emit-headers", "--dry-run", "-o", "out.h"],
+      ["audit", "x.js", "--dry-run", "-o", "audit.json"],
+      ["inspect-release", "x.js", "--dry-run", "-o", "inspect.json"],
     ]) {
       expect(parseCliArgs(argv).argErrors.join(" ")).toMatch(
         /--dry-run is not implemented for '.*' and would still write/,
@@ -121,7 +123,15 @@ describe("CLI flag validation", () => {
     await expect(runCli(["emit-headers", "--dry-run", "-o", headerOut])).resolves.toBe(1);
     expect(existsSync(headerOut)).toBe(false);
 
-    // Without -o, emit-headers only prints, so a preview flag is harmless there.
+    const auditOut = join(dryRunDir, "audit.json");
+    await expect(runCli(["audit", "x.js", "--dry-run", "-o", auditOut])).resolves.toBe(1);
+    expect(existsSync(auditOut)).toBe(false);
+
+    const inspectOut = join(dryRunDir, "inspect.json");
+    await expect(runCli(["inspect-release", "x.js", "--dry-run", "-o", inspectOut])).resolves.toBe(1);
+    expect(existsSync(inspectOut)).toBe(false);
+
+    // Without -o, emit-headers/audit/inspect-release only print, so a preview flag is harmless there.
     expect(parseCliArgs(["emit-headers", "--dry-run"]).argErrors).toEqual([]);
 
     // Commands that implement a preview still accept it.
@@ -134,9 +144,10 @@ describe("CLI flag validation", () => {
       expect(parseCliArgs(argv).argErrors).toEqual([]);
     }
 
-    // Read-only commands keep accepting it: nothing is written either way.
+    // Read-only commands keep accepting it without -o: nothing is written either way.
     for (const argv of [
       ["audit", "x.js", "--dry-run"],
+      ["inspect-release", "x.js", "--dry-run"],
       ["verify", "x.js", "--dry-run"],
       ["lint", ".", "--dry-run"],
     ]) {
