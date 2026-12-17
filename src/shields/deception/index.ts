@@ -1,4 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
+import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../../core/types.js";
 import {
   generateShadowBusinessLogic,
@@ -129,6 +130,31 @@ export interface CounterReaDeceptionSuiteOptions {
   readonly diagnosticPlatform?: DiagnosticTargetPlatform;
 }
 
+/**
+ * Join the generated fragments into the runtime that is spliced into a hardened
+ * artifact, refusing to ship one that does not parse.
+ *
+ * Each generator is unit-tested on the text it emits, but nothing parsed the
+ * concatenation, so a fragment with a syntax error became a load-time
+ * `SyntaxError` in every protected build. Fragments are validated one at a time
+ * so the error names the generator that produced the broken code.
+ */
+export function assembleDeceptionRuntime(
+  fragments: readonly { readonly owner: string; readonly code: string }[],
+): string {
+  for (const fragment of fragments) {
+    try {
+      parse(fragment.code, { sourceType: "script", allowReturnOutsideFunction: true });
+    } catch (error) {
+      throw new Error(
+        `deception runtime fragment ${fragment.owner} is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  }
+  return fragments.map((fragment) => fragment.code).join("\n\n");
+}
+
 export function generateCounterReaDeceptionSuite(
   prng: SeededPrng,
   intensity: ProtectionIntensity = "balanced",
@@ -151,20 +177,20 @@ export function generateCounterReaDeceptionSuite(
   const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
   const hypothesisRevision = generateHypothesisRevisionDecoy(prng, intensity);
 
-  const combinedJsCode = [
-    shadowLogic.code,
-    evidencePoison.code,
-    architectureMirage.code,
-    semanticHoneypot.code,
-    decompilerIllusion.code,
-    promptCompletionPoison.code,
-    diffNoise.code,
-    crashDecoy.code,
-    canaryHoneypot.code,
-    systemDiagnostics.code,
-    cognitiveArmor.code,
-    hypothesisRevision.code,
-  ].join("\n\n");
+  const combinedJsCode = assembleDeceptionRuntime([
+    { owner: "shadow-business-logic", code: shadowLogic.code },
+    { owner: "evidence-contract-poison", code: evidencePoison.code },
+    { owner: "architecture-mirage", code: architectureMirage.code },
+    { owner: "semantic-honeypot", code: semanticHoneypot.code },
+    { owner: "decompiler-illusion", code: decompilerIllusion.code },
+    { owner: "prompt-completion-poison", code: promptCompletionPoison.code },
+    { owner: "diff-noise-injector", code: diffNoise.code },
+    { owner: "crash-trace-decoy", code: crashDecoy.code },
+    { owner: "canary-honeypot", code: canaryHoneypot.code },
+    { owner: "system-diagnostic-decoy", code: systemDiagnostics.code },
+    { owner: "cognitive-armor-trigger", code: cognitiveArmor.code },
+    { owner: "hypothesis-revision-decoy", code: hypothesisRevision.code },
+  ]);
 
   const totalDeceptionNodesInjected =
     shadowLogic.shadowProceduresCreated.length +
