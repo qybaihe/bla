@@ -71,4 +71,13 @@ describe("workflow hardening", () => {
       );
     }
   });
+
+  it("ci.yml builds the sibling REA with the compiler that checkout installed", () => {
+    // `npx tsc` resolves a compiler from a third-party checkout's node_modules or
+    // from the registry, inside a privileged job. The checkout already installed
+    // typescript, so run that binary and fail loudly when it is missing.
+    const ci = read("ci.yml");
+    expect(ci).not.toMatch(/npx\s+tsc/);
+    expect(ci).toMatch(/node_modules\/\.bin\/tsc/);
+  });
 });
