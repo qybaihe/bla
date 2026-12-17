@@ -777,6 +777,9 @@ function auditTargetUncached(
     let decoyRoutes = 0;
     let obligationNodes = 0;
     let chaff = 0;
+    // A JS member that Babel could only recover from is a member whose code was
+    // not fully understood, so the directory was not fully scanned either.
+    let memberParseStatus: "complete" | "recovered" | "partial" | "failed" = "complete";
 
     for (const f of filesToScan) {
       let content: Buffer;
@@ -790,6 +793,9 @@ function auditTargetUncached(
       hash.update(content);
       const fileLabel = relative(absPath, f).split(sep).join("/");
       const sub = analyzeJsSourceForAudit(content.toString("utf8"), fileLabel);
+      if (sub.sim.parseStatus !== "complete") {
+        memberParseStatus = sub.sim.parseStatus;
+      }
       sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
       sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
       visitedAstNodes += sub.sim.visitedAstNodes;
@@ -828,9 +834,12 @@ function auditTargetUncached(
     sim = {
       // A bounded scan that left entries out is not a complete scan: a caller
       // reading `parseStatus === "complete"` must not conclude the whole tree
-      // was examined. Cap-driven skips are reported in `walkSkipped`.
+      // was examined. Cap-driven skips are reported in `walkSkipped`. A member
+      // that only parsed after recovery leaves the same gap.
       parseStatus:
-        unreadableFiles.length > 0 || walkTruncated ? "partial" : "complete",
+        unreadableFiles.length > 0 || walkTruncated
+          ? "partial"
+          : memberParseStatus,
       examinationStatus: limits.size > 0 ? "limited" : "complete",
       triggeredResourceLimits: [...limits],
       semanticUncertainties: [...uncertainties],
@@ -1010,10 +1019,14 @@ function auditTargetUncached(
       let decoyRoutes = 0;
       let obligationNodes = 0;
       let chaff = 0;
+      let memberParseStatus: "complete" | "recovered" | "partial" | "failed" = "complete";
 
       for (const vf of virtualFiles) {
         if ([".js", ".mjs", ".cjs"].includes(extname(vf.relativePath))) {
           const sub = analyzeJsSourceForAudit(vf.content.toString("utf8"), vf.relativePath);
+          if (sub.sim.parseStatus !== "complete") {
+            memberParseStatus = sub.sim.parseStatus;
+          }
           sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
           sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
           visitedAstNodes += sub.sim.visitedAstNodes;
@@ -1034,7 +1047,9 @@ function auditTargetUncached(
       }
 
       sim = {
-        parseStatus: "complete",
+        // A member that only parsed after recovery leaves part of the archive
+        // unexplained, so the archive was not fully scanned.
+        parseStatus: memberParseStatus,
         examinationStatus: limits.size > 0 ? "limited" : "complete",
         triggeredResourceLimits: [...limits],
         semanticUncertainties: [...uncertainties],
