@@ -391,6 +391,35 @@ export function verifyTarget(
   const sim = afterAudit.reaSimulation;
   const checks: VerificationCheck[] = [];
 
+  // Check 0: the audit this verification reads actually finished. A bounded
+  // walk, an unreadable entry, or a member that failed to parse leaves part of
+  // the target uninspected; publishing the structural verdict anyway would
+  // present a check over the files it did reach as a verdict about all of them.
+  const auditGaps: string[] = [];
+  if (sim.parseStatus === "partial") auditGaps.push(`parse status: ${sim.parseStatus}`);
+  for (const unreadable of afterAudit.unreadableFiles ?? []) {
+    auditGaps.push(`unreadable: ${unreadable}`);
+  }
+  const skipped = afterAudit.walkSkipped;
+  if (skipped !== undefined) {
+    const skippedParts = [
+      `${skipped.directories} directories`,
+      `${skipped.files} files`,
+      `${skipped.bytes} bytes`,
+    ];
+    auditGaps.push(`walk bounded: ${skippedParts.join(", ")} skipped`);
+  }
+  const auditComplete = auditGaps.length === 0;
+  checks.push({
+    id: "audit-completeness",
+    name: "Audit covered the whole target",
+    targetReaComponent: "engine/auditor.ts",
+    passed: auditComplete,
+    details: auditComplete
+      ? "The audit reached every entry in the target and parsed it completely."
+      : `The audit did not finish, so this verdict covers only the entries it saw: ${auditGaps.join("; ")}`,
+  });
+
   // Check 1: REA Examination Status degraded to "limited"
   checks.push({
     id: "rea-examination-limited",
@@ -879,6 +908,7 @@ export function verifyTarget(
     defenseScoreDisclaimer: DEFENSE_SCORE_DISCLAIMER,
     agentActions,
     checks,
+    auditComplete,
     tokenAmplificationFactor: tokenAmp,
     costAmplificationFactor: costAmp,
     obligationGraphExpansionFactor: graphAmp,

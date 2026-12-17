@@ -414,6 +414,13 @@ export interface VerificationReport {
   /** Actionable follow-up steps for host coding agents to raise defenseScore or fix failed checks. */
   readonly agentActions?: readonly VerificationAgentAction[];
   readonly checks: readonly VerificationCheck[];
+  /**
+   * True only when the audit underlying this verification finished: no bound
+   * walk, no unreadable entry, and a `parseStatus` other than `partial`. A
+   * verification over a partial audit must not publish its score as evidence
+   * about the whole target.
+   */
+  readonly auditComplete: boolean;
   readonly tokenAmplificationFactor: number;
   readonly costAmplificationFactor: number;
   readonly obligationGraphExpansionFactor: number;
