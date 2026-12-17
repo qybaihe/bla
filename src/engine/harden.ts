@@ -4572,11 +4572,17 @@ function hardenProjectCore(
       : [];
   return {
     ...reportBase,
+    // Discovery covers this page, not the project: a truncated walk or an
+    // unreadable entry leaves protectable files unseen, so a run that hardened
+    // everything it found is not a run that hardened the tree. Gate the
+    // headline verdict on the same completeness the apply path requires.
     overallSuccess:
       !cancelled &&
       summaries.length > 0 &&
       failedCount === 0 &&
-      sidecarEntangleError === undefined,
+      sidecarEntangleError === undefined &&
+      !discovery.truncated &&
+      discovery.readErrors.length === 0,
     hardenedCount,
     failedCount,
     artifacts: sizedArtifacts,
