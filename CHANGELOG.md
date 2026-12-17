@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.13] — 2026-12-17
+
+Versioned CLI `--json` report envelopes and `-o/--output` support for `audit` / `inspect-release`, `verify-weave --strict` crown-jewel verification, backup-preserving `harden --restore`, fail-closed `encrypt-strings` decoder-stub collision refusal, honest partial-scan audit verdicts, deception runtime fragment parse validation, local-compiler REA CI builds, and `verify:rea` constant indirection resolution — integrating 9 verified community PRs (thanks @DeryFerd; 457 test files / 2,553 tests passing).
+
+### Added
+- **Versioned CLI `--json` report envelope (#753, #754):** `harden`, `defend`, `audit` (including `audit --json -o`), `protect`, `verify`, and `benchmark` attach `schemaVersion: "bla-agents-report/v1"` to their `--json` output while human and SARIF 2.1.0 output stay unchanged; documented in `docs/cli-and-mcp.md`.
+- **`-o/--output` on `audit` and `inspect-release` (#754):** both commands now honour `-o/--output <file>` (JSON, SARIF, or human text) instead of silently printing to stdout, writing atomically through `assertSafeOutDir` while preserving `--fail-under` and incomplete-scan exit codes.
+- **`verify-weave --strict` (#755):** `verifyWeaveTarget(target, { strict: true })` and `bla verify-weave --strict` disable the post-harden labyrinth exemption and run all crown-jewel checks (`lane-independence`, `raw-boolean-return`, `cleartext-secret-compare`, `algebraic-noop-weave`, `cosmetic-gate-entanglement`), so unwoven files that merely look hardened can no longer pass on exemptions.
+- **Deception runtime parse guard (#759):** `assembleDeceptionRuntime` validates each of the twelve generated deception fragments with `@babel/parser` before joining `combinedJsCode`, throwing an error that names the owning generator instead of shipping a broken runtime.
+
+### Security
+- **Fail-closed `encrypt-strings` decoder-stub collision refusal (#757):** `encryptStrings` inspects Babel's `Program.scope.bindings` and refuses any JS/TS/HTML target that already binds `_blaS` or `_blaT` at program scope (covering `function`, `class`, `export`, `import`, and destructuring declarations that previously produced load-time `SyntaxError`s or CJS runtime crashes), redraws seeded decoder/table/keystream names on collision, propagates inline-script `blocked` reasons out of HTML (including classic cross-script global collisions), and reports `status: "refused"` (MCP `isError: true`) even in mixed directories while receipting clean writes.
+- **Local compiler for sibling REA CI builds (#760):** the optional red-team job in `ci.yml` builds the sibling REA checkout with `./node_modules/.bin/tsc` rather than `npx tsc`, eliminating silent registry fallback to the `tsc` package and failing loudly when the checkout's own install produced no compiler; pinned by `tests/workflow-hardening.test.ts`.
+- **Report output write guards (#754):** `parseCliArgs` rejects `--dry-run` combined with `-o/--output` on `audit` and `inspect-release`, and `writeReportFile` refuses an output path that resolves (physically, including via symlinks) to the scanned input file so `audit input.js -o input.js` cannot overwrite the artifact.
+
+### Fixed
+- **Backup-preserving `harden --restore` (#756):** `restoreAppliedOriginalsLocked` keeps `apply-state.json` and the backup generation (reporting `backupsKept: true` and `backupDirectory`) when a promoted file changed since apply instead of deleting its only pristine original; `harden --restore --dry-run` now reports the same `backupsKept` status in JSON and text.
+- **Honest partial-scan audit verdicts (#758):** `auditTarget` no longer publishes `BLA_PROTECTED` (or marks the coverage-contract client artifact assessed) when a directory scan stopped early (`parseStatus: "partial"` from unreadable members or walk/file-size caps), downgrading low-exposure trees to `PARTIALLY_SHIELDED`. `verifyTarget`'s `binary-container-shield` checks the structural `exposureScore <= 15` predicate so `defendTarget` on non-JS directories with over-cap members (such as a >2 MiB data file) still succeeds while the partial scan stays visible.
+- **`verify:rea` constant indirection (#761):** `scripts/verify-rea-constants.mjs` resolves bare-identifier initializers up to three levels (`resolveNumericExpr`) inside the scanned REA tree, fixing false drift on caps written by reference (such as `DEFAULT_BUN_READER_LIMITS.module_count = DEFAULT_ARTIFACT_MEMBER_COUNT`) and naming unresolved constants.
+
 ## [3.10.12] — 2026-12-16
 
 Python self-seal `__import__` builtins isolation, `emit-headers` output admission parity, AST-exact panel-derive symbol rewriting, case/separator-tolerant WASM parameter-carrier detection, stepped WASM seal known-plaintext scanning with shared sibling-seal discovery, AST-based lane-independence chained compare detection, bounded inline honey source map decoding, and honest `.pyc` decoy-count reporting — integrating 8 verified community PRs (thanks @DeryFerd; 451 test files / 2,506 tests passing).
