@@ -44,6 +44,32 @@ function evalNumericExpr(expr) {
   return Number(Function(`"use strict"; return (${cleaned});`)());
 }
 
+/**
+ * Evaluate an initializer, following a bare identifier one or more levels.
+ *
+ * REA writes several caps through a named constant — `module_count:
+ * DEFAULT_ARTIFACT_MEMBER_COUNT` — so a literal-only evaluator reported a
+ * matching cap as drift. Resolution stays inside the same tree the caller
+ * scanned; an identifier that cannot be found is surfaced by name, so the report
+ * says which reference is missing instead of a bare parse error.
+ */
+function resolveNumericExpr(expr, files, depth = 0) {
+  try {
+    return evalNumericExpr(expr);
+  } catch (error) {
+    const reference = String(expr).trim();
+    if (depth >= 3 || !/^[A-Za-z_$][\w$]*$/.test(reference)) throw error;
+    const hits = findAssignments(files, reference).filter((hit) => !hit.isTest);
+    if (hits.length === 0) {
+      throw new Error(
+        `cannot resolve '${reference}': no assignment to it under ${REA_ROOT}/src (searched ${files.length} files)`,
+        { cause: error },
+      );
+    }
+    return resolveNumericExpr(hits[0].expr, files, depth + 1);
+  }
+}
+
 function walkFiles(root, exts, out = []) {
   if (!existsSync(root)) return out;
   for (const ent of readdirSync(root)) {
@@ -551,7 +577,7 @@ function main() {
     const hit = hits[0];
     let actual;
     try {
-      actual = evalNumericExpr(hit.expr);
+      actual = resolveNumericExpr(hit.expr, files);
     } catch (err) {
       rows.push({
         status: "FAIL",
@@ -593,7 +619,7 @@ function main() {
     const hit = hits[0];
     let actual;
     try {
-      actual = evalNumericExpr(hit.expr);
+      actual = resolveNumericExpr(hit.expr, files);
     } catch (err) {
       rows.push({
         status: "FAIL",
@@ -628,7 +654,7 @@ function main() {
     }
     let actual;
     try {
-      actual = evalNumericExpr(hit.expr);
+      actual = resolveNumericExpr(hit.expr, files);
     } catch (err) {
       rows.push({ status: "FAIL", label: spec.label, detail: `cannot parse '${hit.expr}': ${err.message}` });
       failures++;
