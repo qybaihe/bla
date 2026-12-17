@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { BLA_IDENTITY } from "./identity.js";
+import { BLA_IDENTITY, BLA_REPORT_SCHEMA_VERSION } from "./identity.js";
 import {
   initBlaConfig,
   loadBlaConfig,
@@ -61,6 +61,18 @@ import {
   formatSetupReport,
   formatVerificationReport,
 } from "./ui/reporter.js";
+
+/**
+ * Adds the report-envelope version to a JSON report. Human output and SARIF are
+ * untouched: SARIF carries its own `$schema`/`version` pair.
+ */
+function withReportSchemaVersion<T extends object>(report: T): T & { schemaVersion: string } {
+  return { ...report, schemaVersion: BLA_REPORT_SCHEMA_VERSION };
+}
+
+function printJsonReport(report: object): void {
+  console.log(stringifySanitizedJson(withReportSchemaVersion(report), null, 2));
+}
 
 function printHelp(): void {
   console.log(`${formatBanner()}
@@ -1057,7 +1069,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           ...(parsed.output !== undefined ? { outputDirectory: parsed.output } : {}),
         });
         if (parsed.json) {
-          console.log(stringifySanitizedJson(report, null, 2));
+          printJsonReport(report);
         } else {
           console.log(formatHardenProjectReport(report));
         }
@@ -1144,7 +1156,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             stringifySanitizedJson(buildSarifReport(report.beforeAudit, report.releaseExposure), null, 2),
           );
         } else if (parsed.json) {
-          console.log(stringifySanitizedJson(report, null, 2));
+          printJsonReport(report);
         } else {
           console.log(formatOneClickDefenseReport(report));
         }
@@ -1427,7 +1439,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         if (parsed.sarif) {
           console.log(stringifySanitizedJson(buildSarifReport(report), null, 2));
         } else if (parsed.json) {
-          console.log(stringifySanitizedJson(report, null, 2));
+          printJsonReport(report);
         } else {
           console.log(formatAuditReport(report));
         }
@@ -1522,7 +1534,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
               }
             : res;
         registerBlaOutput(finalRes.outputPath);
-        if (parsed.json) console.log(stringifySanitizedJson(finalRes, null, 2));
+        if (parsed.json) printJsonReport(finalRes);
         else console.log(formatProtectionResult(finalRes));
         // `protectionSkipped` means the engine recorded that a shield did not do
         // its work (e.g. an XML plist whose root is not a <dict>). Reporting
@@ -1557,7 +1569,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           ...(parsed.selfSeal ? { selfSealEnabled: true } : {}),
           ...(parsed.sidecarEntangle ? { sidecarEntangleEnabled: true } : {}),
         });
-        if (parsed.json) console.log(stringifySanitizedJson(report, null, 2));
+        if (parsed.json) printJsonReport(report);
         else console.log(formatVerificationReport(report));
         if (parsed.failUnder !== undefined && report.defenseScore < parsed.failUnder) {
           return 2;
@@ -1569,7 +1581,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const bench = await runShowcaseBenchmark(
           parsed.seed !== undefined ? { seed: parsed.seed } : {},
         );
-        if (parsed.json) console.log(stringifySanitizedJson(bench, null, 2));
+        if (parsed.json) printJsonReport(bench);
         else console.log(formatBenchmarkReport(bench));
         return bench.overallPassed ? 0 : 2;
       }
