@@ -1483,6 +1483,18 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             : formatAuditReport(report);
         if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered ?? ""}\n`, target);
         else console.log(rendered);
+        // An audit that did not finish is not a passing audit: an unreadable
+        // member, a bounded walk that skipped entries, or a parse status other
+        // than `complete` all mean the scan examined less than the target. Exit
+        // 2 so `bla audit . && publish` cannot treat it as a clean bill of
+        // health — the same contract `inspect-release` and `protect` apply.
+        if (
+          report.unreadableFiles !== undefined ||
+          report.reaSimulation.parseStatus !== "complete" ||
+          report.walkSkipped !== undefined
+        ) {
+          return 2;
+        }
         // CI gating parity with defend/verify: exposureScore is 0 (fully shielded)
         // to 100 (completely exposed), so fail when it exceeds the threshold.
         if (parsed.failUnder !== undefined && report.exposureScore > parsed.failUnder) {
