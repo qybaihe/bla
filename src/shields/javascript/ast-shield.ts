@@ -4,7 +4,6 @@ import { parse, type ParserPlugin } from "@babel/parser";
 import _traverse, { type Binding, type NodePath, type Scope } from "@babel/traverse";
 import _generate from "@babel/generator";
 import * as t from "@babel/types";
-import { generateProjectSeed } from "../../core/config.js";
 import { withLlmDirectives } from "../../core/llm-directives.js";
 import { SeededPrng, deriveSeedLabel } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
@@ -2049,10 +2048,17 @@ function transformJavaScriptWithBlaShieldInner(
   // shield injects at program level is named from this stream, and two classic
   // scripts on one page share one global scope — so the stream is keyed by the
   // source text as well. Same (source, seed) still gives byte-identical output.
+  //
+  // When the caller omits `seed`, derive a stable default from the source text
+  // instead of minting a random one: `generateProjectSeed()` calls
+  // `randomBytes`, which made two transforms of the same source differ and broke
+  // reproducibility for direct library callers. The CLI/MCP path always passes a
+  // resolved seed, so this only tightens the raw `JsTransformOptions` boundary.
+  const sourceDigest = createHash("sha256").update(source, "utf8").digest("hex");
   const prng = new SeededPrng(
     deriveSeedLabel(
-      options.seed ?? generateProjectSeed(),
-      `js-shield/source:${createHash("sha256").update(source, "utf8").digest("hex")}`,
+      options.seed ?? `bla-source-${sourceDigest}`,
+      `js-shield/source:${sourceDigest}`,
     ),
   );
   const chaffPayloads = generateChaffPayloads(prng, intensity);
