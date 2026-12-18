@@ -2,6 +2,7 @@ import { SeededPrng } from "../../core/prng.js";
 import { hasManagedClrMetadata } from "../../core/detector.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
+import { detectNativeEofAppendHazard } from "./native.js";
 
 /** Thrown when the buffer is not a managed CLR assembly and hardening it would corrupt it. */
 export class UnsupportedDotnetManagedError extends Error {
@@ -10,6 +11,7 @@ export class UnsupportedDotnetManagedError extends Error {
     this.name = "UnsupportedDotnetManagedError";
   }
 }
+
 
 /**
  * Exact constant from `morluto/rea/src/dotnet/ManagedDecodeBudget.ts:9`.
@@ -83,7 +85,28 @@ export function protectDotnetManagedBuffer(
   readonly diagnosticsEmbedded: number;
   /** Decoy members the appended metadata note actually carries. */
   readonly decoyMembersEmitted: number;
+  /**
+   * Set when the shield kept the file byte-exact instead of hardening it.
+   * Present for an Authenticode-signed assembly, whose signature an append
+   * would invalidate; the caller reports a skipped protection, not a success.
+   */
+  readonly skipReason?: string;
 } {
+  // Appending past EOF invalidates Authenticode (the digest covers everything
+  // except the certificate table). Check before allocating anything: a signed
+  // assembly returns a byte-exact copy plus a skip reason so the caller reports
+  // "not protected" instead of shipping a signature-invalid "hardened" file.
+  if (detectNativeEofAppendHazard(rawBuffer) === "pe-authenticode-signature") {
+    return {
+      buffer: rawBuffer,
+      plan: planDotnetManagedBudgetExhaustion(new SeededPrng("unsigned-only"), "stealth"),
+      canaryTokensEmbedded: 0,
+      diagnosticsEmbedded: 0,
+      decoyMembersEmitted: 0,
+      skipReason:
+        "the assembly carries an Authenticode signature, and appending decoy metadata would invalidate it; re-sign the hardened output or strip the signature before hardening",
+    };
+  }
   const intensity = options.intensity ?? "balanced";
   // Admission gate: the shield only makes sense for a managed assembly. The
   // detector routes on the same predicate, but `protectDotnetManagedBuffer` is
