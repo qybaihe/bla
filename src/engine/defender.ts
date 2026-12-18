@@ -328,6 +328,53 @@ export function defendTarget(
     },
   ];
 
+  const protectionPartial = protection.protectionSkipped !== undefined;
+
+  // Fail closed: a shield that refused to touch the artifact must not leave an
+  // attestation manifest that a consumer could mistake for a passing run.
+  if (options.emitManifest && protectionPartial) {
+    return {
+      blaVersion: BLA_IDENTITY.version,
+      inputPath: absInput,
+      outputPath: protection.outputPath,
+      intensity,
+      weaveDecoys: options.weaveDecoys === true,
+      selfSeal: protection.selfSeal === true,
+      sidecarEntangle: protection.sidecarEntangle === true,
+      overallSuccess: false,
+      overallSuccessScope: "hardening-and-structural-checks",
+      runtimeEquivalence: { status: "not-tested" },
+      stages: [
+        {
+          stage: "1-release-exposure-scan",
+          status: releaseExposureError === undefined ? "passed" : "warn",
+          headline:
+            releaseExposureError !== undefined
+              ? `Release exposure scan could not run (${releaseExposureError}); the shield pipeline continues without an exposure report`
+              : `Inspected ${releaseExposure.filesInspected} file(s); ${releaseExposure.findings.length} raw source-map exposure finding(s) recorded (this stage does not modify the target)`,
+        },
+        {
+          stage: "2-preflight-rea-audit",
+          status: baselineIncomplete ? "warn" : "passed",
+          headline: baselineIncomplete
+            ? `Partial baseline REA exposure ${beforeAudit.exposureScore}/100 (${beforeAudit.protectionStatus}) audited across ${beforeAudit.exposedItems.length} surface items — ${baselineGap}`
+            : `Baseline REA exposure ${beforeAudit.exposureScore}/100 (${beforeAudit.protectionStatus}) audited across ${beforeAudit.exposedItems.length} surface items`,
+        },
+        {
+          stage: "3-exhaustion-and-deception-shield",
+          status: "warn",
+          headline: `Protection skipped: ${protection.protectionSkipped} — no shield was injected; manifest refused.`,
+        },
+      ],
+      releaseExposure,
+      beforeAudit,
+      protection,
+      verification,
+      exhaustionSummary,
+      deceptionSummary,
+    };
+  }
+
   let manifestPath: string | undefined;
   let manifestSigned = false;
   if (options.emitManifest) {
@@ -378,18 +425,6 @@ export function defendTarget(
       } to ${manifestPath}`,
     });
   }
-
-  // The CLI exit code and the MCP `isError` flag key on `overallSuccess` alone.
-  // Stage 4 proves structural checks only, so a shield that refused to touch the
-  // artifact (`protectionSkipped`) must not leave that verdict true: every other
-  // consumer of the field already acts on it, and `bla protect` treats the same
-  // signal as a partial run (cli.ts).
-  //
-  // `protectionWarnings` deliberately stays out of this verdict. `harden.ts`
-  // counts a member as hardened from the per-artifact defend report, and an
-  // advisory warning (a dropped browser binding, a sibling glob that stopped at
-  // its limit) is not a refusal to protect anything.
-  const protectionPartial = protection.protectionSkipped !== undefined;
 
   return {
     blaVersion: BLA_IDENTITY.version,
