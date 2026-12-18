@@ -1902,9 +1902,16 @@ function protectTargetInner(
     // Trailer-only shield: `.NET` decoys are appended after the PE image, so no
     // section is patched and the count comes from the shield, not a literal.
     decoyFunctionsInjected = res.decoyMembersEmitted;
-    chaffPayloadsEmbedded = res.plan.decoyPInvokeImports.length;
+    chaffPayloadsEmbedded = res.skipReason !== undefined ? 0 : res.plan.decoyPInvokeImports.length;
     binarySectionsPatched = 0;
-    counteredVectors.add("dotnet-managed-budget");
+    if (res.skipReason !== undefined) {
+      // Authenticode-signed assembly: the append would invalidate the signature,
+      // so the file was left byte-exact. Reporting a countered vector here would
+      // claim protection the output does not have.
+      protectionSkipped = res.skipReason;
+    } else {
+      counteredVectors.add("dotnet-managed-budget");
+    }
   } else if (format === "jvm-class") {
     const rawClass = readFileSync(absInput);
     const res = protectJvmClassBuffer(rawClass, { intensity, seed });

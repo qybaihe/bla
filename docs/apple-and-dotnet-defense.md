@@ -18,3 +18,5 @@ Binary plists (`bplist00`/`bplist01`) are never appended to past EOF: their fixe
 ## 2. .NET Managed Metadata Representation Amplification (`src/shields/formats/dotnet-managed.ts`)
 
 In `REA/src/dotnet/ManagedDecodeBudget.ts`, every metadata table row reserves `256` bytes and every UTF-8 string reserves `encodedBytes * 6 + 2` bytes against a 64 MiB ceiling, while `managed-pinvoke-import` entries trigger mandatory native ABI reconstruction obligations.
+
+`protectDotnetManagedBuffer` appends its NUL-joined decoy metadata trailer after the PE image. Because an Authenticode digest covers every byte outside the certificate table, an Authenticode-signed managed assembly (`IMAGE_DIRECTORY_ENTRY_SECURITY`) is kept byte-exact instead of appended to, with zero decoy/chaff counts and the reason surfaced via `protectionSkipped` (CLI exit 2, MCP `isError: true`, `defendTarget` `overallSuccess: false`). Strip the signature before hardening, or harden the unsigned assembly first and re-sign the hardened output afterwards. Signed native (non-CLR) PE buffers still throw `UnsupportedDotnetManagedError` at the managed admission gate.
