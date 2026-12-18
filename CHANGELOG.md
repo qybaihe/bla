@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.14] — 2026-12-18
+
+Native composed-shield evidence verification against planted-marker spoofing, worst-wins member and nested-container parse-status propagation across directory / ASAR / HTML audits, re-keyed `integrity-coverage.json` promotion and restore on `harden --apply`, and versioned `inspect-release --json` envelopes — integrating 4 verified community PRs from #762–#767 (thanks @DeryFerd; 460 test files / 2,569 tests passing).
+
+### Security
+- **Native composed shield evidence anti-spoof (#762):** `inspectNativeBinary` (`src/shields/formats/native.ts`) now requires `nativeShieldCompositionIsPresent` — the composed `.dep-v0` header, exact `/rustc/<40-hex>/library/core/src/enclave_guard.rs` decoy path, `PROTECTED_CANARY_CREDENTIAL=`, `TRANSPORT_ENDPOINT=`, and `attestation_interlock(` markers written by `protectNativeBinary` across ELF `.enclave`, PE, and Mach-O/trailer layouts — alongside the REA-limit counts before reporting `blaProtected: true`, so unmodified binaries with planted `/rustc/` strings, fuse sentinels, and Dart headers no longer audit as protected.
+
+### Fixed
+- **Member and nested-container parse-status propagation (#765, landed as `972d3b9`):** directory, ASAR, and HTML audits aggregate member `parseStatus` worst-wins (`complete` < `recovered` < `failed`) via `mergeMemberParseStatus`, preventing a later `recovered` member (such as valid CommonJS top-level `return`) from masking an earlier unparseable (`failed`) member. Directory audits also propagate nested non-JS container statuses (`partial` joins `unreadableFiles`; `recovered` / `failed` merge into the parent), while `scanFinished` continues to gate `BLA_PROTECTED` only on `partial` so legitimate parse recovery keeps its verdict.
+- **Promote the integrity coverage matrix on `harden --apply` (#766, landed as `fbf80ee`):** `executeHardenApply` stages `integrity-coverage.json` via `stageApplyCoverageMatrix`, re-keying its nodes, edges, and SHA-256 pins relative to their single shared build root (e.g. `dist/integrity-coverage.json` keyed as `a.cjs` / `sub/b.cjs`) so `bla verify` resolves promoted sibling digests offline. Hardening the build directory directly (`rootIsBuildOutput`) promotes the matrix unchanged at its root, cross-root matrices stay in the mirror rather than writing unresolvable paths, and pre-existing or post-apply-modified matrices follow the standard backup / byte-identical restore / `skippedModified` + `backupsKept` contract.
+- **Versioned `inspect-release --json` envelope (#767, landed as `75689db`):** `bla inspect-release <target> --json` (stdout and `-o/--output <file>`) now wraps its report with `withReportSchemaVersion`, emitting `schemaVersion: "bla-agents-report/v1"` alongside the existing payload while keeping human output and exit codes unchanged. All seven versioned JSON report commands are documented in `docs/cli-and-mcp.md`.
+
 ## [3.10.13] — 2026-12-17
 
 Versioned CLI `--json` report envelopes and `-o/--output` support for `audit` / `inspect-release`, `verify-weave --strict` crown-jewel verification, backup-preserving `harden --restore`, fail-closed `encrypt-strings` decoder-stub collision refusal, honest partial-scan audit verdicts, deception runtime fragment parse validation, local-compiler REA CI builds, and `verify:rea` constant indirection resolution — integrating 9 verified community PRs (thanks @DeryFerd; 457 test files / 2,553 tests passing).
