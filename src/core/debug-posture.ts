@@ -133,8 +133,13 @@ export function inspectProductionDebugPosture(
         if (pkg.scripts && typeof pkg.scripts === "object") {
           for (const [name, cmd] of Object.entries(pkg.scripts)) {
             if (typeof cmd !== "string") continue;
-            // Focus on production/start/serve/pack scripts or all scripts
-            if (/(^|[\s"'])(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE=1)\b/.test(cmd)) {
+            // Focus on production/start/serve/pack scripts or all scripts.
+            // `--inspect` may be passed through NODE_OPTIONS=--inspect=5858, so
+            // match both `--inspect ...` at a word boundary and `NODE_OPTIONS=`.
+            if (
+              /(^|[\s"'])(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE=1)\b/.test(cmd) ||
+              /NODE_OPTIONS\s*=\s*--inspect/.test(cmd)
+            ) {
               exposedFlags.push(`package.json#scripts.${name}: "${cmd}"`);
             }
           }
@@ -148,7 +153,10 @@ export function inspectProductionDebugPosture(
     if (envText !== undefined) {
       const activeEnvText = withoutEnvComments(envText);
       sources.push(".env.production");
-      if (/(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE\s*=\s*1)/.test(activeEnvText)) {
+      if (
+        /(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE\s*=\s*1)/.test(activeEnvText) ||
+        /NODE_OPTIONS\s*=\s*--inspect/.test(activeEnvText)
+      ) {
         exposedFlags.push(`.env.production contains inspector/run-as-node directive`);
       }
     }
