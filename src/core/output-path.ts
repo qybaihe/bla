@@ -30,12 +30,21 @@ function containsPath(parent: string, path: string): boolean {
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
-function assertNoSymlinkedOutputParents(input: string, output: string): void {
-  // Shared ancestry was already chosen by the caller for the input. Only
-  // inspect the output-specific components (including any existing prefixes
-  // of a path whose immediate parent has yet to be created).
+function assertNoSymlinkedOutputParents(
+  input: string,
+  output: string,
+  inPlace = false,
+): void {
   const source = resolve(input);
-  for (let parent = dirname(resolve(output)); !containsPath(parent, source); parent = dirname(parent)) {
+  // For in-place overwrites every ancestor matters: the caller is asking to
+  // write through the output path itself, which may be a symlink to a
+  // sensitive file. For non-in-place output, stop once we reach an ancestor
+  // that contains the input (shared ancestry already chosen by the caller).
+  for (
+    let parent = dirname(resolve(output));
+    inPlace || !containsPath(parent, source);
+    parent = dirname(parent)
+  ) {
     const state = lstatSync(parent, { throwIfNoEntry: false });
     if (state?.isSymbolicLink()) {
       const macSystemAlias = process.platform === "darwin" &&
@@ -46,6 +55,27 @@ function assertNoSymlinkedOutputParents(input: string, output: string): void {
       }
     }
     if (parent === dirname(parent)) break;
+  }
+  // Check the lexical output path itself: output may be a symlink (or live
+  // beneath one) even when its resolved target is a normal directory.
+  let cursor: string | undefined = output;
+  while (cursor !== undefined) {
+    try {
+      const st = lstatSync(cursor, { throwIfNoEntry: false });
+      if (st?.isSymbolicLink()) {
+        const macSystemAlias = process.platform === "darwin" &&
+          ["/var", "/tmp", "/etc"].includes(cursor) &&
+          realpath(cursor) === `/private${cursor}`;
+        if (!macSystemAlias) {
+          throw new Error(`Refusing symlinked output ancestor: ${cursor}`);
+        }
+      }
+    } catch {
+      /* best effort */
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
   }
 }
 
@@ -140,5 +170,8 @@ export function assertSafeOutputPath(
   if (sameFile && !inPlace) {
     throw new Error("Output refers to the input file; explicitly enable inPlace to overwrite it.");
   }
-  if (!sameFile || !inPlace) assertNoSymlinkedOutputParents(input, output);
+  // Always symlink-check the output's parents, including in-place overwrites:
+  // an in-place target whose path is (or sits beneath) a symlink can redirect
+  // the write to a sensitive file the caller did not intend to touch.
+  assertNoSymlinkedOutputParents(input, output, inPlace);
 }
