@@ -80,6 +80,22 @@ function extractExecutableHtmlInlineScripts(htmlText: string): readonly string[]
   return scripts;
 }
 
+type MemberParseStatus = "complete" | "recovered" | "failed";
+
+const MEMBER_PARSE_SEVERITY: Readonly<Record<MemberParseStatus, number>> = {
+  complete: 0,
+  recovered: 1,
+  failed: 2,
+};
+
+function mergeMemberParseStatus(
+  current: MemberParseStatus,
+  next: ReaSemanticSimulationResult["parseStatus"],
+): MemberParseStatus {
+  if (next === "partial") return "failed";
+  return MEMBER_PARSE_SEVERITY[next] > MEMBER_PARSE_SEVERITY[current] ? next : current;
+}
+
 function analyzeJsSourceForAudit(
   source: string,
   fileLabel: string,
@@ -777,6 +793,7 @@ function auditTargetUncached(
     let decoyRoutes = 0;
     let obligationNodes = 0;
     let chaff = 0;
+    let memberParseStatus: MemberParseStatus = "complete";
 
     for (const f of filesToScan) {
       let content: Buffer;
@@ -790,6 +807,7 @@ function auditTargetUncached(
       hash.update(content);
       const fileLabel = relative(absPath, f).split(sep).join("/");
       const sub = analyzeJsSourceForAudit(content.toString("utf8"), fileLabel);
+      memberParseStatus = mergeMemberParseStatus(memberParseStatus, sub.sim.parseStatus);
       sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
       sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
       visitedAstNodes += sub.sim.visitedAstNodes;
@@ -810,6 +828,11 @@ function auditTargetUncached(
     for (const nf of nonJsFilesToScan) {
       try {
         const subAudit = auditTarget(nf);
+        if (subAudit.reaSimulation.parseStatus === "partial") {
+          unreadableFiles.push(relative(absPath, nf).split(sep).join("/"));
+        } else {
+          memberParseStatus = mergeMemberParseStatus(memberParseStatus, subAudit.reaSimulation.parseStatus);
+        }
         byteSize += subAudit.byteSize;
         hash.update(subAudit.sha256);
         subAudit.reaSimulation.triggeredResourceLimits.forEach((l) => limits.add(l));
@@ -830,7 +853,9 @@ function auditTargetUncached(
       // reading `parseStatus === "complete"` must not conclude the whole tree
       // was examined. Cap-driven skips are reported in `walkSkipped`.
       parseStatus:
-        unreadableFiles.length > 0 || walkTruncated ? "partial" : "complete",
+        unreadableFiles.length > 0 || walkTruncated
+          ? "partial"
+          : memberParseStatus,
       examinationStatus: limits.size > 0 ? "limited" : "complete",
       triggeredResourceLimits: [...limits],
       semanticUncertainties: [...uncertainties],
@@ -933,7 +958,7 @@ function auditTargetUncached(
       } else {
         const limits = new Set<string>();
         const uncertainties = new Set<string>();
-        let parseStatus: "complete" | "recovered" | "partial" | "failed" = "complete";
+        let parseStatus: MemberParseStatus = "complete";
         let visitedAstNodes = 0;
         let totalFunctions = 0;
         let decoyFns = 0;
@@ -952,9 +977,7 @@ function auditTargetUncached(
             inlineScripts[idx]!,
             `${basename(absPath)}#script-${idx}`,
           );
-          if (sub.sim.parseStatus !== "complete") {
-            parseStatus = sub.sim.parseStatus;
-          }
+          parseStatus = mergeMemberParseStatus(parseStatus, sub.sim.parseStatus);
           sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
           sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
           visitedAstNodes += sub.sim.visitedAstNodes;
@@ -1010,10 +1033,12 @@ function auditTargetUncached(
       let decoyRoutes = 0;
       let obligationNodes = 0;
       let chaff = 0;
+      let memberParseStatus: MemberParseStatus = "complete";
 
       for (const vf of virtualFiles) {
         if ([".js", ".mjs", ".cjs"].includes(extname(vf.relativePath))) {
           const sub = analyzeJsSourceForAudit(vf.content.toString("utf8"), vf.relativePath);
+          memberParseStatus = mergeMemberParseStatus(memberParseStatus, sub.sim.parseStatus);
           sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
           sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
           visitedAstNodes += sub.sim.visitedAstNodes;
@@ -1034,7 +1059,7 @@ function auditTargetUncached(
       }
 
       sim = {
-        parseStatus: "complete",
+        parseStatus: memberParseStatus,
         examinationStatus: limits.size > 0 ? "limited" : "complete",
         triggeredResourceLimits: [...limits],
         semanticUncertainties: [...uncertainties],
