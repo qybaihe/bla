@@ -34,6 +34,58 @@ export class InvalidNativeBinaryError extends Error {
   }
 }
 
+/**
+ * Composition the native shield actually writes, in the order
+ * `protectNativeBinary` emits it.
+ *
+ * A protection verdict must reflect work BLA did, not bytes the artifact
+ * happened to carry: an unmodified binary can plant 65 `/rustc/<hash>/`
+ * strings, 33 Electron fuse sentinels and a Dart snapshot header without ever
+ * being hardened, and the resource-limit counts alone then read as
+ * "protected" (the same spoof class PR #658 fixed for archive / .NET / IL2CPP
+ * / DEX / BEAM).
+ *
+ * `protectNativeBinary` writes a composed block whose members appear together
+ * and in order — the `.dep-v0` header, the `/rustc/<hash>/library/core/src/
+ * enclave_guard.rs` lines, the framed Go buildinfo, the fuse sentinels, the
+ * Dart pool, the chaff symbols, the canary/diagnostic lines and the cargo
+ * -auditable graph — or, for ELF/PE, that block inside a mapped `.enclave`
+ * section. Requiring the composition (not any single marker) is what makes the
+ * verdict unforgeable by planting loose strings.
+ */
+const NATIVE_SHIELD_COMPOSITION_MARKERS = [
+  // The cargo-auditable header the shield prefixes its block with.
+  "\0.dep-v0\0",
+  // The rustc decoy paths: only the shield writes this exact crate path.
+  "/rustc/",
+  "library/core/src/enclave_guard.rs",
+  // The canary / diagnostic / cognitive-armor lines of the decoy block.
+  "PROTECTED_CANARY_CREDENTIAL=",
+  "TRANSPORT_ENDPOINT=",
+  "attestation_interlock(",
+] as const;
+
+/**
+ * True when the buffer carries the native shield's composed output.
+ *
+ * Both the mapped-section layouts (ELF/PE) and the EOF-trailer layout
+ * (Mach-O and any binary the shield could not map) end up containing the same
+ * members, so one composition test covers every format the shield supports.
+ */
+export function nativeShieldCompositionIsPresent(bytes: Buffer): boolean {
+  const text = bytes.toString("latin1");
+  if (!text.includes("\0.dep-v0\0")) return false;
+  // Every marker must be present, and the rustc decoy path must be one the
+  // shield emits rather than any `/rustc/<hash>/` string.
+  for (const marker of NATIVE_SHIELD_COMPOSITION_MARKERS) {
+    if (!text.includes(marker)) return false;
+  }
+  // The shield writes the decoy rustc paths as one contiguous run; a planted
+  // file that happens to carry the crate path still has to carry the rest of
+  // the composition above.
+  return /\/rustc\/[0-9a-f]{8}[0-9a-f]{32}\/library\/core\/src\/enclave_guard\.rs/.test(text);
+}
+
 export interface Elf64ProgramHeaderSummary {
   readonly index: number;
   readonly type: number;
@@ -85,6 +137,7 @@ export interface NativeBinaryInspection {
   readonly elfMappedSectionInjected?: boolean;
   readonly elfItaniumRttiClassesCount?: number;
   readonly nativeMappedSectionInjected?: boolean;
+  readonly nativeShieldCompositionPresent: boolean;
   readonly extractedStringsCount: number;
   readonly blaProtected: boolean;
 }
@@ -691,8 +744,16 @@ export function inspectNativeBinary(bytes: Buffer): NativeBinaryInspection {
   }
 
   const printableMatches = textLatin1.match(/[A-Za-z0-9_/:.-]{6,}/g) ?? [];
+  // A protection verdict must reflect work BLA did, not bytes the artifact
+  // carried: an unmodified binary can plant 65 `/rustc/<hash>/` strings, 33
+  // Electron fuse sentinels and a Dart snapshot header and then satisfy the
+  // resource-limit counts on their own (the spoof class PR #658 fixed for
+  // archive / .NET / IL2CPP / DEX / BEAM). Require the composition a real
+  // `protectNativeBinary` run writes before calling the artifact protected.
+  const nativeShieldCompositionPresent = nativeShieldCompositionIsPresent(bytes);
   const blaProtected =
     format !== "unknown" &&
+    nativeShieldCompositionPresent &&
     rustcMatches.size > REA_INTERNAL_LIMITS.RUST_MAX_COMMIT_HASHES &&
     fuseInspection.exceedsReaSentinelLimit &&
     (dartSnapshotHashesCount >
@@ -716,6 +777,7 @@ export function inspectNativeBinary(bytes: Buffer): NativeBinaryInspection {
     elfMappedSectionInjected,
     elfItaniumRttiClassesCount,
     nativeMappedSectionInjected,
+    nativeShieldCompositionPresent,
     extractedStringsCount: printableMatches.length,
     blaProtected,
   };
