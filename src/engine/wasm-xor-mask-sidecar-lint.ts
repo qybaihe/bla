@@ -17,7 +17,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 import { isKnownBlaOutput, withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -496,7 +496,19 @@ export function discoverAndLintWasmXorMaskSidecars(directory: string): WasmXorMa
     // Hardened output is decoys by design; lint what it was built from.
     files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs, notes)));
   }
-  const reports = files.map((f) => lintWasmXorMaskSidecarFile(f));
+  // A candidate that disappears or cannot be opened between the walk and this
+  // call must become a named gap, not an exception that kills the whole scan —
+  // the sibling gates (plaintext-secret, lane-independence, js-aes-unwrap) all
+  // wrap the per-file call, and an empty finding list must never stand in for a
+  // scan that did not finish.
+  const reports: WasmXorMaskSidecarReport[] = [];
+  for (const f of files) {
+    try {
+      reports.push(lintWasmXorMaskSidecarFile(f));
+    } catch (error) {
+      noteOnce(notes, `cannot lint ${relative(abs, f) || f}: ${(error as Error).message}`);
+    }
+  }
   if (notes.length > 0) reports.push(buildDiscoveryGapReport(abs, notes));
   return reports;
 }
