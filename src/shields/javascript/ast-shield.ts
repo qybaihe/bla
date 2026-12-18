@@ -1207,32 +1207,29 @@ function buildCombinatorialStringAst(
       cond = t.binaryExpression("===", bitAnd, t.numericLiteral(1));
       invertedCond = t.binaryExpression("===", t.cloneNode(bitAnd, true), t.numericLiteral(0));
     } else if (mode === 0) {
-      // Unsigned-domain MBA inequality: ((u | (u - 1)) >>> 0) >= ((u ^ (u - 1)) >>> 0)
-      // Keep bit 0 of k clear so `odd_seed ^ even_k` is always odd (>= 1, never 0)
-      // across all parameter-entangled local seeds.
-      const k = (prng.nextUint32() & 0xfffffffe) >>> 0;
-      const u = t.binaryExpression(
-        ">>>",
-        t.binaryExpression("^", seedRead(seedIdentifierName), t.numericLiteral(k)),
+      // Parameterized affine MBA identity over Z_{2^32}: mbaAdd(seed, k) === ((seed + k) | 0).
+      // Unlike the unsigned-domain inequality (u | (u - 1)) >= (u ^ (u - 1)), which is a
+      // domain tautology true for every u and trivial to constant-fold, this requires a
+      // concrete evaluator to resolve the parameterized m, mInv, c, d constants before the
+      // equality can be decided, so a seed-independent static analyzer cannot fold it away.
+      const k = prng.nextInt(3, 125) | 1;
+      const mbaExpr = buildParameterizedMbaBinaryAst(
+        "+",
+        seedRead(seedIdentifierName),
+        t.numericLiteral(k),
+        prng,
+      );
+      const plainExpr = t.binaryExpression(
+        "|",
+        t.binaryExpression("+", seedRead(seedIdentifierName), t.numericLiteral(k)),
         t.numericLiteral(0),
       );
-      const uMinus1 = t.binaryExpression(
-        ">>>",
-        t.binaryExpression("-", t.cloneNode(u, true), t.numericLiteral(1)),
-        t.numericLiteral(0),
+      cond = t.binaryExpression("===", mbaExpr, plainExpr);
+      invertedCond = t.binaryExpression(
+        "!==",
+        t.cloneNode(mbaExpr, true),
+        t.cloneNode(plainExpr, true),
       );
-      const lhs = t.binaryExpression(
-        ">>>",
-        t.binaryExpression("|", t.cloneNode(u, true), t.cloneNode(uMinus1, true)),
-        t.numericLiteral(0),
-      );
-      const rhs = t.binaryExpression(
-        ">>>",
-        t.binaryExpression("^", u, uMinus1),
-        t.numericLiteral(0),
-      );
-      cond = t.binaryExpression(">=", lhs, rhs);
-      invertedCond = t.binaryExpression("<", t.cloneNode(lhs, true), t.cloneNode(rhs, true));
     } else {
       // Parameterized affine MBA identity over Z_{2^32}: mbaAdd(seed, k) === ((seed + k) | 0)
       const k = prng.nextInt(3, 125) | 1;
