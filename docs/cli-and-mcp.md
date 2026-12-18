@@ -28,7 +28,7 @@ For coding agents, the **[`blind-llm-agents` skill](../.agents/skills/blind-llm-
 
 ### Versioned CLI JSON reports
 
-Six report commands attach `schemaVersion: "bla-agents-report/v1"` to their `--json` envelope so agents and CI gates can detect report-shape changes: `harden`, `defend`, `audit` (including `audit --json -o <file>`), `protect`, `verify`, and `benchmark`. Human-readable output and `--sarif` output do not carry `schemaVersion` (SARIF carries its own `$schema` and `version: "2.1.0"`). `weave-plan`, `verify-weave`, and `lint` / `lint-*` already carry their own per-report `schema` field (`bla-weave-plan/v1`, `bla-weave-verify/v1`, `bla-packaging-gates/v1`). `inspect-release`, `harden --restore --json`, administrative commands (`doctor`, `setup`, `init`, `update`, `uninstall`), and MCP tool payloads currently omit `schemaVersion`.
+Seven report commands attach `schemaVersion: "bla-agents-report/v1"` to their `--json` envelope so agents and CI gates can detect report-shape changes: `harden`, `defend`, `audit` (including `audit --json -o <file>`), `protect`, `verify`, `benchmark`, and `inspect-release` (stdout and `-o <file>`). Human-readable output and `--sarif` output do not carry `schemaVersion` (SARIF carries its own `$schema` and `version: "2.1.0"`). `weave-plan`, `verify-weave`, and `lint` / `lint-*` already carry their own per-report `schema` field (`bla-weave-plan/v1`, `bla-weave-verify/v1`, `bla-packaging-gates/v1`). `harden --restore --json`, administrative commands (`doctor`, `setup`, `init`, `update`, `uninstall`), and MCP tool payloads currently omit `schemaVersion`.
 
 ### Signed manifests (ed25519)
 

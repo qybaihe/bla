@@ -981,7 +981,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           return 1;
         }
         const report = inspectReleaseExposure(target);
-        const rendered = stringifySanitizedJson(report, null, 2) ?? "";
+        // Version the envelope like every other --json report, so a consumer
+        // can tell a report shape change from an unrecognized command.
+        const rendered = stringifySanitizedJson(withReportSchemaVersion(report), null, 2) ?? "";
         if (parsed.output !== undefined) writeReportFile(parsed.output, `${rendered}\n`, target);
         else console.log(rendered);
         return report.status === "complete" ? 0 : 2;

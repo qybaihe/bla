@@ -77,6 +77,7 @@ describe("report commands honour --output", () => {
     expect(stdout).toEqual([]);
     const report = JSON.parse(readFileSync(output, "utf8")) as Record<string, unknown>;
     expect(report.status).toBe("complete");
+    expect(report.schemaVersion).toBe("bla-agents-report/v1");
   });
 
   it("preserves exit code 2 on inspect-release -o when the scan is incomplete", async () => {
@@ -92,6 +93,7 @@ describe("report commands honour --output", () => {
     expect(stdout).toEqual([]);
     const report = JSON.parse(readFileSync(output, "utf8")) as Record<string, unknown>;
     expect(report.status).toBe("partial");
+    expect(report.schemaVersion).toBe("bla-agents-report/v1");
   });
 
   it("writes the human audit report to the file too", async () => {

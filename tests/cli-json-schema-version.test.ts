@@ -109,6 +109,18 @@ describe("CLI JSON reports carry a schema version", () => {
     expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
   }, 60000);
 
+  it("versions the release exposure report", async () => {
+    const dir = makeDir();
+    const input = join(dir, "bundle.js");
+    writeFileSync(input, "export const answer = 42;\n", "utf8");
+    captureJson();
+
+    const code = await runCli(["inspect-release", input, "--json"]);
+
+    expect(code).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
   it("leaves SARIF output on its own SARIF 2.1.0 schema", async () => {
     const dir = makeDir();
     const input = join(dir, "input.js");
