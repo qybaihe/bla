@@ -144,6 +144,7 @@ import {
   buildInterleavedCoverageMatrix,
   sha256Hex,
   withoutHostSelfCoverage,
+  type CoverageMatrix,
 } from "./integrity-coverage.js";
 import {
   lstatUnlinkedPath,
@@ -1822,6 +1823,14 @@ function executeHardenApply(params: {
         absDir,
       );
     }
+    if (report.integrityCoveragePath !== undefined) {
+      const stagedMatrix = stageApplyCoverageMatrix(
+        report.integrityCoveragePath,
+        report.outputDirectory,
+        rootIsBuildOutput,
+      );
+      if (stagedMatrix !== undefined) writtenOutputPaths.add(stagedMatrix);
+    }
     const applyReport = applyHardenedOutputs({
       projectDirectory: absDir,
       stateDirectory,
@@ -2278,6 +2287,62 @@ function mergedExcludeList(
   projectCfg: BlaProjectConfig | undefined,
 ): string[] {
   return [...new Set([...(projectCfg?.exclude ?? []), ...(rawOptions.exclude ?? [])])];
+}
+
+function stageApplyCoverageMatrix(
+  matrixPath: string,
+  outputRoot: string,
+  rootIsBuildOutput: boolean,
+): string | undefined {
+  if (rootIsBuildOutput) return matrixPath;
+  let matrix: CoverageMatrix;
+  try {
+    matrix = JSON.parse(readFileSync(matrixPath, "utf8")) as CoverageMatrix;
+  } catch {
+    return undefined;
+  }
+  const fileOf = (key: string): string => {
+    const idx = key.indexOf("#site");
+    return idx > 0 ? key.slice(0, idx) : key;
+  };
+  const allKeys = [
+    ...(matrix.nodes ?? []),
+    ...Object.keys(matrix.edges ?? {}),
+    ...Object.values(matrix.edges ?? {}).flat(),
+    ...Object.keys(matrix.expectedSha256 ?? {}),
+  ];
+  const files = allKeys.map(fileOf);
+  if (files.length === 0) return undefined;
+  const firstSlash = files[0]!.indexOf("/");
+  if (firstSlash <= 0) return undefined;
+  const root = files[0]!.slice(0, firstSlash);
+  if (root === "." || root === ".." || /[\\:\0]/.test(root)) return undefined;
+  const prefix = `${root}/`;
+  if (!files.every((file) => file.startsWith(prefix) && file.length > prefix.length)) {
+    return undefined;
+  }
+  const rekey = (key: string): string => {
+    const idx = key.indexOf("#site");
+    return idx > 0
+      ? `${fileOf(key).slice(prefix.length)}${key.slice(idx)}`
+      : key.slice(prefix.length);
+  };
+  const relocated: CoverageMatrix = {
+    ...matrix,
+    nodes: (matrix.nodes ?? []).map(rekey),
+    edges: Object.fromEntries(
+      Object.entries(matrix.edges ?? {}).map(([checker, targets]) => [
+        rekey(checker),
+        targets.map(rekey),
+      ]),
+    ),
+    expectedSha256: Object.fromEntries(
+      Object.entries(matrix.expectedSha256 ?? {}).map(([node, digest]) => [rekey(node), digest]),
+    ),
+  };
+  const stagedPath = join(outputRoot, root, "integrity-coverage.json");
+  writeFileAtomicSync(stagedPath, `${JSON.stringify(relocated, null, 2)}\n`, "utf8");
+  return stagedPath;
 }
 
 function hardenProjectCore(
