@@ -47,11 +47,20 @@ const MAX_MANIFEST_BYTES = 1024 * 1024;
  * following Node's lookup: the first `package.json` found walking up wins
  * (missing "type" means CommonJS). Returns `undefined` when no package.json
  * exists or the nearest one is unreadable / not JSON.
+ *
+ * The walk is depth-bounded: Node realistically never nests packages more than
+ * a few levels deep, so walking to the filesystem root for every lookup is both
+ * wasteful and a denial-of-service surface on deep trees. Beyond
+ * MAX_PACKAGE_JSON_DEPTH directories we stop and report unreadable rather than
+ * traversing the whole volume.
  */
+const MAX_PACKAGE_JSON_DEPTH = 64;
+
 export function resolveNodePackageModuleType(
   filePath: string,
 ): "module" | "commonjs" | undefined {
   let dir = dirname(resolve(filePath));
+  let depth = 0;
   for (;;) {
     const candidate = join(dir, "package.json");
     if (existsSync(candidate)) {
@@ -63,7 +72,7 @@ export function resolveNodePackageModuleType(
       }
     }
     const parent = dirname(dir);
-    if (parent === dir) return undefined;
+    if (parent === dir || ++depth > MAX_PACKAGE_JSON_DEPTH) return undefined;
     dir = parent;
   }
 }
