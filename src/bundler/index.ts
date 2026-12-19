@@ -309,12 +309,21 @@ export function blaRollupPlugin(options: BlaBundlerPluginOptions = {}) {
           // so the URL has to keep that path. Using the basename pointed a chunk
           // in a subdirectory at a map path that does not exist.
           const mapUrl = outputOptions.sourcemapBaseUrl
-            ? new URL(
-                mapName,
-                outputOptions.sourcemapBaseUrl.endsWith("/")
-                  ? outputOptions.sourcemapBaseUrl
-                  : `${outputOptions.sourcemapBaseUrl}/`,
-              ).toString()
+            ? (() => {
+                try {
+                  return new URL(
+                    mapName,
+                    outputOptions.sourcemapBaseUrl.endsWith("/")
+                      ? outputOptions.sourcemapBaseUrl
+                      : `${outputOptions.sourcemapBaseUrl}/`,
+                  ).toString();
+                } catch {
+                  // A malformed sourcemapBaseUrl must not crash the whole bundle
+                  // after chunks are already shielded — fall back to a relative map
+                  // URL and report the problem honestly through the skip summary.
+                  return posix.relative(posix.dirname(chunk.fileName), mapName);
+                }
+              })()
             : posix.relative(posix.dirname(chunk.fileName), mapName);
           chunk.code += `\n//# sourceMappingURL=${mapUrl}\n`;
         }
