@@ -166,10 +166,14 @@ function isBlaOwnedMcpEntry(entry: McpServerRegistration): boolean {
   let index = 0;
   while (["-y", "--yes", "--no-install", "--"].includes(entry.args[index] ?? "")) index++;
   const packageSpec = entry.args[index] ?? "";
+  // Doctor parses both `bla-agents@1.2.3` and `--package=bla-agents@1.2.3`;
+  // mirror that so a legitimately BLA-pinned entry using --package= is not
+  // rejected as a conflict on re-setup.
+  const normalizedSpec = packageSpec.replace(/^--package=/, "");
   const isBlaPackage = [BLA_IDENTITY.packageName, BLA_IDENTITY.packageAlias].some(
-    (name) => packageSpec === name ||
-      (packageSpec.startsWith(`${name}@`) && packageSpec.length > name.length + 1 &&
-        !/[\s/\\]/.test(packageSpec.slice(name.length + 1))),
+    (name) => normalizedSpec === name ||
+      (normalizedSpec.startsWith(`${name}@`) && normalizedSpec.length > name.length + 1 &&
+        !/[\s/\\]/.test(normalizedSpec.slice(name.length + 1))),
   );
   return isBlaPackage && entry.args[index + 1] === "mcp";
 }
