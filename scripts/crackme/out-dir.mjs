@@ -5,10 +5,11 @@
  * prompt and no backup. Refuse the directories whose removal is never intended.
  */
 import { homedir } from "node:os";
-import { isAbsolute, parse, relative, resolve } from "node:path";
+import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const ROOT_WITH_SEP = ROOT.endsWith(sep) ? ROOT : ROOT + sep;
 
 /** `candidate` is `target` itself or one of its parents. */
 function isAncestorOrSelf(candidate, target) {
@@ -19,7 +20,10 @@ function isAncestorOrSelf(candidate, target) {
 /**
  * Returns the resolved output directory, or throws when deleting it would take
  * the repository, the home directory, the working directory, or a filesystem root
- * with it.
+ * with it. Any absolute path outside the repo/challenge scratch tree is refused:
+ * the build deletes the output directory before writing it, so `--out` pointing
+ * at another user's checkout or an unrelated directory would delete it with no
+ * prompt and no backup.
  */
 export function assertSafeChallengeOutDir(outDir, flag = "--out") {
   if (typeof outDir !== "string" || outDir.trim().length === 0) {
@@ -41,6 +45,17 @@ export function assertSafeChallengeOutDir(outDir, flag = "--out") {
           "Pass a dedicated directory such as challenge/v9/.fixture.",
       );
     }
+  }
+  // Any absolute path outside the repo/challenge scratch tree can delete another
+  // user's checkout or an unrelated directory with no prompt and no backup.
+  const targetRel = relative(ROOT, target);
+  const underRepo = targetRel !== "" && !targetRel.startsWith("..") && !isAbsolute(targetRel);
+  const underChallenge = targetRel.startsWith("challenge" + sep);
+  if (!underRepo && !underChallenge) {
+    throw new Error(
+      `${flag} ${target} is outside the repository scratch tree; refusing to delete an unrelated directory. ` +
+        "Pass a dedicated directory under the repo (e.g. challenge/v9/.fixture).",
+    );
   }
   return target;
 }
