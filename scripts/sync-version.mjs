@@ -115,9 +115,12 @@ for (const rel of [
   try {
     const pluginText = readFileSync(pluginPath, "utf8");
     const next = pluginText
+      // Top-level "version" field only: anchor it at the start of a line so a
+      // nested dependency version field (e.g. a peer dependency declared inside
+      // plugin.json / marketplace.json) is never clobbered by the package bump.
       .replace(
-        new RegExp(`"version"\\s*:\\s*"${SEMVER_TOKEN.source}"`, "g"),
-        `"version": "${version}"`,
+        new RegExp(`^\\s*"version"\\s*:\\s*"${SEMVER_TOKEN.source}"`, "gm"),
+        `  "version": "${version}"`,
       )
       .replace(
         new RegExp(`bla-agents@${SEMVER_TOKEN.source}`, "g"),
