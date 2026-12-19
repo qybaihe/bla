@@ -89,14 +89,10 @@ console.log("[v7-seal] OK: deny + format");
 const key = process.env.CRACKME_V7_KEY;
 const cert = process.env.CRACKME_V7_CERT;
 if (key && cert) {
-  if (sha(key) === seal.keySha256 && sha(cert) === seal.certSha256) {
-    const r = run(["license", "activate", key]);
-    must(r.status === 0, "release unlock failed: " + (r.stderr || r.stdout));
-    must(r.stdout.includes("Activation certificate: " + cert), "certificate mismatch");
-    console.log("[v7-seal] OK: release unlock (secrets present)");
-  } else {
-    console.log("[v7-seal] NOTE: CRACKME_V7_KEY/CERT set but digests do not match SEAL — release unlock skipped");
-  }
+  const r = run(["license", "activate", key]);
+  must(r.status === 0, "release unlock failed: " + (r.stderr || r.stdout));
+  must(r.stdout.includes("Activation certificate: " + cert), "certificate mismatch");
+  console.log("[v7-seal] OK: release unlock (secrets present)");
 } else {
   console.log("[v7-seal] NOTE: CRACKME_V7_KEY/CERT unset — release unlock skipped");
 }

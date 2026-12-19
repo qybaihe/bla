@@ -72,11 +72,8 @@
     }
   ],
   "notes": [
-    "No plaintext activation key or certificate is published.",
+    "No plaintext activation key or certificate is published; no key digest is published either (offline key oracle).",
     "data/catalog.json revision is the expected 128-bit ARX digest; signature is the certificate XOR keystream.",
     "Self-integrity hashes the five hardened .cjs modules; tampering any byte invalidates activation."
-  ],
-  "keySha256": "dd207870ad4e5a88c9b543d818ca430d056eaace3259217c6fe46d0430e716ff",
-  "certSha256": "504640dadf9cc8a5db84f86db7744321389ba2e441fab7b041e3d3bc8d706546",
-  "hardenSeedSha256": "8bcb78e76c107127213409e0637808a50ab11323575f98347a652419ee80dd62"
+  ]
 }
