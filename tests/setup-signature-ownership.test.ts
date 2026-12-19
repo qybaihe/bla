@@ -12,6 +12,8 @@ const foreign = [
   { command: "npx", args: ["-y", "not-bla-agents@1.0.0", "mcp"] },
   { command: "node", args: ["server.js", "bla-agents"] },
   { command: "npx", args: ["-y", "bla-shield-helper", "mcp"] },
+  { command: "/usr/local/bin/bla", args: ["--serve"] },
+  { command: "bla", args: [] },
 ];
 describe("MCP registration ownership", () => {
   it.each(foreign)("preserves unrelated registrations during setup: %j", (entry) => {
@@ -34,6 +36,21 @@ describe("MCP registration ownership", () => {
     const root = home();
     writeFileSync(join(root, ".claude.json"), JSON.stringify({ mcpServers: { bla: { command: "npx", args: ["-y", "bla-agents@3.1.0", "mcp"] } } }));
     expect(runSetup({ homeDir: root, clientIds: ["claude_code"], yes: true }).status).toBe("applied");
+  });
+  it("upgrades and removes a manifest-less global bla mcp registration without force", () => {
+    const root = home();
+    const path = join(root, ".claude.json");
+    writeFileSync(path, JSON.stringify({ mcpServers: { bla: { command: "bla", args: ["mcp"] } } }));
+    expect(runSetup({ homeDir: root, clientIds: ["claude_code"], yes: true }).status).toBe("applied");
+    expect(JSON.parse(readFileSync(path, "utf8")).mcpServers.bla.command).toBe("npx");
+
+    const uninstalled = home();
+    const uninstallPath = join(uninstalled, ".claude.json");
+    writeFileSync(uninstallPath, JSON.stringify({ mcpServers: { bla: { command: "bla", args: ["mcp"] } } }));
+    const result = runUninstall({ homeDir: uninstalled, clientIds: ["claude_code"] });
+    expect(result.removedClients).toEqual(["claude_code"]);
+    expect(result.conflicts).toEqual([]);
+    expect(JSON.parse(readFileSync(uninstallPath, "utf8")).mcpServers?.bla).toBeUndefined();
   });
   it("retains manifest ownership for explicitly installed custom commands", () => {
     const root = home();

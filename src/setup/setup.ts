@@ -156,7 +156,10 @@ function hashMcpEntry(entry: McpServerRegistration): string {
 
 function isBlaOwnedMcpEntry(entry: McpServerRegistration): boolean {
   const executable = entry.command.trim().split(/[\\/]/).pop() ?? "";
-  if (["bla", "bla-agents", "bla-shield"].includes(executable.replace(/\.cmd$/i, ""))) {
+  if (
+    ["bla", "bla-agents", "bla-shield"].includes(executable.replace(/\.cmd$/i, "")) &&
+    entry.args[0] === "mcp"
+  ) {
     return true;
   }
   // Only infer ownership from the package npx actually launches. A substring
