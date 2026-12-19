@@ -1313,6 +1313,7 @@ export async function probeJavascriptStrings(rea, bytes, phase, values) {
               primitive_bytes: defaults.primitive_bytes * multiplier,
               getter_expansions: defaults.getter_expansions * multiplier,
               alias_selections: defaults.alias_selections * multiplier,
+              expression_depth: defaults.expression_depth * multiplier,
             };
       const started = performance.now();
       const result = rea.analyzeJavaScriptSemantics(text, precision);
