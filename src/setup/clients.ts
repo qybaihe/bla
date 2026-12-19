@@ -619,7 +619,7 @@ function inspectCodexTomlDocument(
 
     const key = code.slice(0, eqIdx).trim();
     const val = code.slice(eqIdx + 1).trim();
-    if (!/^[A-Za-z0-9_.-]+$/.test(key) && !(key.startsWith('"') && key.endsWith('"'))) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(key) && !parseTomlStringLiteral(key).ok) {
       return { ok: false, error: `Invalid TOML key '${key}' at line ${idx + 1}` };
     }
     if (val.length === 0) {
