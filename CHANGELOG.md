@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.15] — 2026-12-19
+
+Authenticode-signed .NET managed assembly pass-through instead of signature-invalidating EOF appends, and per-file unreadable-candidate gap reporting across the remaining seal / WASM lint discovery loops — integrating 2 verified community PRs from #768–#769 (thanks @DeryFerd; 462 test files / 2,580 tests passing).
+
+### Security
+- **Authenticode-signed .NET assembly skip guard (#769, landed as `4a4fe8f`):** `protectDotnetManagedBuffer` (`src/shields/formats/dotnet-managed.ts`) checks `detectNativeEofAppendHazard` after the `hasManagedClrMetadata` admission gate and keeps Authenticode-signed managed assemblies byte-exact with a zeroed plan and `skipReason`, instead of appending a decoy trailer that invalidates the PE signature. `protectTarget` reports `protectionSkipped` with zero decoy/chaff/section counts and no `dotnet-managed-budget` countered vector (CLI exit 2, MCP `isError: true`, `defendTarget` `overallSuccess: false`); signed native (non-CLR) PEs still throw `UnsupportedDotnetManagedError`. Documented in `docs/apple-and-dotnet-defense.md`.
+
+### Fixed
+- **Unreadable candidates in remaining lint discovery loops (#768, merged as `ab906ca`):** `discoverAndLintSealSidecars`, `discoverAndLintWasmSealXorKnownPlaintext`, and `discoverAndLintWasmXorMaskSidecars` wrap each per-file `lint*File` call in `try/catch` so an unreadable or vanished candidate becomes a named discovery/walk gap rather than aborting the scan, matching the sibling `plaintext-secret` / `lane-independence` / `js-aes-unwrap` gates. Pinned by `tests/lint-discovery-unreadable-gap-remaining.test.ts`.
+
 ## [3.10.14] — 2026-12-18
 
 Native composed-shield evidence verification against planted-marker spoofing, worst-wins member and nested-container parse-status propagation across directory / ASAR / HTML audits, re-keyed `integrity-coverage.json` promotion and restore on `harden --apply`, and versioned `inspect-release --json` envelopes — integrating 4 verified community PRs from #762–#767 (thanks @DeryFerd; 460 test files / 2,569 tests passing).
