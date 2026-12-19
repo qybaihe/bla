@@ -478,8 +478,23 @@ export class BlaWebpackPlugin {
               ...(typeof related === "string" ? [related] : related ?? []),
               ...declaredWebpackSourceMaps(rawSource, assetName),
             ]);
+            // Output directory confinement: only delete maps that live inside the
+            // compilation's output path so a third-party `.map` declared by
+            // another server's asset (or declared outside the output dir) is never
+            // destroyed by BLA's honey-map emission.
+            const outputPath = compilation.getPath?.() ?? compilation.outputOptions?.path;
+            const isInsideOutput = (p: string) => {
+              if (!outputPath) return false;
+              try {
+                const rel = posix.relative(outputPath, p.replace(/\\/g, "/"));
+                return rel !== "" && !rel.startsWith("..") && !posix.isAbsolute(rel);
+              } catch {
+                return false;
+              }
+            };
             compilation.updateAsset(assetName, createWebpackRawSource(shieldedCode));
             for (const relatedMap of relatedMaps) {
+              if (!isInsideOutput(relatedMap)) continue;
               if (!assets[relatedMap] || (emitMap && relatedMap === mapName)) continue;
               if (compilation.deleteAsset) compilation.deleteAsset(relatedMap);
               else delete assets[relatedMap];
