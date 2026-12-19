@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.16] — 2026-12-19
+
+Codex TOML literal and escaped quoted-key parsing, narrowed MCP setup ownership for direct `bla` binaries, full five-budget raised-precision JS string red-team probing, and dev/runtime dependency patch updates — integrating community PRs #788 and #791 plus #792 landed with review fixes (thanks @jeromeskiii and @DeryFerd; 462 test files / 2,585 tests passing).
+
+### Security
+- **Narrowed direct-binary MCP ownership (#792, landed as `5c21d2f`, thanks @DeryFerd):** `isBlaOwnedMcpEntry` (`src/setup/setup.ts`) now recognizes direct `bla` / `bla-agents` / `bla-shield` executables as BLA-owned only when `entry.args[0] === "mcp"`, so an unrelated binary named `bla` (e.g. `/usr/local/bin/bla --serve` or `bla` with no arguments) is preserved on both `setup` and `uninstall`, while manifest-less global BLA installs (`npm install -g bla-agents`, `bla mcp`) continue to upgrade and uninstall cleanly without `--force`. Pinned by `tests/setup-signature-ownership.test.ts`.
+
+### Fixed
+- **Codex TOML quoted keys (#791, merged as `6982c6e`, thanks @jeromeskiii):** `inspectCodexTomlDocument` (`src/setup/clients.ts`) validates quoted assignment keys through the existing `parseTomlStringLiteral`, so valid TOML literal (`'...'`) keys and basic (`"..."`) keys with escaped quotes written by Codex CLI are accepted instead of being rejected as `Invalid TOML key`, while malformed keys, invalid escapes, and multiline keys remain refused.
+- **Raised-precision JS string red-team probe (#788, merged as `21f45ef`):** `probeJavascriptStrings` (`scripts/redteam/lib/probes.mjs`) now multiplies `expression_depth` alongside `primitive_candidates`, `primitive_bytes`, `getter_expansions`, and `alias_selections` at 4× / 64× budgets, so `valuesHiddenAtRaisedBudgets` measures all five core semantic precision budgets.
+
+### Dependencies
+- **Patch bumps (#778–#781):** Babel `@babel/generator` / `@babel/parser` / `@babel/traverse` / `@babel/types` 8.1.8 (#778), Rollup 4.71.1 (#779), `@types/node` 25.9.13 (#780), and `tsx` 4.23.16 (#781).
+
 ## [3.10.15] — 2026-12-19
 
 Authenticode-signed .NET managed assembly pass-through instead of signature-invalidating EOF appends, and per-file unreadable-candidate gap reporting across the remaining seal / WASM lint discovery loops — integrating 2 verified community PRs from #768–#769 (thanks @DeryFerd; 462 test files / 2,580 tests passing).
