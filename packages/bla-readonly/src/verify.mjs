@@ -64,8 +64,9 @@ export function verifyArtifact(path, options) {
   } else if (!SHA256.test(expected)) {
     throw new Error('--sha256 requires exactly 64 hexadecimal characters');
   }
+  const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024 * 1024; // 4 GiB operator-facing ceiling
   const hash = createHash('sha256');
-  readChunks(path, Number.MAX_SAFE_INTEGER, part => hash.update(part));
+  readChunks(path, MAX_ARTIFACT_BYTES, part => hash.update(part));
   const actualSha256 = hash.digest('hex');
   const ok = actualSha256 === expected.toLowerCase();
   return { ...result, ok, artifactVerified: ok, actualSha256, ...(ok ? {} : { reason: 'Artifact SHA-256 mismatch' }) };
