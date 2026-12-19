@@ -475,8 +475,8 @@ export async function probeBeam(rea, bytes, phase) {
       sha256: "0".repeat(64),
     };
     const result = rea.parseErlangBeam(bytes, artifact, {
-      max_chunks: 64,
-      max_atoms: 4096,
+      max_chunks: 256,
+      max_atoms: 65536,
     });
     base.metrics = {
       chunkCount: result.chunks.length,
