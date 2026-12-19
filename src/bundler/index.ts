@@ -96,7 +96,14 @@ function shieldOrPassThrough(
   },
 ): string | null {
   try {
-    return transform().code;
+    const code = transform().code;
+    if (code.length === 0) {
+      // An empty transform result would ship an empty chunk that breaks at
+      // runtime with no skip note. Refuse and let the caller record a skip
+      // (or fail build when failBuildOnError).
+      return noteSkip("transform returned empty code", ctx, new Error("empty transform output"));
+    }
+    return code;
   } catch (err) {
     return noteSkip(err instanceof Error ? err.message : String(err), ctx, err);
   }
