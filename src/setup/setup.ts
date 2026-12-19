@@ -156,13 +156,11 @@ function hashMcpEntry(entry: McpServerRegistration): string {
 
 function isBlaOwnedMcpEntry(entry: McpServerRegistration): boolean {
   const executable = entry.command.trim().split(/[\\/]/).pop() ?? "";
-  if (["bla", "bla-agents", "bla-shield"].includes(executable.replace(/\.cmd$/i, ""))) {
-    return true;
-  }
+  const bareName = executable.replace(/\.cmd$/i, "");
   // Only infer ownership from the package npx actually launches. A substring
   // in another package name, an argument, or a generic dist/cli.js path does
   // not identify BLA. Custom registrations remain owned through the manifest.
-  if (!/^npx(?:\.cmd)?$/i.test(executable)) return false;
+  if (!/^npx(?:\.cmd)?$/i.test(bareName)) return false;
   let index = 0;
   while (["-y", "--yes", "--no-install", "--"].includes(entry.args[index] ?? "")) index++;
   const packageSpec = entry.args[index] ?? "";
