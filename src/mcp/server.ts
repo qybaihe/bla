@@ -4,6 +4,7 @@ import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/c
 import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
 import { detectArtifactFormat } from "../core/detector.js";
+import { assertSafeOutDir } from "../core/output-path.js";
 import { registerBlaOutput } from "../core/output-registry.js";
 import type { ArtifactFormat, ProtectionIntensity } from "../core/types.js";
 import { auditTarget } from "../engine/auditor.js";
@@ -2789,6 +2790,9 @@ export async function handleMcpRequest(
             args.output_directory.trim().length > 0
               ? (args.output_directory as string)
               : undefined;
+          if (outputDirectory) {
+            assertSafeOutDir(outputDirectory);
+          }
           const applyMode = args.apply === true;
           const exclude = stringListArg(args.exclude);
           let preOverwrite: readonly string[] = [];
