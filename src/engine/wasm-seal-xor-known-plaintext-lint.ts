@@ -18,7 +18,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
 import { extractWasmDataPayloads } from "./wasm-xor-mask-sidecar-lint.js";
@@ -442,7 +442,16 @@ export function discoverAndLintWasmSealXorKnownPlaintext(
     // Hardened output is decoys by design; lint what it was built from.
     files.push(...withoutKnownBlaOutputs(walkWasmFiles(abs, notes)));
   }
-  const reports = files.map((f) => lintWasmSealXorKnownPlaintextFile(f));
+  // Same containment as the sibling gates: one unreadable candidate becomes a
+  // named gap instead of aborting the scan before the gap report is reached.
+  const reports: WasmSealXorKnownPlaintextReport[] = [];
+  for (const f of files) {
+    try {
+      reports.push(lintWasmSealXorKnownPlaintextFile(f));
+    } catch (error) {
+      noteOnce(notes, `cannot lint ${relative(abs, f) || f}: ${(error as Error).message}`);
+    }
+  }
   if (notes.length > 0) reports.push(buildDiscoveryGapReport(abs, notes));
   return reports;
 }

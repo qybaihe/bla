@@ -14,7 +14,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 
 export const SEAL_COMMITMENT_SCHEMA = "bla-seal-commitment-lint/v1" as const;
@@ -467,10 +467,21 @@ export function discoverAndLintSealSidecars(
   if (st.isFile()) {
     return [lintSealCommitmentFile(abs)];
   }
-  const { files: candidates, gaps } = walkSealCandidates(abs);
+  const { files: candidates, gaps: walkGaps } = walkSealCandidates(abs);
+  const gaps = [...walkGaps];
   // Also check common build output folder names one level down even if skipped
   // as deep roots — seal.json often sits next to dist artifacts at project root.
-  const reports = candidates.map((p) => lintSealCommitmentFile(p));
+  // A candidate that cannot be read is a gap, not a reason to lose the whole
+  // report: the walk already names unreadable directories, and a file that
+  // fails its own read must land in the same gap list.
+  const reports: SealCommitmentReport[] = [];
+  for (const p of candidates) {
+    try {
+      reports.push(lintSealCommitmentFile(p));
+    } catch (error) {
+      gaps.push(`${relative(abs, p) || p}: ${(error as Error).message}`);
+    }
+  }
   return gaps.length > 0 ? [...reports, buildWalkGapReport(abs, gaps)] : reports;
 }
 
