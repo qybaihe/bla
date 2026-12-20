@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "bla-agents@3.10.16",
+        "bla-agents@3.10.17",
         "mcp"
       ]
     }
