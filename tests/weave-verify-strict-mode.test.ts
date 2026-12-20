@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyWeaveTarget } from "../src/shields/weave/weave-decoy.js";
 import { runCli } from "../src/cli.js";
+import { handleMcpRequest } from "../src/mcp/server.js";
 
 /**
  * A post-harden-shaped file (25 tagged helpers, the interlock marker and
@@ -95,5 +96,29 @@ describe("verify-weave --strict flag", () => {
     const file = writeCase(postHardenShapedSource());
     expect(await crownJewelPassed(["verify-weave", file, "--json"])).toBe(true);
     expect(await crownJewelPassed(["verify-weave", file, "--json", "--strict"])).toBe(false);
+  });
+});
+
+describe("bla_verify_weave MCP strict mode", () => {
+  async function mcpCrownJewelPassed(args: Record<string, unknown>): Promise<boolean> {
+    const res = await handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "bla_verify_weave", arguments: args },
+    });
+    expect(res?.error).toBeUndefined();
+    const result = res!.result as {
+      structuredContent: { files: { checks: { id: string; passed: boolean }[] }[] };
+    };
+    return result.structuredContent.files[0]!.checks.find(
+      (c) => c.id === "crown-jewel-entanglement",
+    )!.passed;
+  }
+
+  it("keeps the default exemption and fails the crown-jewel check when strict is true", async () => {
+    const file = writeCase(postHardenShapedSource());
+    expect(await mcpCrownJewelPassed({ path: file })).toBe(true);
+    expect(await mcpCrownJewelPassed({ path: file, strict: true })).toBe(false);
   });
 });

@@ -1070,6 +1070,11 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Include the full per-check reports of advisory files too (default false: advisory files are only listed by path in advisoryFiles).",
         },
+        strict: {
+          type: "boolean",
+          description:
+            "Run every crown-jewel check, without the post-harden exemption (same as `bla verify-weave --strict`). Default false: output that already looks hardened skips the raw-boolean, cleartext-compare, lane, no-op-weave and cosmetic-gate checks.",
+        },
       },
       required: ["path"],
       additionalProperties: false,
@@ -3192,6 +3197,7 @@ export async function handleMcpRequest(
               ? { maxTargets: args.max_targets }
               : {}),
             ...(args.scope === "all" ? { scope: "all" as const } : {}),
+            ...(args.strict === true ? { strict: true } : {}),
           });
           // Advisory files never block the verdict; their per-check detail is
           // noise for the agent unless it asks for it.
