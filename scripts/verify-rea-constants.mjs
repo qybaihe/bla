@@ -18,7 +18,7 @@
  * Exit code 0 = all asserted constants match, OR sibling REA absent (soft-skip).
  * Exit code 1 = drift detected when REA is present.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,18 +70,28 @@ function resolveNumericExpr(expr, files, depth = 0) {
   }
 }
 
-function walkFiles(root, exts, out = []) {
+const MAX_WALK_DEPTH = 32;
+
+function walkFiles(root, exts, out = [], depth = 0) {
+  if (depth > MAX_WALK_DEPTH) {
+    throw new Error(
+      `REA source walk exceeded the maximum directory depth (${MAX_WALK_DEPTH}) under ${REA_ROOT}; refusing an unbounded scan`,
+    );
+  }
   if (!existsSync(root)) return out;
   for (const ent of readdirSync(root)) {
     if (ent === "node_modules" || ent === "dist" || ent === ".git") continue;
     const full = join(root, ent);
     let st;
     try {
-      st = statSync(full);
+      // lstat, not stat: a symlinked directory or file is not part of this
+      // checkout, and a loop through links would recurse without bound.
+      st = lstatSync(full);
     } catch {
       continue;
     }
-    if (st.isDirectory()) walkFiles(full, exts, out);
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) walkFiles(full, exts, out, depth + 1);
     else if (exts.some((e) => ent.endsWith(e))) out.push(full);
   }
   return out;
