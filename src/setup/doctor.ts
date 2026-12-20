@@ -9,9 +9,13 @@ import { SeededPrng } from "../core/prng.js";
 import { BLA_IDENTITY, REA_INTERNAL_LIMITS } from "../identity.js";
 import { protectZipOrApkBuffer } from "../shields/formats/archive.js";
 import { generateAndroidR8Counter } from "../shields/formats/android-r8.js";
+import { protectApplePlistBuffer } from "../shields/formats/apple-plist.js";
 import { packAsarBuffer } from "../shields/formats/asar.js";
+import { protectDotnetManagedBuffer } from "../shields/formats/dotnet-managed.js";
 import { protectErlangBeamBuffer } from "../shields/formats/erlang-beam.js";
 import { protectEvmBytecodeBuffer } from "../shields/formats/evm-bytecode.js";
+import { protectGpuPtxText } from "../shields/formats/gpu-ptx.js";
+import { protectJvmClassBuffer } from "../shields/formats/jvm-bytecode.js";
 import { protectAndroidDexBuffer } from "../shields/formats/mobile-game.js";
 import {
   buildSafetensorsBuffer,
@@ -19,6 +23,7 @@ import {
   protectSafetensorsBuffer,
 } from "../shields/formats/model.js";
 import { protectNativeBinary } from "../shields/formats/native.js";
+import { protectPcapCaptureBuffer } from "../shields/formats/pcap-capture.js";
 import { protectPythonSource } from "../shields/formats/python.js";
 import { protectWasmBinary } from "../shields/formats/wasm.js";
 import { transformJavaScriptWithBlaShield } from "../shields/javascript/ast-shield.js";
@@ -156,6 +161,11 @@ export interface DoctorDiagnosticReport {
     readonly erlangBeamShield: EngineHealthStatus;
     readonly evmBytecodeShield: EngineHealthStatus;
     readonly androidDexR8Shield: EngineHealthStatus;
+    readonly jvmClassShield: EngineHealthStatus;
+    readonly pcapCaptureShield: EngineHealthStatus;
+    readonly gpuPtxShield: EngineHealthStatus;
+    readonly applePlistShield: EngineHealthStatus;
+    readonly dotnetManagedShield: EngineHealthStatus;
     readonly sqliteRuntime: EngineHealthStatus;
     readonly astParser: EngineHealthStatus;
     readonly asarPacker: EngineHealthStatus;
@@ -358,6 +368,59 @@ function minimalDexProbe(): Buffer {
 /** 22-byte ZIP end-of-central-directory record: an empty but valid archive. */
 const EMPTY_ZIP_PROBE = Buffer.from("504b0506000000000000000000000000000000000000", "hex");
 
+/** Minimal JVM class file: magic, one Utf8 constant, empty fields/methods/attributes. */
+function minimalJvmClassProbe(): Buffer {
+  const buf = Buffer.alloc(28);
+  buf.writeUInt32BE(0xcafebabe, 0);
+  buf.writeUInt16BE(52, 6); // major version
+  buf.writeUInt16BE(2, 8); // constant_pool_count (one entry)
+  buf[10] = 0x01; // CONSTANT_Utf8
+  buf.writeUInt16BE(1, 11);
+  buf[13] = 0x41; // "A"
+  buf.writeUInt16BE(1, 16); // this_class -> entry 1
+  return buf;
+}
+
+/** Minimal libpcap global header: Ethernet, non-zero snaplen, no records. */
+function minimalPcapProbe(): Buffer {
+  const buf = Buffer.alloc(24);
+  buf.writeUInt32LE(0xa1b2c3d4, 0); // microsecond magic, little-endian
+  buf.writeUInt16LE(2, 4);
+  buf.writeUInt16LE(4, 6);
+  buf.writeUInt32LE(65535, 16); // snaplen
+  buf.writeUInt32LE(1, 20); // LINKTYPE_ETHERNET
+  return buf;
+}
+
+/** Minimal PE32 managed assembly: one .text section with a CLR header + BSJB root. */
+function minimalManagedPeProbe(): Buffer {
+  const buf = Buffer.alloc(0x400, 0);
+  buf.write("MZ", 0, "ascii");
+  buf.writeUInt32LE(0x80, 0x3c);
+  buf.write("PE\0\0", 0x80, "ascii");
+  buf.writeUInt16LE(0x14c, 0x84); // Machine = I386
+  buf.writeUInt16LE(1, 0x86); // NumberOfSections
+  buf.writeUInt16LE(0xe0, 0x94); // SizeOfOptionalHeader
+  const opt = 0x98;
+  buf.writeUInt16LE(0x10b, opt); // PE32 magic
+  buf.writeUInt32LE(16, opt + 92); // NumberOfRvaAndSizes
+  const clrDir = opt + 96 + 14 * 8;
+  buf.writeUInt32LE(0x2000, clrDir); // CLR header RVA
+  buf.writeUInt32LE(0x48, clrDir + 4);
+  const sec = opt + 0xe0;
+  buf.write(".text\0\0\0", sec, "latin1");
+  buf.writeUInt32LE(0x200, sec + 8);
+  buf.writeUInt32LE(0x2000, sec + 12);
+  buf.writeUInt32LE(0x200, sec + 16);
+  buf.writeUInt32LE(0x200, sec + 20);
+  buf.writeUInt32LE(0x48, 0x200); // IMAGE_COR20_HEADER cb
+  buf.writeUInt32LE(0x2048, 0x208); // MetaData RVA
+  buf.writeUInt32LE(0x40, 0x20c); // MetaData size
+  buf.writeUInt32LE(0x01, 0x210); // COMIMAGE_FLAGS_ILONLY
+  buf.write("BSJB", 0x248, "ascii"); // metadata root
+  return buf;
+}
+
 function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines"] {
   let javascriptAstShield: EngineHealthStatus = "ready";
   try {
@@ -512,6 +575,66 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     evmBytecodeShield = "unavailable";
   }
 
+  let jvmClassShield: EngineHealthStatus = "ready";
+  try {
+    const probe = minimalJvmClassProbe();
+    const res = protectJvmClassBuffer(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || res.buffer.byteLength <= probe.byteLength || res.constantPoolEntriesAdded <= 0) {
+      jvmClassShield = "unavailable";
+    }
+  } catch {
+    jvmClassShield = "unavailable";
+  }
+
+  let pcapCaptureShield: EngineHealthStatus = "ready";
+  try {
+    const probe = minimalPcapProbe();
+    const res = protectPcapCaptureBuffer(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || !res.applied || res.buffer.byteLength <= probe.byteLength) {
+      pcapCaptureShield = "unavailable";
+    }
+  } catch {
+    pcapCaptureShield = "unavailable";
+  }
+
+  let gpuPtxShield: EngineHealthStatus = "ready";
+  try {
+    const probe =
+      ".version 7.0\n.target sm_80\n.address_size 64\n.visible .entry _bla_probe()\n{\n  ret;\n}\n";
+    const res = protectGpuPtxText(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || res.text.length <= probe.length || res.entriesInjected <= 0) {
+      gpuPtxShield = "unavailable";
+    }
+  } catch {
+    gpuPtxShield = "unavailable";
+  }
+
+  let applePlistShield: EngineHealthStatus = "ready";
+  try {
+    const probe =
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n  <key>CFBundleIdentifier</key>\n  <string>com.example.bla-probe</string>\n</dict>\n</plist>\n';
+    const res = protectApplePlistBuffer(Buffer.from(probe, "utf8"), {
+      intensity: "stealth",
+      seed: "doctor-probe",
+    });
+    if (!res || res.buffer.byteLength <= Buffer.byteLength(probe, "utf8") || res.decoyEnclaveEntitlementsAdded <= 0) {
+      applePlistShield = "unavailable";
+    }
+  } catch {
+    applePlistShield = "unavailable";
+  }
+
+  let dotnetManagedShield: EngineHealthStatus = "ready";
+  try {
+    const probe = minimalManagedPeProbe();
+    const res = protectDotnetManagedBuffer(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || res.buffer.byteLength <= probe.byteLength || res.decoyMembersEmitted <= 0) {
+      dotnetManagedShield = "unavailable";
+    }
+  } catch {
+    dotnetManagedShield = "unavailable";
+  }
+
   let sqliteRuntime: EngineHealthStatus = "ready";
   if (typeof sqliteOverride === "boolean") {
     sqliteRuntime = sqliteOverride ? "ready" : "unavailable";
@@ -537,6 +660,11 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     erlangBeamShield,
     evmBytecodeShield,
     androidDexR8Shield,
+    jvmClassShield,
+    pcapCaptureShield,
+    gpuPtxShield,
+    applePlistShield,
+    dotnetManagedShield,
     sqliteRuntime,
     astParser: javascriptAstShield,
     asarPacker: electronAsarPacker,
