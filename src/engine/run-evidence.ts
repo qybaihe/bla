@@ -1,13 +1,10 @@
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-} from "node:fs";
+import { closeSync, lstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  readBoundedRegularFile,
+  type BoundedRegularFileRead,
+} from "../core/bounded-read.js";
 
 /** File name of the project-level summary `hardenProject` writes. */
 export const HARDEN_SUMMARY_FILE_NAME = "bla-harden-summary.json";
@@ -110,25 +107,35 @@ export function readHardenRunSummary(
   expectRunId?: string,
 ): ReadHardenRunSummaryResult {
   const abs = resolve(location);
-  if (!existsSync(abs)) {
+  const locationStat = lstatSync(abs, { throwIfNoEntry: false });
+  if (!locationStat) {
     throw new Error(`Run summary not found: ${abs}`);
   }
-  const summaryPath = statSync(abs).isDirectory() ? join(abs, HARDEN_SUMMARY_FILE_NAME) : abs;
-  if (!existsSync(summaryPath)) {
+  // A link is never treated as the directory to read from, and the summary
+  // file itself is read through one pinned descriptor with a no-follow open.
+  const summaryPath = locationStat.isDirectory() ? join(abs, HARDEN_SUMMARY_FILE_NAME) : abs;
+  let read: BoundedRegularFileRead;
+  try {
+    read = readBoundedRegularFile(summaryPath, MAX_HARDEN_SUMMARY_BYTES);
+  } catch (err) {
+    throw new Error(
+      `Run summary could not be read: ${summaryPath} (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+  if (read.kind === "missing") {
     throw new Error(`Run summary not found: ${summaryPath}`);
   }
-  const summaryStat = statSync(summaryPath);
-  if (!summaryStat.isFile()) {
+  if (read.kind === "not-regular") {
     throw new Error(`Run summary is not a regular file: ${summaryPath}`);
   }
-  if (summaryStat.size > MAX_HARDEN_SUMMARY_BYTES) {
+  if (read.kind === "too-large") {
     throw new Error(
-      `Run summary is ${summaryStat.size} bytes, above the ${MAX_HARDEN_SUMMARY_BYTES}-byte ceiling; refusing to read it whole: ${summaryPath}`,
+      `Run summary is ${read.bytes} bytes, above the ${MAX_HARDEN_SUMMARY_BYTES}-byte ceiling; refusing to read it whole: ${summaryPath}`,
     );
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(summaryPath, "utf8"));
+    parsed = JSON.parse(read.bytes.toString("utf8"));
   } catch (err) {
     throw new Error(
       `Run summary is not valid JSON: ${summaryPath} (${err instanceof Error ? err.message : String(err)})`,
