@@ -14,7 +14,9 @@ export type BoundedRegularFileRead =
  * and a FIFO reports size 0, so a FIFO passed the ceiling and then blocked the
  * whole-file read forever. `lstat` refuses a link, FIFO, device or directory
  * before anything is read, `O_NOFOLLOW | O_NONBLOCK` closes the swap after that
- * check, and the descriptor's own `fstat` is the size that is enforced.
+ * check, the descriptor's `dev`/`ino` must still match the `lstat` that passed
+ * it (a regular file swapped in after the check is refused), and the
+ * descriptor's own `fstat` is the size that is enforced.
  */
 export function readBoundedRegularFile(
   path: string,
@@ -42,6 +44,12 @@ export function readBoundedRegularFile(
       return {
         kind: "not-regular",
         detail: "path changed to a non-regular file while it was being opened",
+      };
+    }
+    if (stats.dev !== linkStats.dev || stats.ino !== linkStats.ino) {
+      return {
+        kind: "not-regular",
+        detail: "path changed to a different file while it was being opened",
       };
     }
     if (stats.size > ceiling) return { kind: "too-large", bytes: stats.size };
