@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { BLA_IDENTITY, BLA_REPORT_SCHEMA_VERSION } from "./identity.js";
 import {
   initBlaConfig,
@@ -15,8 +15,15 @@ import { verifyManifestFile } from "./core/manifest-verify.js";
 import { assertSafeOutDir, physicalPath } from "./core/output-path.js";
 import type { ProtectionIntensity } from "./core/types.js";
 import { auditTarget } from "./engine/auditor.js";
-import { protectTarget, resolveProtectOutputPath, writeFileAtomicSync } from "./engine/protector.js";
-import { expandSiblingGlobsWithStatus } from "./core/sibling-globs.js";
+import {
+  protectTarget,
+  resolveSelfSealSiblingPathsWithStatus,
+  writeFileAtomicSync,
+} from "./engine/protector.js";
+export {
+  resolveSelfSealSiblingPaths,
+  resolveSelfSealSiblingPathsWithStatus,
+} from "./engine/protector.js";
 import { verifyTarget } from "./engine/verifier.js";
 import { defendTarget } from "./engine/defender.js";
 import {
@@ -714,45 +721,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     help,
     version,
   };
-}
-
-/**
- * Expand cwd-relative sibling globs into paths relative to the protected
- * output's directory (what the shipped self-seal preamble resolves at runtime).
- * Exported for tests.
- */
-export function resolveSelfSealSiblingPathsWithStatus(options: {
-  readonly root: string;
-  readonly globs: readonly string[];
-  readonly targetPath: string;
-  readonly outputPath?: string;
-  readonly inPlace?: boolean;
-}): { readonly paths: string[]; readonly truncated: boolean } {
-  if (options.globs.length === 0) return { paths: [], truncated: false };
-  const absTarget = resolve(options.targetPath);
-  const absOutput = resolveProtectOutputPath(
-    absTarget,
-    options.outputPath,
-    options.inPlace === true,
-  );
-  const base = dirname(absOutput);
-  const expanded = expandSiblingGlobsWithStatus(options.root, options.globs);
-  const paths = expanded.paths
-    .filter((abs) => abs !== absOutput && abs !== absTarget)
-    .map((abs) => relative(base, abs).split(sep).join("/"))
-    .filter((rel) => rel.length > 0 && rel !== ".");
-  return { paths, truncated: expanded.truncated };
-}
-
-/** Backwards-compatible wrapper that drops the truncation status. */
-export function resolveSelfSealSiblingPaths(options: {
-  readonly root: string;
-  readonly globs: readonly string[];
-  readonly targetPath: string;
-  readonly outputPath?: string;
-  readonly inPlace?: boolean;
-}): string[] {
-  return resolveSelfSealSiblingPathsWithStatus(options).paths;
 }
 
 /** Merge CLI and .blarc WASM export preservation lists without duplicates. */
