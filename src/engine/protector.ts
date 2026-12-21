@@ -22,6 +22,7 @@ import { assertSafeOutputPath } from "../core/output-path.js";
 import { withLlmDirectives } from "../core/llm-directives.js";
 import { SeededPrng } from "../core/prng.js";
 import { generateProjectSeed } from "../core/config.js";
+import { expandSiblingGlobsWithStatus } from "../core/sibling-globs.js";
 import { classifyBrowserBundles } from "./browser-bundle.js";
 import {
   intensityEnforcesReleaseHygieneRefusal,
@@ -933,6 +934,44 @@ function deriveDefaultOutputPath(inputPath: string, inPlace = false): string {
   if (!ext) return `${inputPath}.shielded`;
   const base = inputPath.slice(0, -ext.length);
   return `${base}.shielded${ext}`;
+}
+
+/**
+ * Expand root-relative sibling globs into paths relative to the protected
+ * output's directory (what the shipped self-seal preamble resolves at runtime).
+ */
+export function resolveSelfSealSiblingPathsWithStatus(options: {
+  readonly root: string;
+  readonly globs: readonly string[];
+  readonly targetPath: string;
+  readonly outputPath?: string;
+  readonly inPlace?: boolean;
+}): { readonly paths: string[]; readonly truncated: boolean } {
+  if (options.globs.length === 0) return { paths: [], truncated: false };
+  const absTarget = resolve(options.targetPath);
+  const absOutput = resolveProtectOutputPath(
+    absTarget,
+    options.outputPath,
+    options.inPlace === true,
+  );
+  const base = dirname(absOutput);
+  const expanded = expandSiblingGlobsWithStatus(options.root, options.globs);
+  const paths = expanded.paths
+    .filter((abs) => abs !== absOutput && abs !== absTarget)
+    .map((abs) => relative(base, abs).split(sep).join("/"))
+    .filter((rel) => rel.length > 0 && rel !== ".");
+  return { paths, truncated: expanded.truncated };
+}
+
+/** Backwards-compatible wrapper that drops the truncation status. */
+export function resolveSelfSealSiblingPaths(options: {
+  readonly root: string;
+  readonly globs: readonly string[];
+  readonly targetPath: string;
+  readonly outputPath?: string;
+  readonly inPlace?: boolean;
+}): string[] {
+  return resolveSelfSealSiblingPathsWithStatus(options).paths;
 }
 
 /**

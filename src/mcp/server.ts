@@ -7,7 +7,11 @@ import { detectArtifactFormat } from "../core/detector.js";
 import { registerBlaOutput } from "../core/output-registry.js";
 import type { ArtifactFormat, ProtectionIntensity } from "../core/types.js";
 import { auditTarget } from "../engine/auditor.js";
-import { protectTarget, resolveProtectOutputPath } from "../engine/protector.js";
+import {
+  protectTarget,
+  resolveProtectOutputPath,
+  resolveSelfSealSiblingPathsWithStatus,
+} from "../engine/protector.js";
 import { verifyTarget, type VerifyTargetOptions } from "../engine/verifier.js";
 import { defendTarget } from "../engine/defender.js";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -764,6 +768,13 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description:
             "Opt-in sidecar/entry entanglement for JS/Python/ASAR + WASM/Bun/.pyc/GGUF/Safetensors notes (issue #40). When true, harden/protect binds sibling sidecar bytes into the entry via a strip⇒fail preamble (CommonJS require or ESM createRequire + import.meta.url) — removing or altering a sidecar fail-closes the entry body. ESM static import/export-from bindings still evaluate before that hook (defenseScore gap esm-import-hoist-before-hooks). OFF by default.",
+        },
+        self_seal_sibling_globs: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: MAX_STRING_ARRAY_ITEMS,
+          description:
+            "Cwd-relative glob patterns expanded into self-seal sibling paths relative to the output directory (same as CLI --self-seal-sibling-glob). Requires self_seal:true. Only supported on bla_protect.",
         },
         wasm_preserve_exports: {
           type: "array",
@@ -2065,7 +2076,18 @@ function runProtect(
   onOutput?: (path: string) => void,
 ): unknown {
   const wasmPreserveExports = stringListArg(args.wasm_preserve_exports);
-  return handlers.protectTarget({
+  const siblingGlobs = stringListArg(args.self_seal_sibling_globs);
+  const siblingGlobStatus =
+    siblingGlobs !== undefined && args.self_seal === true
+      ? resolveSelfSealSiblingPathsWithStatus({
+          root: process.cwd(),
+          globs: siblingGlobs,
+          targetPath: args.input_path as string,
+          ...(typeof args.output_path === "string" ? { outputPath: args.output_path } : {}),
+          ...(args.in_place === true ? { inPlace: true } : {}),
+        })
+      : undefined;
+  const report = handlers.protectTarget({
     inputPath: args.input_path as string,
     ...(typeof args.output_path === "string" ? { outputPath: args.output_path } : {}),
     ...(args.in_place === true ? { inPlace: true } : {}),
@@ -2077,6 +2099,9 @@ function runProtect(
     weaveDecoys: Boolean(args.weave_decoys),
     selfSeal: Boolean(args.self_seal),
     selfSealAllowInspector: args.self_seal_allow_inspector === true,
+    ...(siblingGlobStatus !== undefined && siblingGlobStatus.paths.length > 0
+      ? { selfSealSiblingPaths: siblingGlobStatus.paths }
+      : {}),
     sidecarEntangle: Boolean(args.sidecar_entangle),
     ...(args.sqlite_eval_trap === true ? { sqliteEvalTrap: true } : {}),
     ...(typeof args.honey_source_maps === "boolean"
@@ -2106,10 +2131,18 @@ function runProtect(
     ...(args.allow_wasm_seal_xor_known_plaintext === true
       ? { allowWasmSealXorKnownPlaintext: true }
       : {}),
-    ...(args.allow_release_hygiene_leak === true
-      ? { allowReleaseHygieneLeak: true }
-      : {}),
+        ...(args.allow_release_hygiene_leak === true ? { allowReleaseHygieneLeak: true } : {}),
   }, onOutput);
+  if (siblingGlobStatus?.truncated === true) {
+    return {
+      ...report,
+      protectionWarnings: [
+        ...(report.protectionWarnings ?? []),
+        "self-seal sibling glob expansion stopped at its walk limit; some requested siblings are not integrity-bound.",
+      ],
+    };
+  }
+  return report;
 }
 
 function verifyHonestyOptions(args: Record<string, unknown>): VerifyTargetOptions {
@@ -2451,6 +2484,25 @@ export function validateMcpToolCall(
           }
         }
       }
+    }
+  }
+
+  if (tool.name === "bla_protect" && rawArgs.self_seal_sibling_globs !== undefined) {
+    const globs = rawArgs.self_seal_sibling_globs;
+    if (Array.isArray(globs) && globs.length === 0) {
+      return {
+        ok: false,
+        code: -32602,
+        message:
+          "Invalid params for 'bla_protect': argument 'self_seal_sibling_globs' must hold at least one pattern",
+      };
+    }
+    if (rawArgs.self_seal !== true) {
+      return {
+        ok: false,
+        code: -32602,
+        message: "Invalid params for 'bla_protect': self_seal_sibling_globs requires self_seal: true",
+      };
     }
   }
 
