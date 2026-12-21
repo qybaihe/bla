@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync,
-  openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync,
   type Stats,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -265,7 +265,30 @@ function readConfigFile(path: string, expected = configFileStats(path)): BlaProj
     if (stats.size > MAX_CONFIG_BYTES) {
       throw new Error(`file is ${stats.size} bytes (limit ${MAX_CONFIG_BYTES})`);
     }
-    return validateBlaConfigShape(JSON.parse(readFileSync(fd, "utf8")), path);
+    // Read exactly the size the descriptor reported, not to EOF: `readFileSync`
+    // reads to EOF, so a config that grows between the fstat cap check and the
+    // read was read in full anyway. Re-fstat after the read and require the
+    // descriptor to still be the file the pre-open `lstat` and this `fstat`
+    // checked (mirroring the pinned-key and manifest readers), so a config
+    // swapped or resized in that window is refused instead of parsed.
+    const buffer = Buffer.allocUnsafe(stats.size);
+    let length = 0;
+    while (length < stats.size) {
+      const chunk = readSync(fd, buffer, length, stats.size - length, length);
+      if (chunk <= 0) break;
+      length += chunk;
+    }
+    const after = fstatSync(fd);
+    if (
+      length !== stats.size ||
+      after.size !== stats.size ||
+      after.mtimeMs !== stats.mtimeMs ||
+      after.ctimeMs !== stats.ctimeMs ||
+      !isSameConfigFile(expected, after)
+    ) {
+      throw new Error(`BLA config changed while it was being read: ${path}`);
+    }
+    return validateBlaConfigShape(JSON.parse(buffer.subarray(0, length).toString("utf8")), path);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.startsWith("Invalid BLA config")) throw err;
