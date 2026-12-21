@@ -165,7 +165,14 @@ function findApplicableCoverage(
                 typeof c.expectedSha256 === "string" &&
                 c.expectedSha256.toLowerCase() === targetSha,
             );
-          if (dir === startDir || pinsPath || pinsSha) {
+          // A matrix is usable proof for this target only when it pins the target
+          // (by path, by SHA, or a #site entry) at any depth. The one exception
+          // is an empty same-directory matrix: it pins nothing at all, and
+          // verifyBoundSidecarsOffline reports that as an explicit failure
+          // instead of silently falling back to the preamble. A matrix that
+          // pins only other files must not replace the target's own check.
+          const pinsAnything = Object.keys(expected).length > 0;
+          if (pinsPath || pinsSha || (dir === startDir && !pinsAnything)) {
             return { dir, expectedSha256: expected };
           }
         }

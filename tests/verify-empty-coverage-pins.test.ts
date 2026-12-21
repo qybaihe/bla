@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { protectTarget } from "../src/engine/protector.js";
 import { verifyTarget } from "../src/engine/verifier.js";
 
 const tempDirs: string[] = [];
@@ -29,6 +30,77 @@ describe("verify sidecar proof from an integrity-coverage matrix", () => {
 
     const report = verifyTarget(target, undefined, { autoDetectBindings: true });
 
+    const check = report.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
+    expect(check?.passed).toBe(false);
+    expect(report.overallPassed).toBe(false);
+  });
+
+  it("does not pass sidecar verification from a matrix that pins only another file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-other-pins-"));
+    tempDirs.push(dir);
+    const target = join(dir, "license.cjs");
+    const sibling = join(dir, "other.cjs");
+    const siblingSource = "module.exports = { other: 1 };\n";
+    writeFileSync(target, 'module.exports = { check: (key) => key === "ENT-2026-SECRET-AB12CD34" };\n', "utf8");
+    writeFileSync(sibling, siblingSource, "utf8");
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "other.cjs": createHash("sha256").update(siblingSource).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    const report = verifyTarget(target, undefined, { autoDetectBindings: true });
+
+    const failedCheck = report.checks.find(
+      (c) => c.id === "sidecar-sibling-digest-integrity" && !c.passed,
+    );
+    const gap = report.defenseScoreGaps?.some((g) => g.id === "sidecar-entangle-not-enabled");
+    expect(failedCheck !== undefined || gap === true).toBe(true);
+
+    const explicit = verifyTarget(target, undefined, { sidecarEntangleEnabled: true });
+    const explicitCheck = explicit.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
+    expect(explicitCheck?.passed).toBe(false);
+    expect(explicit.overallPassed).toBe(false);
+  });
+
+  it("does not use a sibling-only matrix instead of the target's own preamble", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-other-pins-preamble-"));
+    tempDirs.push(dir);
+    const target = join(dir, "license.cjs");
+    const sibling = join(dir, "other.cjs");
+    const siblingSource = "module.exports = { other: 1 };\n";
+    const original = join(dir, "license.original.cjs");
+    writeFileSync(original, 'module.exports = { check: (key) => key === "ENT-2026-SECRET-AB12CD34" };\n', "utf8");
+    writeFileSync(sibling, siblingSource, "utf8");
+
+    const protectedRes = protectTarget({
+      inputPath: original,
+      outputPath: target,
+      intensity: "balanced",
+      seed: "verify-other-pins-preamble",
+      honeySourceMaps: false,
+      sidecarEntangle: true,
+      sidecarEntanglePaths: ["other.cjs"],
+    });
+    expect(protectedRes.sidecarEntangle).toBe(true);
+    // Alter the bound sibling and write a matrix pinning the altered bytes, so
+    // the matrix alone would pass. The target's own preamble still expects the
+    // original sibling digest and must be checked instead of the matrix.
+    const alteredSibling = "module.exports = { other: 2 };\n";
+    writeFileSync(sibling, alteredSibling, "utf8");
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "other.cjs": createHash("sha256").update(alteredSibling).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    const report = verifyTarget(target, undefined, { autoDetectBindings: true });
     const check = report.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
     expect(check?.passed).toBe(false);
     expect(report.overallPassed).toBe(false);
