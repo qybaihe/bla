@@ -96,7 +96,9 @@ import {
   generateSidecarWasmLoaderSnippet,
   prependWasmSidecarLoaderHook,
   selectNodeWasmJsLoader,
+  selectBrowserWasmJsLoader,
   detectWasmJsLoaderCarrier,
+  detectBrowserWasmLoaderCarrier,
   isNodeWasmJsLoaderFilename,
   computeWasmSidecarCodeIdentity,
   WASM_SIDECAR_LOADER_MARKER,
@@ -132,6 +134,7 @@ import {
   SQLITE_SIDECAR_LOADER_MARKER,
   verifyAsarSidecarArchiveNote,
 } from "../shields/runtime/sidecar-entangle.js";
+import { generateSidecarWasmBrowserLoaderSnippet } from "../shields/runtime/wasm-browser-sidecar-loader.js";
 import { packAsarBuffer, unpackAsarBuffer } from "../shields/formats/asar.js";
 import { inspectWasmBinary, isAbiMandatedWasmExport } from "../shields/formats/wasm.js";
 import { detectJsCarrierForSource } from "../shields/javascript/ast-shield.js";
@@ -3412,12 +3415,24 @@ function hardenProjectCore(
           basename(wasmAbs),
           loaderCandidates,
         );
-        const found = selectedName
+        const nodeFound = selectedName
           ? loaderCandidates.find((c) => c.name === selectedName)
           : undefined;
+        const browserSelectedName = nodeFound
+          ? null
+          : selectBrowserWasmJsLoader(basename(wasmAbs), loaderCandidates);
+        const browserFound = browserSelectedName
+          ? loaderCandidates.find((c) => c.name === browserSelectedName)
+          : undefined;
+        const found = nodeFound ?? browserFound;
         if (found) {
-          const carrier = detectWasmJsLoaderCarrier(found.name, found.source);
-          if (!carrier) {
+          const nodeCarrier = nodeFound
+            ? detectWasmJsLoaderCarrier(found.name, found.source)
+            : null;
+          const browserCarrier = !nodeFound
+            ? detectBrowserWasmLoaderCarrier(found.name, found.source)
+            : null;
+          if ((nodeFound && !nodeCarrier) || (!nodeFound && !browserCarrier)) {
             if (!jsEntry && !pyEntry) wasmPlantTargets.push(wasmSum);
             continue;
           }
@@ -3441,15 +3456,21 @@ function hardenProjectCore(
           );
           const existing = readFileSync(found.absPath, "utf8");
           const already = existing.includes(WASM_SIDECAR_LOADER_MARKER);
-          const inject = already
-            ? null
-            : generateSidecarWasmLoaderSnippet({
-                codeIdentityHex: identity,
-                carrier,
-                ...(wasmExportsForHook.length > 0
-                  ? { protectedExportNames: wasmExportsForHook }
-                  : {}),
-              });
+          let inject: { preamble: string } | null = null;
+          if (!already && nodeFound && nodeCarrier) {
+            inject = generateSidecarWasmLoaderSnippet({
+              codeIdentityHex: identity,
+              carrier: nodeCarrier,
+              ...(wasmExportsForHook.length > 0
+                ? { protectedExportNames: wasmExportsForHook }
+                : {}),
+            });
+          } else if (!already && !nodeFound && browserCarrier) {
+            inject = generateSidecarWasmBrowserLoaderSnippet({
+              codeIdentityHex: identity,
+              carrier: browserCarrier,
+            });
+          }
           const next = inject
             ? prependWasmSidecarLoaderHook(existing, inject.preamble)
             : existing;

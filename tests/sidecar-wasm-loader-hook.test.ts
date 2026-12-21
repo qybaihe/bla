@@ -509,7 +509,7 @@ WebAssembly.instantiate(fs.readFileSync("./other.wasm"));
     }
   });
 
-  it("protectTarget does not rewrite a browser fetch loader or record the vector", () => {
+  it("protectTarget auto-wires a same-directory browser fetch loader and records the vector", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-wasm-loader-browser-"));
     try {
       const entry = join(dir, "core.wasm");
@@ -529,9 +529,22 @@ WebAssembly.instantiate(fs.readFileSync("./other.wasm"));
         inPlace: true,
       });
       expect(res.sidecarEntangle).toBe(true);
-      expect(res.wasmSidecarLoaderHookApplied).toBeUndefined();
-      expect(res.counteredReaVectors).not.toContain("wasm-sidecar-entangle");
-      expect(readFileSync(join(dir, "loader.js"), "utf8")).toBe(browser);
+      expect(res.wasmSidecarLoaderHookApplied).toBe(true);
+      expect(res.counteredReaVectors).toContain("wasm-sidecar-entangle");
+
+      const hooked = readFileSync(join(dir, "loader.js"), "utf8");
+      expect(hooked).toContain(WASM_SIDECAR_LOADER_MARKER);
+      expect(hooked).toContain("crypto.subtle");
+      expect(hooked).not.toMatch(/node:crypto|require\("node:fs"\)/);
+      expect(inspectWasmBinary(readFileSync(entry)).customSectionNames).toContain(
+        WASM_SIDECAR_SECTION_NAME,
+      );
+
+      const verification = verifyTarget(entry, undefined, {
+        sidecarEntangleEnabled: true,
+      });
+      const gapIds = (verification.defenseScoreGaps ?? []).map((g) => g.id);
+      expect(gapIds).not.toContain("wasm-sidecar-host-verify-only");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

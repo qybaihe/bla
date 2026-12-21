@@ -21,11 +21,21 @@
  * real-world surface; code that must verify via the sync `Module` constructor
  * should keep using the Node hook on the server side.
  *
- * Host-opt-in, OFF by default. Like the Node hook before it was auto-wired,
- * this is shipped as a snippet the host prepends into the browser loader that
- * instantiates the module; it is NOT auto-wired by `protectTarget` /
- * `hardenProject`, so it does NOT clear the `wasm-sidecar-host-verify-only`
- * defenseScore gap. Export surface and function bodies of the protected module
+ * Opt-in through `sidecarEntangle`, like the Node hook. `protectTarget` /
+ * `hardenProject` auto-wire it into a same-directory browser loader candidate
+ * (`selectBrowserWasmJsLoader` / `discoverBrowserWasmJsLoader` in
+ * `./sidecar-entangle.ts`): a `.js` / `.mjs` file that fetches the named
+ * `.wasm` and calls an async WebAssembly API, with no Node-only APIs and no
+ * static imports. Only then is the hook written and the
+ * `wasm-sidecar-host-verify-only` defenseScore gap cleared.
+ *
+ * Limitations (honest): `.js` loaders without static ESM syntax are treated as
+ * classic scripts (sidecars resolve from `document.currentScript` /
+ * `document.baseURI` / `location.href`); a module loaded by `type="module"`
+ * without imports in a subdirectory should use `.mjs` or a `baseUrl` host
+ * option. The hook fails closed without WebCrypto (secure context). Sync
+ * `new WebAssembly.Module(bytes)` and static `import ... from "./x.wasm"`
+ * remain uncovered. Export surface and function bodies of the protected module
  * are never rewritten.
  *
  * DEFENSIVE ONLY. Opt-in. No crack / RE advice.

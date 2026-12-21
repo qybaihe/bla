@@ -121,7 +121,9 @@ import {
   entangleWasmEntryWithSidecars,
   entangleWasmLoaderWithSidecars,
   discoverNodeWasmJsLoader,
+  discoverBrowserWasmJsLoader,
   detectWasmJsLoaderCarrier,
+  detectBrowserWasmLoaderCarrier,
   WASM_SIDECAR_LOADER_MARKER,
   entanglePycLoaderWithSidecars,
   discoverPythonPycLoader,
@@ -144,6 +146,7 @@ import {
   relativeSqlitePathFromLoader,
   SQLITE_SIDECAR_LOADER_MARKER,
 } from "../shields/runtime/sidecar-entangle.js";
+import { entangleWasmBrowserLoaderWithSidecars } from "../shields/runtime/wasm-browser-sidecar-loader.js";
 import { MAX_SIDECAR_ENTRY_BYTES } from "./verify-sidecar.js";
 
 /**
@@ -334,6 +337,7 @@ function applySidecarWasmLoaderAutoWire(options: {
   if (options.sourceDir !== options.outputDir) search.push(options.sourceDir);
   const names = [...new Set(options.wasmBasenames.filter((n) => /\.wasm$/i.test(n)))];
   let found: ReturnType<typeof discoverNodeWasmJsLoader> = null;
+  let browserLoader = false;
   for (const wasmBasename of names) {
     found = discoverNodeWasmJsLoader({
       wasmBasename,
@@ -341,9 +345,39 @@ function applySidecarWasmLoaderAutoWire(options: {
     });
     if (found) break;
   }
+  if (!found) {
+    for (const wasmBasename of names) {
+      found = discoverBrowserWasmJsLoader({
+        wasmBasename,
+        searchDirectories: search,
+      });
+      if (found) {
+        browserLoader = true;
+        break;
+      }
+    }
+  }
   if (!found) return { applied: false };
-  const carrier = detectWasmJsLoaderCarrier(found.name, found.source);
-  if (!carrier) return { applied: false };
+  let entangledCode: string;
+  if (browserLoader) {
+    const carrier = detectBrowserWasmLoaderCarrier(found.name, found.source);
+    if (!carrier) return { applied: false };
+    entangledCode = entangleWasmBrowserLoaderWithSidecars({
+      loaderSource: found.source,
+      wasmBytes: options.wasmBytes,
+      carrier,
+      softFold: options.softFold === true,
+    }).code;
+  } else {
+    const carrier = detectWasmJsLoaderCarrier(found.name, found.source);
+    if (!carrier) return { applied: false };
+    entangledCode = entangleWasmLoaderWithSidecars({
+      loaderSource: found.source,
+      wasmBytes: options.wasmBytes,
+      carrier,
+      softFold: options.softFold === true,
+    }).code;
+  }
   let destPath = found.absPath;
   const foundDir = dirname(found.absPath);
   if (foundDir !== options.outputDir && options.sourceDir !== options.outputDir) {
@@ -353,18 +387,12 @@ function applySidecarWasmLoaderAutoWire(options: {
       return { applied: false };
     }
   }
-  const entangled = entangleWasmLoaderWithSidecars({
-    loaderSource: found.source,
-    wasmBytes: options.wasmBytes,
-    carrier,
-    softFold: options.softFold === true,
-  });
-  if (entangled.code === found.source && destPath === found.absPath) {
+  if (entangledCode === found.source && destPath === found.absPath) {
     return found.source.includes(WASM_SIDECAR_LOADER_MARKER)
       ? { applied: true, destPath }
       : { applied: false };
   }
-  writeFileAtomicSync(destPath, entangled.code, "utf8");
+  writeFileAtomicSync(destPath, entangledCode, "utf8");
   return { applied: true, destPath };
 }
 
@@ -1563,8 +1591,8 @@ function protectTargetInner(
       finalWasm = entangled.buffer;
       if (entangled.applied) sidecarEntangleApplied = true;
       // Only record the load-time vector when the section was planted AND
-      // a Node CJS/ESM loader was actually auto-wired (honesty: do not claim
-      // strip⇒fail if the hook never shipped).
+      // a same-directory Node or browser loader was actually auto-wired
+      // (honesty: do not claim strip⇒fail if the hook never shipped).
       if (entangled.applied && wasmSidecarLoaderHookApplied) {
         counteredVectors.add("wasm-sidecar-entangle");
       } else {

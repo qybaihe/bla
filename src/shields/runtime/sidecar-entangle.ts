@@ -1966,6 +1966,136 @@ export function isWasmSidecarLoaderHookWired(options: {
   );
 }
 
+/** Browser WASM loader extensions (classic script and ES module). */
+const BROWSER_WASM_JS_LOADER_EXTENSIONS = [".js", ".mjs"] as const;
+
+/**
+ * Node-only APIs a browser loader cannot use. `import.meta.url` is fine;
+ * `import.meta.dirname` / `filename` and node builtins are not.
+ */
+const NODE_ONLY_BROWSER_LOADER_RE =
+  /\brequire\s*\(|\bmodule\s*\.\s*exports\b|\b__dirname\b|\b__filename\b|\bprocess\s*\.\s*(?:env|argv|cwd|exit|platform|versions|stdout|stderr|stdin|on|nextTick|binding)\b|["'`]node:[a-z_/]+["'`]|["'`](?:fs|path|os|crypto|child_process|http|https|net|url|util|stream|worker_threads|electron)["'`]|\bimport\s*\.\s*meta\s*\.\s*(?:dirname|filename)\b/;
+
+const BROWSER_FETCH_LOADER_RE = /\bfetch\s*\(/;
+
+/** Skip tests, typings, and minified bundles for browser loaders too. */
+export function isBrowserWasmJsLoaderFilename(filename: string): boolean {
+  const base = basename(filename);
+  const lower = base.toLowerCase();
+  if (UNSAFE_WASM_LOADER_NAME.test(base) || lower.endsWith(".min.js") || lower.endsWith(".min.mjs")) {
+    return false;
+  }
+  return BROWSER_WASM_JS_LOADER_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+export type BrowserWasmJsLoaderCarrier = "module" | "script";
+
+/**
+ * Infer the browser carrier for a candidate loader, or `null` when the file
+ * cannot be rewritten safely. A `.mjs` file, or one with static ESM import /
+ * export-from syntax, is a module; static imports are refused because they
+ * evaluate before the prepended hook. Import-less `.js` loaders are treated as
+ * classic scripts (the browser snippet then resolves sidecars from the page).
+ */
+export function detectBrowserWasmLoaderCarrier(
+  filename: string,
+  source: string,
+): BrowserWasmJsLoaderCarrier | null {
+  if (!isBrowserWasmJsLoaderFilename(filename)) return null;
+  const lower = basename(filename).toLowerCase();
+  try {
+    const program = parseNodeRuntimeJavaScript(source);
+    const specs = listStaticEsmModuleSpecifiers(source);
+    if (lower.endsWith(".mjs") || program.sourceType === "module") {
+      if (program.body.some((statement) => statement.type === "ReturnStatement")) return null;
+      return specs !== null && specs.length === 0 ? "module" : null;
+    }
+    return "script";
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Conservative browser auto-wire predicate: a `.js` / `.mjs` file that loads
+ * the named `.wasm` with `fetch` and an async WebAssembly API, has no Node-only
+ * APIs, and is not already entangled. Sync-only `new WebAssembly.Module`
+ * loaders are refused because the browser hook cannot cover them.
+ */
+export function isSafeBrowserWasmJsLoader(options: {
+  readonly source: string;
+  readonly filename: string;
+  readonly wasmBasename: string;
+}): boolean {
+  if (!isBrowserWasmJsLoaderFilename(options.filename)) return false;
+  if (options.source.length > MAX_WASM_LOADER_AUTOWIRE_CHARS) return false;
+  if (ALREADY_ENTANGLED_JS_RE.test(options.source)) return false;
+  if (options.source.includes(WASM_SIDECAR_LOADER_MARKER)) return false;
+  if (detectBrowserWasmLoaderCarrier(options.filename, options.source) === null) return false;
+  if (!WASM_INSTANTIATE_API_RE.test(options.source)) return false;
+  if (!BROWSER_FETCH_LOADER_RE.test(options.source)) return false;
+  if (NODE_ONLY_BROWSER_LOADER_RE.test(options.source)) return false;
+  return sourceMentionsWasmBasename(options.source, options.wasmBasename);
+}
+
+export interface BrowserWasmJsLoaderCandidate {
+  readonly name: string;
+  readonly source: string;
+}
+
+/**
+ * Pick a single same-directory browser loader with the Node ranking rules, or
+ * `null` when none qualify, several tie, or only an app-shaped name does.
+ */
+export function selectBrowserWasmJsLoader(
+  wasmBasename: string,
+  candidates: readonly BrowserWasmJsLoaderCandidate[],
+): string | null {
+  const qualifying = candidates.filter((c) =>
+    isSafeBrowserWasmJsLoader({
+      source: c.source,
+      filename: c.name,
+      wasmBasename,
+    }),
+  );
+  if (qualifying.length === 0) return null;
+  const scored = qualifying.map((c) => ({
+    c,
+    score: wasmLoaderPreference(c.name, wasmBasename),
+    ext: wasmLoaderExtRank(c.name),
+  }));
+  scored.sort(
+    (a, b) =>
+      a.score - b.score || a.ext - b.ext || a.c.name.localeCompare(b.c.name),
+  );
+  const best = scored[0]!;
+  if (best.score >= 3) return null;
+  const ties = scored.filter((s) => s.score === best.score && s.ext === best.ext);
+  if (ties.length > 1) return null;
+  return best.c.name;
+}
+
+/** Same-directory browser loader discovery, mirroring discoverNodeWasmJsLoader. */
+export function discoverBrowserWasmJsLoader(options: {
+  readonly wasmBasename: string;
+  readonly searchDirectories: readonly string[];
+}): DiscoveredNodeWasmJsLoader | null {
+  const seen = new Set<string>();
+  for (const directory of options.searchDirectories) {
+    if (typeof directory !== "string" || directory.length === 0) continue;
+    if (seen.has(directory)) continue;
+    seen.add(directory);
+    const candidates = listSameDirNodeWasmJsLoaderCandidates(directory).filter((c) =>
+      isBrowserWasmJsLoaderFilename(c.name),
+    );
+    const selected = selectBrowserWasmJsLoader(options.wasmBasename, candidates);
+    if (!selected) continue;
+    const hit = candidates.find((c) => c.name === selected || c.absPath === selected);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 
 /** Sibling companion note next to a Bun standalone / native EOF-preserved binary. */
 export const BUN_SIDECAR_COMPANION_SUFFIX = ".bla-sidecar.v1.json" as const;
