@@ -41,6 +41,7 @@
  * DEFENSIVE ONLY. Opt-in. No crack / RE advice.
  */
 import {
+  MAX_SIDECAR_RUNTIME_READ_BYTES,
   SIDECAR_ENTANGLE_SCHEMA,
   WASM_SIDECAR_LOADER_MARKER,
   WASM_SIDECAR_SECTION_NAME,
@@ -74,6 +75,12 @@ export interface SidecarWasmBrowserLoaderInjectOptions {
    * `document.currentScript` / `document.baseURI` / `location.href` (script).
    */
   readonly baseUrl?: string;
+  /**
+   * Ceiling on a single runtime sidecar/wasm read. Defaults to
+   * `MAX_SIDECAR_RUNTIME_READ_BYTES`; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarWasmBrowserLoaderInjectResult {
@@ -122,6 +129,11 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   assertJsBindingName(bindingName);
   const isModule = (options.carrier ?? "module") === "module";
   const softFold = options.softFold === true;
+  const maxReadBytes = options.maxReadBytes ?? MAX_SIDECAR_RUNTIME_READ_BYTES;
+  if (!Number.isFinite(maxReadBytes) || maxReadBytes <= 0) {
+    throw new Error("maxReadBytes must be a positive number");
+  }
+  const readCeiling = Math.floor(maxReadBytes);
   const idsLiteral = JSON.stringify(list);
   const sectionLiteral = JSON.stringify(WASM_SIDECAR_SECTION_NAME);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
@@ -237,12 +249,19 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`  }`);
   lines.push(`  function __sha256(u8) { return crypto.subtle.digest("SHA-256", u8).then(function(d){ return __hex(d); }); }`);
   lines.push(`  function __identity(bytes) { return __sha256(__strip(bytes)); }`);
+  lines.push(`  var __maxRead = ${readCeiling};`);
+  lines.push(`  function __overCeiling(r, len) {`);
+  lines.push(`    if (len > __maxRead) return true;`);
+  lines.push(`    try { var cl = r && r.headers && typeof r.headers.get === "function" ? r.headers.get("content-length") : null; if (cl !== null && cl !== undefined && Number(cl) > __maxRead) return true; } catch (_eCl) {}`);
+  lines.push(`    return false;`);
+  lines.push(`  }`);
   lines.push(`  function __readSidecar(label, base) {`);
   lines.push(`    var url;`);
   lines.push(`    try { url = new URL(label, base); } catch (_eUrl) { return Promise.resolve(__te.encode("missing:" + String(label))); }`);
   lines.push(`    return fetch(url.href).then(function(r){`);
   lines.push(`      if (!r || !r.ok) return __te.encode("missing:" + String(label));`);
-  lines.push(`      return r.arrayBuffer().then(function(ab){ return new Uint8Array(ab); });`);
+  lines.push(`      if (__overCeiling(r, 0)) return __te.encode("missing:" + String(label));`);
+  lines.push(`      return r.arrayBuffer().then(function(ab){ if (__overCeiling(r, ab.byteLength)) return __te.encode("missing:" + String(label)); return new Uint8Array(ab); });`);
   lines.push(`    }).catch(function(){ return __te.encode("missing:" + String(label)); });`);
   lines.push(`  }`);
   lines.push(`  function __verify(bytes) {`);
@@ -277,6 +296,7 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`  function __enforce(src) {`);
   lines.push(`    var bytes = __asU8(src);`);
   lines.push(`    if (!bytes) return Promise.resolve();`);
+  lines.push(`    if (bytes.length > __maxRead) { ${bindingName} = { ok: false, reason: "integrity binding mismatch" }; return Promise.reject(new Error("integrity binding mismatch")); }`);
   lines.push(`    return __identity(bytes).then(function(id){`);
   lines.push(`      if (!__idSet[id]) {`);
   lines.push(`        if (__readNote(bytes) !== null) {`);
@@ -310,7 +330,8 @@ export function generateSidecarWasmBrowserLoaderSnippet(
   lines.push(`  function __checkedResponse(source) {`);
   lines.push(`    return Promise.resolve(source).then(function(response) {`);
   lines.push(`      if (typeof Response !== "function" || !(response instanceof Response) || !response.ok || response.bodyUsed) return response;`);
-  lines.push(`      return response.clone().arrayBuffer().then(function(buf){ return __enforce(buf).then(function(){ return response; }); });`);
+  lines.push(`      if (__overCeiling(response, 0)) throw new Error("integrity binding mismatch");`);
+  lines.push(`      return response.clone().arrayBuffer().then(function(buf){ if (buf.byteLength > __maxRead) throw new Error("integrity binding mismatch"); return __enforce(buf).then(function(){ return response; }); });`);
   lines.push(`    });`);
   lines.push(`  }`);
   lines.push(`  if (typeof WebAssembly.instantiateStreaming === "function") {`);

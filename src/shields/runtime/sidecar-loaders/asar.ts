@@ -13,6 +13,7 @@ import {
   readNodePackageType,
 } from "../../javascript/node-runtime-carrier.js";
 import {
+  MAX_SIDECAR_RUNTIME_READ_BYTES,
   SIDECAR_ENTANGLE_SCHEMA,
   assertJsBindingName,
   collectSidecarVerifyParts,
@@ -438,6 +439,12 @@ export interface SidecarAsarMainJsInjectOptions {
   readonly expectedHex: string;
   readonly softFold?: boolean;
   readonly bindingName?: string;
+  /**
+   * Ceiling on a single runtime sidecar read. Defaults to
+   * `MAX_SIDECAR_RUNTIME_READ_BYTES`; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarAsarMainJsInjectResult {
@@ -484,6 +491,11 @@ export function generateSidecarAsarMainJsPreamble(
   const entryLiteral = JSON.stringify(options.entryPath);
   const seedLiteral = JSON.stringify(seedTag);
   const isEsm = (options.carrier ?? (/\.mjs$/i.test(mainRelativePath) ? "module" : "commonjs")) === "module";
+  const maxReadBytes = options.maxReadBytes ?? MAX_SIDECAR_RUNTIME_READ_BYTES;
+  if (!Number.isFinite(maxReadBytes) || maxReadBytes <= 0) {
+    throw new Error("maxReadBytes must be a positive number");
+  }
+  const readCeiling = Math.floor(maxReadBytes);
   const reqAlias = `_resolveAsarRequire_${expectedHex.slice(0, 8)}`;
 
   const lines: string[] = [];
@@ -514,7 +526,7 @@ export function generateSidecarAsarMainJsPreamble(
   lines.push(`      h.update(sp);`);
   lines.push(`      h.update(String.fromCharCode(0));`);
   lines.push(
-    `      try { h.update(_fs.readFileSync(spAbs)); } catch (_e1) { h.update("missing:" + String(sp)); }`,
+    `      try { var _st = _fs.statSync(spAbs); if (_st.size > ${readCeiling}) throw new Error("sidecar too large"); h.update(_fs.readFileSync(spAbs)); } catch (_e1) { h.update("missing:" + String(sp)); }`,
   );
   lines.push(`      h.update(String.fromCharCode(0));`);
   lines.push(`    }`);
