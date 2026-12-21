@@ -12,11 +12,15 @@ import { generateAndroidR8Counter } from "../shields/formats/android-r8.js";
 import { protectApplePlistBuffer } from "../shields/formats/apple-plist.js";
 import { packAsarBuffer } from "../shields/formats/asar.js";
 import { protectDotnetManagedBuffer } from "../shields/formats/dotnet-managed.js";
+import { protectUf2FirmwareBuffer } from "../shields/formats/firmware-uf2.js";
 import { protectErlangBeamBuffer } from "../shields/formats/erlang-beam.js";
 import { protectEvmBytecodeBuffer } from "../shields/formats/evm-bytecode.js";
 import { protectGpuPtxText } from "../shields/formats/gpu-ptx.js";
 import { protectJvmClassBuffer } from "../shields/formats/jvm-bytecode.js";
-import { protectAndroidDexBuffer } from "../shields/formats/mobile-game.js";
+import {
+  protectAndroidDexBuffer,
+  protectIl2cppMetadataBuffer,
+} from "../shields/formats/mobile-game.js";
 import {
   buildSafetensorsBuffer,
   protectGgufBuffer,
@@ -166,6 +170,8 @@ export interface DoctorDiagnosticReport {
     readonly gpuPtxShield: EngineHealthStatus;
     readonly applePlistShield: EngineHealthStatus;
     readonly dotnetManagedShield: EngineHealthStatus;
+    readonly uf2FirmwareShield: EngineHealthStatus;
+    readonly il2cppMetadataShield: EngineHealthStatus;
     readonly sqliteRuntime: EngineHealthStatus;
     readonly astParser: EngineHealthStatus;
     readonly asarPacker: EngineHealthStatus;
@@ -399,6 +405,30 @@ function minimalPcapProbe(): Buffer {
   buf.writeUInt32LE(65535, 16); // snaplen
   buf.writeUInt32LE(1, 20); // LINKTYPE_ETHERNET
   return buf;
+}
+
+/** Minimal one-block UF2 firmware image: valid magics, one payload byte. */
+function minimalUf2Probe(): Buffer {
+  const block = Buffer.alloc(512, 0);
+  block.writeUInt32LE(0x0a32_4655, 0); // UF2_MAGIC_START0
+  block.writeUInt32LE(0x9e5d_5157, 4); // UF2_MAGIC_START1
+  block.writeUInt32LE(0, 8); // flags: main flash
+  block.writeUInt32LE(0x1000_0000, 12); // target address
+  block.writeUInt32LE(1, 16); // payload size
+  block.writeUInt32LE(0, 20); // block number
+  block.writeUInt32LE(1, 24); // total blocks
+  block.writeUInt32LE(0xe48b_ff56, 28); // RP2040 family id
+  block[32] = 0x00;
+  block.writeUInt32LE(0x0ab1_6f30, 508); // UF2_MAGIC_END
+  return block;
+}
+
+/** Minimal Unity IL2CPP global-metadata.dat: magic + version, zeroed sections. */
+function minimalIl2cppMetadataProbe(): Buffer {
+  const header = Buffer.alloc(256, 0);
+  header.writeUInt32LE(0xfab1_1baf, 0); // IL2CPP metadata magic
+  header.writeUInt32LE(29, 4); // metadata version
+  return header;
 }
 
 /** Minimal PE32 managed assembly: one .text section with a CLR header + BSJB root. */
@@ -644,6 +674,28 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     dotnetManagedShield = "unavailable";
   }
 
+  let uf2FirmwareShield: EngineHealthStatus = "ready";
+  try {
+    const probe = minimalUf2Probe();
+    const res = protectUf2FirmwareBuffer(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || res.buffer.byteLength <= probe.byteLength || res.blocksInjected <= 0) {
+      uf2FirmwareShield = "unavailable";
+    }
+  } catch {
+    uf2FirmwareShield = "unavailable";
+  }
+
+  let il2cppMetadataShield: EngineHealthStatus = "ready";
+  try {
+    const probe = minimalIl2cppMetadataProbe();
+    const res = protectIl2cppMetadataBuffer(probe, { intensity: "stealth", seed: "doctor-probe" });
+    if (!res || res.buffer.byteLength <= probe.byteLength || res.decoyEntriesEmitted <= 0) {
+      il2cppMetadataShield = "unavailable";
+    }
+  } catch {
+    il2cppMetadataShield = "unavailable";
+  }
+
   let sqliteRuntime: EngineHealthStatus = "ready";
   if (typeof sqliteOverride === "boolean") {
     sqliteRuntime = sqliteOverride ? "ready" : "unavailable";
@@ -674,6 +726,8 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     gpuPtxShield,
     applePlistShield,
     dotnetManagedShield,
+    uf2FirmwareShield,
+    il2cppMetadataShield,
     sqliteRuntime,
     astParser: javascriptAstShield,
     asarPacker: electronAsarPacker,
