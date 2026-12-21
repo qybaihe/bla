@@ -62,9 +62,10 @@ export interface DefenseScoreHonestyInput {
    */
   readonly esmImportHoistBeforeHooks?: boolean;
   /**
-   * True when a same-directory Node CJS or ESM loader was auto-wired with
-   * `entangleWasmLoaderWithSidecars` (or the hook is already present next to
-   * the .wasm). Clears `wasm-sidecar-host-verify-only`.
+   * True when a same-directory Node CJS/ESM or browser fetch loader was
+   * auto-wired with `entangleWasmLoaderWithSidecars` /
+   * `entangleWasmBrowserLoaderWithSidecars` (or the hook is already present
+   * next to the .wasm). Clears `wasm-sidecar-host-verify-only`.
    */
   readonly wasmSidecarLoaderHookApplied?: boolean;
   /**
@@ -270,8 +271,9 @@ function collectGapsForFormat(
     }
   }
 
-  // Standalone WASM custom-section is host-verify only until a Node CJS/ESM
-  // loader hook is actually auto-wired (or already present) beside the module.
+  // Standalone WASM custom-section is host-verify only until a Node CJS/ESM or
+  // browser fetch loader hook is actually auto-wired (or already present)
+  // beside the module.
   if (
     input.detectedFormat === "wasm" &&
     input.sidecarEntangleEnabled === true &&
@@ -280,7 +282,7 @@ function collectGapsForFormat(
     gaps.push({
       id: "wasm-sidecar-host-verify-only",
       summary:
-        "sidecarEntangle planted a WASM bla.sidecar.v1 custom section verified by host verifyWasmSidecarCustomSection; WebAssembly.instantiate ignores custom sections unless a same-directory Node CJS or ESM (builtin-only imports) loader was auto-wired with the load-time hook (issue #40 / DESIGN).",
+        "sidecarEntangle planted a WASM bla.sidecar.v1 custom section verified by host verifyWasmSidecarCustomSection; WebAssembly.instantiate ignores custom sections unless a same-directory Node CJS/ESM (builtin-only imports) or browser fetch (no static imports) loader was auto-wired with the load-time hook (issue #40 / DESIGN).",
       scoreCap: 93,
     });
   }

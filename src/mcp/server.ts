@@ -2131,7 +2131,7 @@ function runProtect(
     ...(args.allow_wasm_seal_xor_known_plaintext === true
       ? { allowWasmSealXorKnownPlaintext: true }
       : {}),
-        ...(args.allow_release_hygiene_leak === true ? { allowReleaseHygieneLeak: true } : {}),
+    ...(args.allow_release_hygiene_leak === true ? { allowReleaseHygieneLeak: true } : {}),
   }, onOutput);
   if (siblingGlobStatus?.truncated === true) {
     return {
