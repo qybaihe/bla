@@ -218,6 +218,31 @@ function selfSealTransformOption(
 }
 
 
+/**
+ * Resolve a requested `sidecarEntanglePaths` entry against the output
+ * directory, refusing anything that resolves outside it (an absolute path
+ * elsewhere, a `../` escape, or another drive on Windows). An absolute path
+ * that lands inside the output directory is kept and re-labelled relative to
+ * it: the runtime preamble and the offline verifier resolve bound siblings
+ * relative to the artifact directory and refuse absolute or escaping labels,
+ * so binding the caller's raw string produced a digest `bla verify` rejected.
+ */
+function resolveContainedSidecarPath(
+  requested: string,
+  base: string,
+): { readonly label: string; readonly abs: string } | undefined {
+  if (typeof requested !== "string" || requested.length === 0 || requested.includes("\0")) {
+    return undefined;
+  }
+  const root = resolve(base);
+  const abs = resolve(root, requested);
+  const rel = relative(root, abs);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return undefined;
+  }
+  return { label: rel.split(sep).join("/"), abs };
+}
+
 function collectSidecarBindings(
   paths: readonly string[],
   base: string,
@@ -225,7 +250,12 @@ function collectSidecarBindings(
   const bindings: { pathLabel: string; bytes: Buffer }[] = [];
   const skipped: string[] = [];
   for (const rel of paths) {
-    const abs = isAbsolute(rel) ? rel : join(base, rel);
+    const contained = resolveContainedSidecarPath(rel, base);
+    if (!contained) {
+      skipped.push(rel);
+      continue;
+    }
+    const { label, abs } = contained;
     try {
       const state = lstatUnlinkedPath(abs);
       if (!state?.isFile()) {
@@ -239,12 +269,26 @@ function collectSidecarBindings(
         skipped.push(rel);
         continue;
       }
-      bindings.push({ pathLabel: rel, bytes: readFileSync(abs) });
+      bindings.push({ pathLabel: label, bytes: readFileSync(abs) });
     } catch {
       skipped.push(rel);
     }
   }
   return { bindings, skipped };
+}
+
+/** True when at least one requested sidecar path resolves to an existing file
+ * inside the output directory (what the binding will actually measure). */
+function hasBindableSidecarPath(paths: readonly string[] | undefined, base: string): boolean {
+  return (paths ?? []).some((rel) => {
+    const contained = resolveContainedSidecarPath(rel, base);
+    if (!contained) return false;
+    try {
+      return existsSync(contained.abs);
+    } catch {
+      return false;
+    }
+  });
 }
 
 function applySidecarEntangleToJs(
@@ -1501,7 +1545,12 @@ function protectTargetInner(
           sidecars.push({ pathLabel: rel, bytes: member });
           continue;
         }
-        const abs = isAbsolute(rel) ? rel : join(dirname(absOutput), rel);
+        const contained = resolveContainedSidecarPath(rel, dirname(absOutput));
+        if (!contained) {
+          sidecarEntangleSkipped.add(rel);
+          continue;
+        }
+        const { label, abs } = contained;
         try {
           const state = lstatUnlinkedPath(abs);
           if (!state?.isFile()) continue;
@@ -1509,7 +1558,7 @@ function protectTargetInner(
             sidecarEntangleSkipped.add(rel);
             continue;
           }
-          sidecars.push({ pathLabel: rel, bytes: readFileSync(abs) });
+          sidecars.push({ pathLabel: label, bytes: readFileSync(abs) });
         } catch {
           /* skip unreadable */
         }
@@ -1606,15 +1655,7 @@ function protectTargetInner(
     {
       const willPlantSection =
         options.sidecarEntangle === true &&
-        (options.sidecarEntanglePaths ?? []).some((rel) => {
-          if (typeof rel !== "string" || rel.length === 0) return false;
-          const abs = isAbsolute(rel) ? rel : join(dirname(absOutput), rel);
-          try {
-            return existsSync(abs);
-          } catch {
-            return false;
-          }
-        });
+        hasBindableSidecarPath(options.sidecarEntanglePaths, dirname(absOutput));
       if (willPlantSection) {
         const hook = applySidecarWasmLoaderAutoWire({
           wasmBytes: finalWasm,
@@ -1693,15 +1734,7 @@ function protectTargetInner(
     {
       const willPlantNote =
         options.sidecarEntangle === true &&
-        (options.sidecarEntanglePaths ?? []).some((rel) => {
-          if (typeof rel !== "string" || rel.length === 0) return false;
-          const abs = isAbsolute(rel) ? rel : join(dirname(absOutput), rel);
-          try {
-            return existsSync(abs);
-          } catch {
-            return false;
-          }
-        });
+        hasBindableSidecarPath(options.sidecarEntanglePaths, dirname(absOutput));
       if (willPlantNote) {
         const hook = applySidecarPycLoaderAutoWire({
           pycBytes: finalPyc,
