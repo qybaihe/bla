@@ -276,6 +276,8 @@ export function formatDoctorReport(doc: DoctorDiagnosticReport): string {
     `  • GPU PTX Kernel Tarpit Shield:                        ${formatEngineStatus(doc.engines.gpuPtxShield)}`,
     `  • Apple Property List Entitlement Shield:              ${formatEngineStatus(doc.engines.applePlistShield)}`,
     `  • .NET Managed Assembly Budget Shield:                 ${formatEngineStatus(doc.engines.dotnetManagedShield)}`,
+    `  • UF2 Firmware Container Shield:                       ${formatEngineStatus(doc.engines.uf2FirmwareShield)}`,
+    `  • Unity IL2CPP Metadata Shield:                        ${formatEngineStatus(doc.engines.il2cppMetadataShield)}`,
     `  • SQLite Honey-Table & Trap-Column Runtime:            ${formatEngineStatus(doc.engines.sqliteRuntime)}`,
     "",
     `${ANSI.bold}Detected Coding Agent Integrations:${ANSI.reset}`,

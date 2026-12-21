@@ -42,4 +42,15 @@ describe("doctor reports every empirically-verified shield", () => {
     expect(text).toContain("Apple Property List");
     expect(text).toContain(".NET Managed");
   });
+
+  it("probes the UF2 firmware and IL2CPP metadata shields", () => {
+    expect(report.engines.uf2FirmwareShield).toBe("ready");
+    expect(report.engines.il2cppMetadataShield).toBe("ready");
+  });
+
+  it("prints the UF2 firmware and IL2CPP metadata probes in the readiness report", () => {
+    const text = formatDoctorReport(report);
+    expect(text).toContain("UF2 Firmware");
+    expect(text).toContain("IL2CPP Metadata");
+  });
 });
