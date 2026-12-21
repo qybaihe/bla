@@ -333,4 +333,52 @@ describe("plaintext-secret lint (escaped and split literals)", () => {
     expect(literals).toContain(lfToken);
     expect(literals).toContain(crlfToken);
   });
+
+  it("flags an escaped literal inside an HTML inline script", () => {
+    // HTML extraction parses each inline script with the AST, so the cooked
+    // value is exact — but the whole document is marked non-exact and the
+    // per-literal `raw` slice is lost, so the "literal absent from source"
+    // suppression dropped the finding a plain JS file reports.
+    const joined = "FLAG{bla_demo_value}";
+    const report = lintPlaintextSecretsSource(
+      `<html><body><script>const flag = "\\u0046LAG{bla_demo_value}";</script></body></html>`,
+      { path: "panel.html" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain(joined);
+    expect(report.shouldRefuseBankrupt).toBe(true);
+  });
+
+  it("flags a hex-escaped secret inside an HTML inline script", () => {
+    const joined = "7f3a9c2e1b8d4f6a0e5c9b7d3a1f8e6c";
+    const report = lintPlaintextSecretsSource(
+      `<html><body><script>const token = "7f3a9c2e1b8d4f6a\\x30e5c9b7d3a1f8e6c";</script></body></html>`,
+      { path: "panel.html" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain(joined);
+  });
+
+  it("flags a concatenated secret inside an HTML inline script", () => {
+    const joined = "FLAG{bla_demo_value}";
+    const report = lintPlaintextSecretsSource(
+      `<html><body><script>const flag = "FLAG{" + "bla_demo_value}";</script></body></html>`,
+      { path: "panel.html" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain(joined);
+    expect(report.shouldRefuseBankrupt).toBe(true);
+  });
+
+  it("still flags a plain secret in HTML and stays quiet on ordinary HTML", () => {
+    const plain = lintPlaintextSecretsSource(
+      `<html><body><script>const flag = "FLAG{bla_demo_value}";</script></body></html>`,
+      { path: "panel.html" },
+    );
+    expect(plain.findings.map((f) => f.id)).toContain("plaintext-flag-literal");
+
+    const benign = lintPlaintextSecretsSource(
+      `<html><body><script>const title = "Enter license";</script></body></html>`,
+      { path: "panel.html" },
+    );
+    expect(benign.findings).toEqual([]);
+    expect(benign.shouldRefuseBankrupt).toBe(false);
+  });
 });
