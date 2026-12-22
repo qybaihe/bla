@@ -68,7 +68,11 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
     onTruncated?.(dir);
   };
 
+  // Shared flag to stop all recursion when maxFiles is reached
+  let fileCapReached = false;
+
   const visit = (dir: string, depth: number): void => {
+    if (fileCapReached) return;
     if (depth > maxDepth) return;
     let entries;
     try {
@@ -121,6 +125,7 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
       if (accept !== undefined && !accept(full, entry.name)) continue;
       if (out.length >= maxFiles) {
         reportFileCap(dir);
+        fileCapReached = true;
         return;
       }
       out.push(full);
