@@ -1775,11 +1775,22 @@ function executeHardenApply(params: {
 
     if (dryRun) {
       const preview = hardenProjectCore(coreOptions, { buildOutputOnly: true });
+      // When a custom outputDirectory is provided, the preview should report
+      // BOTH the staging paths (where files would be written during dry-run)
+      // AND the actual build output paths (which would be overwritten during
+      // actual apply). This ensures the overwrite gate reflects all files
+      // that would be affected during apply.
+      const wouldOverwrite = rawOptions.outputDirectory !== undefined
+        ? [
+            ...preview.artifacts.map((a) => join(stagingRoot, a.relativePath)),
+            ...preview.artifacts.map((a) => a.inputPath),
+          ]
+        : preview.artifacts.map((a) => a.inputPath);
       return withNextSteps(
         {
           ...preview,
           // The staging tree is BLA-private state, not something of the user's.
-          wouldOverwrite: preview.artifacts.map((a) => a.inputPath),
+          wouldOverwrite,
           apply: {
             status: "planned",
             applied: preview.artifacts.map((a) => relOfProject(a.inputPath)),
