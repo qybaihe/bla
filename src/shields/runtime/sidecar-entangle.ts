@@ -102,7 +102,7 @@ import {
   readNodePackageType,
   resolveNodePackageModuleType,
 } from "../javascript/node-runtime-carrier.js";
-import { ESM_PREHOIST_CAPTURE_DATA_URL } from "./self-seal.js";
+import { buildEsmPrehoistCaptureDataUrl } from "./self-seal.js";
 import {
   verifyAsarSidecarArchiveNote,
   generateSidecarAsarMainJsPreamble,
@@ -365,6 +365,40 @@ type SidecarPartsCollection =
 export const MAX_SIDECAR_VERIFY_PART_BYTES = 256 * 1024 * 1024;
 
 /**
+ * Ceiling on a single file read emitted into the generated runtime sidecar
+ * readers (JS/Python preambles, WASM loader hooks, Python loader hooks, ASAR
+ * main-JS preamble). Mirrors {@link MAX_SIDECAR_VERIFY_PART_BYTES} so protect
+ * and verify agree on what is readable; a multi-gigabyte sparse file or a
+ * tampered note naming one fails closed instead of being allocated whole at
+ * program start.
+ */
+export const MAX_SIDECAR_RUNTIME_READ_BYTES = MAX_SIDECAR_VERIFY_PART_BYTES;
+
+/** Validate the optional test override for the emitted runtime read ceiling. */
+function resolveRuntimeReadCeiling(maxReadBytes: number | undefined): number {
+  const ceiling = maxReadBytes ?? MAX_SIDECAR_RUNTIME_READ_BYTES;
+  if (!Number.isFinite(ceiling) || ceiling <= 0) {
+    throw new Error("maxReadBytes must be a positive number");
+  }
+  return Math.floor(ceiling);
+}
+
+/**
+ * Emit the indented Python helper that refuses a path above the runtime read
+ * ceiling before `read_bytes()` allocates it. The loader hooks call it inside
+ * `try/except Exception` blocks that already fail closed on any refusal.
+ */
+function pythonBoundedReadHelperLines(tag: string, maxReadBytes: number): string[] {
+  return [
+    `    def _sc_read_${tag}(_sc_p_${tag}):`,
+    `        _sc_sz_${tag} = _sc_p_${tag}.stat().st_size`,
+    `        if _sc_sz_${tag} > ${maxReadBytes}:`,
+    `            raise RuntimeError("integrity binding mismatch")`,
+    `        return _sc_p_${tag}.read_bytes()`,
+  ];
+}
+
+/**
  * Shared sidecar-part resolution for the `verify*Sidecar*` host checks.
  *
  * - `missingPolicy: "marker"` hashes a `missing:<label>` stand-in so the
@@ -509,6 +543,12 @@ export interface SidecarJsInjectOptions {
   readonly softFold?: boolean;
   /** Runtime JS carrier (`"module"` emits an ESM-native `createRequire(import.meta.url)` preamble). */
   readonly carrier?: SidecarJsCarrier;
+  /**
+   * Ceiling on a single runtime sidecar read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarJsInjectResult {
@@ -568,6 +608,7 @@ export function generateSidecarJsPreamble(
   const entryLiteral = JSON.stringify(options.entryPath);
   const seedLiteral = JSON.stringify(seedTag);
   const isEsm = options.carrier === "module";
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
   const reqHelperAlias = `_resolveModuleRequire_${tag}`;
   const capReadAlias = `_capRead_${tag}`;
   const capHashAlias = `_capHash_${tag}`;
@@ -578,7 +619,7 @@ export function generateSidecarJsPreamble(
     // unpatched `node:fs` and `node:crypto` references so a tampered hoisted
     // sibling cannot spoof `fs.readFileSync` / `crypto.createHash`.
     lines.push(
-      `import { r as ${capReadAlias}, h as ${capHashAlias} } from ${JSON.stringify(ESM_PREHOIST_CAPTURE_DATA_URL)};`,
+      `import { r as ${capReadAlias}, h as ${capHashAlias} } from ${JSON.stringify(buildEsmPrehoistCaptureDataUrl(maxReadBytes))};`,
     );
     lines.push(`import { createRequire as ${reqHelperAlias} } from "node:module";`);
   }
@@ -617,7 +658,7 @@ export function generateSidecarJsPreamble(
   lines.push(
     isEsm
       ? `      try { h.update(${capReadAlias}(spAbs)); } catch (_e1) { h.update("missing:" + String(sp)); }`
-      : `      try { h.update(_fs.readFileSync(spAbs)); } catch (_e1) { h.update("missing:" + String(sp)); }`,
+      : `      try { var _st = _fs.statSync(spAbs); if (_st.size > ${maxReadBytes}) throw new Error("sidecar too large"); h.update(_fs.readFileSync(spAbs)); } catch (_e1) { h.update("missing:" + String(sp)); }`,
   );
   lines.push(`      h.update(String.fromCharCode(0));`);
   lines.push(`    }`);
@@ -757,6 +798,12 @@ export interface SidecarPythonInjectOptions {
    * (caller entangles with opaque seed). When false (default), throw on mismatch.
    */
   readonly softFold?: boolean;
+  /**
+   * Ceiling on a single runtime sidecar read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarPythonInjectResult {
@@ -797,6 +844,7 @@ export function generateSidecarPythonPreamble(
   const entryLiteral = JSON.stringify(options.entryPath);
   const seedLiteral = JSON.stringify(seedTag);
   const expectedLiteral = JSON.stringify(expectedHex);
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
 
   const lines: string[] = [];
   lines.push(`import builtins as _sc_bi_${tag}`);
@@ -825,6 +873,11 @@ export function generateSidecarPythonPreamble(
   lines.push(`    _sc_h_${tag}.update(b"\\x00")`);
   lines.push(`    _sc_sidecars_${tag} = ${sidecarsLiteral}`);
   lines.push(`    _sc_base_${tag} = _sc_pathlib_${tag}.Path(__file__).resolve().parent`);
+  lines.push(`    def _sc_read_${tag}(_sc_p_${tag}):`);
+  lines.push(`        _sc_sz_${tag} = _sc_p_${tag}.stat().st_size`);
+  lines.push(`        if _sc_sz_${tag} > ${maxReadBytes}:`);
+  lines.push(`            raise _sc_bi_${tag}.RuntimeError("integrity binding mismatch")`);
+  lines.push(`        return _sc_p_${tag}.read_bytes()`);
   lines.push(`    for _sc_sp_${tag} in _sc_sidecars_${tag}:`);
   lines.push(`        _sc_h_${tag}.update(_sc_sp_${tag}.encode("utf-8"))`);
   lines.push(`        _sc_h_${tag}.update(b"\\x00")`);
@@ -832,14 +885,23 @@ export function generateSidecarPythonPreamble(
   lines.push(`        if not _sc_sp_path_${tag}.is_absolute():`);
   lines.push(`            _sc_sp_path_${tag} = _sc_base_${tag} / _sc_sp_${tag}`);
   lines.push(`        try:`);
-  lines.push(`            _sc_h_${tag}.update(_sc_sp_path_${tag}.read_bytes())`);
-  lines.push(`        except _sc_bi_${tag}.Exception:`);
+  lines.push(`            _sc_h_${tag}.update(_sc_read_${tag}(_sc_sp_path_${tag}))`);
+  lines.push(`        except _sc_bi_${tag}.Exception as _sc_rd_err_${tag}:`);
+  // The ceiling refusal is final: do not let the zipapp fallback re-read the
+  // same oversized on-disk file through __loader__.get_data.
+  lines.push(
+    `            if _sc_bi_${tag}.isinstance(_sc_rd_err_${tag}, _sc_bi_${tag}.RuntimeError) and _sc_bi_${tag}.str(_sc_rd_err_${tag}) == "integrity binding mismatch":`,
+  );
+  lines.push(`                raise`);
   // Inside a zipapp (.pyz) the siblings are archive members, not files: ask
   // the module's own loader for the same bytes before calling them missing.
   lines.push(`            try:`);
   lines.push(
-    `                _sc_h_${tag}.update(__loader__.get_data(_sc_bi_${tag}.__import__("os").path.join(_sc_bi_${tag}.__import__("os").path.dirname(__file__), _sc_sp_${tag})))`,
+    `                _sc_zip_b_${tag} = __loader__.get_data(_sc_bi_${tag}.__import__("os").path.join(_sc_bi_${tag}.__import__("os").path.dirname(__file__), _sc_sp_${tag}))`,
   );
+  lines.push(`                if len(_sc_zip_b_${tag}) > ${maxReadBytes}:`);
+  lines.push(`                    raise _sc_bi_${tag}.RuntimeError("integrity binding mismatch")`);
+  lines.push(`                _sc_h_${tag}.update(_sc_zip_b_${tag})`);
   lines.push(`            except _sc_bi_${tag}.Exception:`);
   lines.push(`                raise _sc_bi_${tag}.RuntimeError("integrity binding mismatch") from None`);
   lines.push(`        _sc_h_${tag}.update(b"\\x00")`);
@@ -1325,6 +1387,12 @@ export interface SidecarWasmLoaderInjectOptions {
    * enforcement uses the code identity and the binding section.
    */
   readonly protectedExportNames?: readonly string[];
+  /**
+   * Ceiling on a single runtime sidecar read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarWasmLoaderInjectResult {
@@ -1381,6 +1449,7 @@ export function generateSidecarWasmLoaderSnippet(
   assertJsBindingName(bindingName);
   const isEsm = options.carrier === "module";
   const softFold = options.softFold === true;
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
   const reqHelperAlias = `_resolveWasmLoaderRequire_${tag}`;
   const idsLiteral = JSON.stringify(list);
   const sectionLiteral = JSON.stringify(WASM_SIDECAR_SECTION_NAME);
@@ -1503,7 +1572,7 @@ export function generateSidecarWasmLoaderSnippet(
   lines.push(`  function __readSidecar(label, baseDir) {`);
   lines.push(`    var abs = label;`);
   lines.push(`    try { if (!_path.isAbsolute(abs) && typeof baseDir === "string") abs = _path.join(baseDir, label); } catch (_eJoin) {}`);
-  lines.push(`    try { return _fs.readFileSync(abs); } catch (_eRead) { return Buffer.from("missing:" + String(label), "utf8"); }`);
+  lines.push(`    try { var _st = _fs.statSync(abs); if (_st.size > ${maxReadBytes}) throw new Error("sidecar too large"); return _fs.readFileSync(abs); } catch (_eRead) { return Buffer.from("missing:" + String(label), "utf8"); }`);
   lines.push(`  }`);
   lines.push(`  function __verify(bytes) {`);
   lines.push(`    var raw = __readNote(bytes);`);
@@ -1585,7 +1654,10 @@ export function generateSidecarWasmLoaderSnippet(
   lines.push(`    return Promise.resolve(source).then(function(response) {`);
   lines.push(`      if (typeof Response !== "function" || !(response instanceof Response) ||`);
   lines.push(`          !response.ok || response.bodyUsed || response.headers.get("Content-Type") !== "application/wasm") return response;`);
+  lines.push(`      var _cl = response.headers.get("Content-Length");`);
+  lines.push(`      if (_cl !== null && Number(_cl) > ${maxReadBytes}) throw new Error("integrity binding mismatch");`);
   lines.push(`      return Response.prototype.clone.call(response).arrayBuffer().then(function(bytes) {`);
+  lines.push(`        if (bytes.byteLength > ${maxReadBytes}) throw new Error("integrity binding mismatch");`);
   lines.push(`        __enforce(bytes);`);
   lines.push(`        return response;`);
   lines.push(`      });`);
@@ -2760,6 +2832,12 @@ export interface SidecarPycLoaderInjectOptions {
    */
   readonly pycRelPaths: readonly string[];
   readonly bindingName?: string;
+  /**
+   * Ceiling on a single runtime read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarPycLoaderInjectResult {
@@ -2819,6 +2897,7 @@ export function generateSidecarPycLoaderSnippet(
   const markerLiteral = JSON.stringify(PYC_SIDECAR_MARSHAL_MARKER);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
   const kindLiteral = JSON.stringify(PYC_SIDECAR_MARSHAL_KIND);
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
 
   const lines: string[] = [];
   lines.push(`# ${PYC_SIDECAR_LOADER_MARKER}`);
@@ -2834,6 +2913,7 @@ export function generateSidecarPycLoaderSnippet(
   lines.push(`    _sc_kind_${tag} = ${kindLiteral}`);
   lines.push(`    _sc_marker_b_${tag} = _sc_marker_${tag}.encode("utf-8")`);
   lines.push(`    _sc_base_${tag} = _sc_pathlib_${tag}.Path(__file__).resolve().parent`);
+  lines.push(...pythonBoundedReadHelperLines(tag, maxReadBytes));
   lines.push(`    def _sc_strip_${tag}(_sc_buf_${tag}):`);
   lines.push(`        _sc_at_${tag} = _sc_buf_${tag}.rfind(_sc_marker_b_${tag})`);
   lines.push(`        if _sc_at_${tag} < 0:`);
@@ -2910,7 +2990,7 @@ export function generateSidecarPycLoaderSnippet(
   lines.push(`        if not _sc_path_${tag}.is_absolute():`);
   lines.push(`            _sc_path_${tag} = _sc_base_${tag} / _sc_rel_${tag}`);
   lines.push(`        try:`);
-  lines.push(`            _sc_raw_${tag} = _sc_path_${tag}.read_bytes()`);
+  lines.push(`            _sc_raw_${tag} = _sc_read_${tag}(_sc_path_${tag})`);
   lines.push(`        except Exception:`);
   lines.push(`            continue`);
   lines.push(
@@ -2933,7 +3013,7 @@ export function generateSidecarPycLoaderSnippet(
   lines.push(`            if not _sc_sib_${tag}.is_absolute():`);
   lines.push(`                _sc_sib_${tag} = _sc_dir_${tag} / _sc_sp_${tag}`);
   lines.push(`            try:`);
-  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_sib_${tag}.read_bytes()))`);
+  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_read_${tag}(_sc_sib_${tag})))`);
   lines.push(`            except Exception:`);
   lines.push(`                raise RuntimeError("integrity binding mismatch") from None`);
   lines.push(`        _sc_seed_${tag} = _sc_note_${tag}.get("seedTag")`);
@@ -3610,6 +3690,12 @@ export interface SidecarGgufLoaderInjectOptions {
    */
   readonly ggufRelPaths: readonly string[];
   readonly bindingName?: string;
+  /**
+   * Ceiling on a single runtime read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarGgufLoaderInjectResult {
@@ -3671,6 +3757,7 @@ export function generateSidecarGgufLoaderSnippet(
   const keyLiteral = JSON.stringify(GGUF_SIDECAR_METADATA_KEY);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
   const kindLiteral = JSON.stringify(GGUF_SIDECAR_METADATA_KIND);
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
 
   const lines: string[] = [];
   lines.push(`# ${GGUF_SIDECAR_LOADER_MARKER}`);
@@ -3685,6 +3772,7 @@ export function generateSidecarGgufLoaderSnippet(
   lines.push(`    _sc_schema_${tag} = ${schemaLiteral}`);
   lines.push(`    _sc_kind_${tag} = ${kindLiteral}`);
   lines.push(`    _sc_base_${tag} = _sc_pathlib_${tag}.Path(__file__).resolve().parent`);
+  lines.push(...pythonBoundedReadHelperLines(tag, maxReadBytes));
   lines.push(`    def _sc_skip_${tag}(_sc_buf_${tag}, _sc_off_${tag}, _sc_ty_${tag}, _sc_depth_${tag}):`);
   lines.push(`        if _sc_depth_${tag} > 64 or _sc_off_${tag} > len(_sc_buf_${tag}):`);
   lines.push(`            return None`);
@@ -3844,7 +3932,7 @@ export function generateSidecarGgufLoaderSnippet(
   lines.push(`        if not _sc_path_${tag}.is_absolute():`);
   lines.push(`            _sc_path_${tag} = _sc_base_${tag} / _sc_rel_${tag}`);
   lines.push(`        try:`);
-  lines.push(`            _sc_raw_${tag} = _sc_path_${tag}.read_bytes()`);
+  lines.push(`            _sc_raw_${tag} = _sc_read_${tag}(_sc_path_${tag})`);
   lines.push(`        except Exception:`);
   lines.push(`            continue`);
   lines.push(`        _sc_ident_${tag} = _sc_hashlib_${tag}.sha256(_sc_strip_${tag}(_sc_raw_${tag})).hexdigest()`);
@@ -3865,7 +3953,7 @@ export function generateSidecarGgufLoaderSnippet(
   lines.push(`            if not _sc_sib_${tag}.is_absolute():`);
   lines.push(`                _sc_sib_${tag} = _sc_dir_${tag} / _sc_sp_${tag}`);
   lines.push(`            try:`);
-  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_sib_${tag}.read_bytes()))`);
+  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_read_${tag}(_sc_sib_${tag})))`);
   lines.push(`            except Exception:`);
   lines.push(`                raise RuntimeError("integrity binding mismatch") from None`);
   lines.push(`        _sc_seed_${tag} = _sc_note_${tag}.get("seedTag")`);
@@ -4457,6 +4545,12 @@ export interface SidecarSafetensorsLoaderInjectOptions {
    */
   readonly safetensorsRelPaths: readonly string[];
   readonly bindingName?: string;
+  /**
+   * Ceiling on a single runtime read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarSafetensorsLoaderInjectResult {
@@ -4520,6 +4614,7 @@ export function generateSidecarSafetensorsLoaderSnippet(
   const keyLiteral = JSON.stringify(SAFETENSORS_SIDECAR_METADATA_KEY);
   const schemaLiteral = JSON.stringify(SIDECAR_ENTANGLE_SCHEMA);
   const kindLiteral = JSON.stringify(SAFETENSORS_SIDECAR_METADATA_KIND);
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
 
   const lines: string[] = [];
   lines.push(`# ${SAFETENSORS_SIDECAR_LOADER_MARKER}`);
@@ -4534,6 +4629,7 @@ export function generateSidecarSafetensorsLoaderSnippet(
   lines.push(`    _sc_schema_${tag} = ${schemaLiteral}`);
   lines.push(`    _sc_kind_${tag} = ${kindLiteral}`);
   lines.push(`    _sc_base_${tag} = _sc_pathlib_${tag}.Path(__file__).resolve().parent`);
+  lines.push(...pythonBoundedReadHelperLines(tag, maxReadBytes));
   lines.push(`    def _sc_parse_${tag}(_sc_buf_${tag}):`);
   lines.push(`        if len(_sc_buf_${tag}) < 10:`);
   lines.push(`            return None`);
@@ -4607,7 +4703,7 @@ export function generateSidecarSafetensorsLoaderSnippet(
   lines.push(`        if not _sc_path_${tag}.is_absolute():`);
   lines.push(`            _sc_path_${tag} = _sc_base_${tag} / _sc_rel_${tag}`);
   lines.push(`        try:`);
-  lines.push(`            _sc_raw_${tag} = _sc_path_${tag}.read_bytes()`);
+  lines.push(`            _sc_raw_${tag} = _sc_read_${tag}(_sc_path_${tag})`);
   lines.push(`        except Exception:`);
   lines.push(`            continue`);
   lines.push(`        _sc_ident_${tag} = _sc_hashlib_${tag}.sha256(_sc_strip_${tag}(_sc_raw_${tag})).hexdigest()`);
@@ -4628,7 +4724,7 @@ export function generateSidecarSafetensorsLoaderSnippet(
   lines.push(`            if not _sc_sib_${tag}.is_absolute():`);
   lines.push(`                _sc_sib_${tag} = _sc_dir_${tag} / _sc_sp_${tag}`);
   lines.push(`            try:`);
-  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_sib_${tag}.read_bytes()))`);
+  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_read_${tag}(_sc_sib_${tag})))`);
   lines.push(`            except Exception:`);
   lines.push(`                raise RuntimeError("integrity binding mismatch") from None`);
   lines.push(`        _sc_seed_${tag} = _sc_note_${tag}.get("seedTag")`);
@@ -5530,6 +5626,12 @@ export interface SidecarSqliteLoaderInjectOptions {
    */
   readonly sqliteRelPaths: readonly string[];
   readonly bindingName?: string;
+  /**
+   * Ceiling on a single runtime read. Defaults to
+   * {@link MAX_SIDECAR_RUNTIME_READ_BYTES}; tests lower it to exercise the
+   * bounded-read refusal without a 256 MiB fixture.
+   */
+  readonly maxReadBytes?: number;
 }
 
 export interface SidecarSqliteLoaderInjectResult {
@@ -5598,6 +5700,7 @@ export function generateSidecarSqliteLoaderSnippet(
   const asMarker = `AS "${SQLITE_SIDECAR_NOTE_COLUMN.replace(/"/g, '""')}"`;
   const asMarkerLiteral = JSON.stringify(asMarker);
   const identPrefixLiteral = JSON.stringify("bla.sqlite.sidecar.identity.v1\0");
+  const maxReadBytes = resolveRuntimeReadCeiling(options.maxReadBytes);
 
   const lines: string[] = [];
   lines.push(`# ${SQLITE_SIDECAR_LOADER_MARKER}`);
@@ -5619,6 +5722,7 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`    _sc_as_${tag} = ${asMarkerLiteral}`);
   lines.push(`    _sc_prefix_${tag} = ${identPrefixLiteral}`);
   lines.push(`    _sc_base_${tag} = _sc_pathlib_${tag}.Path(__file__).resolve().parent`);
+  lines.push(...pythonBoundedReadHelperLines(tag, maxReadBytes));
   lines.push(`    def _sc_qid_${tag}(_sc_n_${tag}):`);
   lines.push(`        return '"' + str(_sc_n_${tag}).replace('"', '""') + '"'`);
   lines.push(`    def _sc_pref_${tag}(_sc_h_${tag}, _sc_s_${tag}):`);
@@ -5822,7 +5926,7 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`        if not _sc_path_${tag}.is_absolute():`);
   lines.push(`            _sc_path_${tag} = _sc_base_${tag} / _sc_rel_${tag}`);
   lines.push(`        try:`);
-  lines.push(`            _sc_raw_${tag} = _sc_path_${tag}.read_bytes()`);
+  lines.push(`            _sc_raw_${tag} = _sc_read_${tag}(_sc_path_${tag})`);
   lines.push(`        except Exception:`);
   lines.push(`            continue`);
   lines.push(`        _sc_ident_${tag} = _sc_identity_${tag}(_sc_raw_${tag})`);
@@ -5843,7 +5947,7 @@ export function generateSidecarSqliteLoaderSnippet(
   lines.push(`            if not _sc_sib_${tag}.is_absolute():`);
   lines.push(`                _sc_sib_${tag} = _sc_dir_${tag} / _sc_sp_${tag}`);
   lines.push(`            try:`);
-  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_sib_${tag}.read_bytes()))`);
+  lines.push(`                _sc_parts_${tag}.append((_sc_sp_${tag}, _sc_read_${tag}(_sc_sib_${tag})))`);
   lines.push(`            except Exception:`);
   lines.push(`                raise RuntimeError("integrity binding mismatch") from None`);
   lines.push(`        _sc_seed_${tag} = _sc_note_${tag}.get("seedTag")`);
