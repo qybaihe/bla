@@ -2874,10 +2874,11 @@ export async function handleMcpRequest(
           if (!dryRun && existsSync(hardenDir)) {
             // Zero-write preview with the real engine to find clobbered outputs
             // (with apply: the build-output files that would be replaced).
+            // IMPORTANT: The preview is ALWAYS a dry-run, so we pass apply: false
+            // to planHardenOverwrites to ensure wouldOverwrite is computed correctly.
             const preview = hardenProject({
               directory: hardenDir,
               dryRun: true,
-              ...(applyMode ? { apply: true } : {}),
               ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
               ...(offset !== undefined ? { offset } : {}),
               ...(outputDirectory !== undefined ? { outputDirectory } : {}),
@@ -2886,7 +2887,8 @@ export async function handleMcpRequest(
               ...(args.clear_stale_lock === true ? { clearStaleLock: true } : {}),
               ...(args.self_seal_allow_inspector === true ? { selfSealAllowInspector: true } : {}),
             });
-            preOverwrite = planHardenOverwrites(preview, args, applyMode, outputDirectory !== undefined);
+            // Preview is always dry-run, so compute overwrites as dry-run would
+            preOverwrite = planHardenOverwrites(preview, args, false, outputDirectory !== undefined);
           }
           if (!dryRun && preOverwrite.length > 0 && !confirmed) {
             refused = true;
