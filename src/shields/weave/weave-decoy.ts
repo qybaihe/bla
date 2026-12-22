@@ -3983,6 +3983,14 @@ function verifyNativeWeaveFile(
   };
 }
 
+/**
+ * Largest source file the verifier reads into memory. Matches the 512 KiB cap
+ * `buildSurgicalWorkorderForFile` applies to plan reads: a generated bundle or
+ * sparse multi-gigabyte fixture is named as skipped instead of being read whole
+ * (and, for a multi-GB file, failing the string-length limit mid-read).
+ */
+const MAX_WEAVE_FILE_BYTES = 512 * 1024;
+
 export function verifyWeaveTarget(
   targetPath: string,
   options: VerifyWeaveOptions = {},
@@ -4002,11 +4010,38 @@ export function verifyWeaveTarget(
     readonly fileReport: WeaveFileVerification;
     readonly actions: readonly WeaveAgentAction[];
   }> = [];
+  // Candidates whose size is above the read ceiling: named in the summary
+  // rather than read whole, and counted as unexamined so the verdict stays
+  // honest about what it covered.
+  const oversizedCandidates: string[] = [];
 
   for (const file of candidateFiles) {
     const format = detectArtifactFormat(file);
     const ext = extname(file).toLowerCase();
     const relPath = posixRelative(rootAbs, file) || basename(file);
+    const isSourceCandidate =
+      format === "javascript" ||
+      format === "typescript" ||
+      format === "html-bundle" ||
+      format === "python-source" ||
+      ext === ".c" ||
+      ext === ".cpp" ||
+      ext === ".cc" ||
+      ext === ".rs" ||
+      ext === ".go";
+    if (isSourceCandidate) {
+      // Never read a candidate whole before checking it fits the ceiling.
+      let size: number | undefined;
+      try {
+        size = statSync(file).size;
+      } catch {
+        size = undefined;
+      }
+      if (size === undefined || size > MAX_WEAVE_FILE_BYTES) {
+        oversizedCandidates.push(relPath);
+        continue;
+      }
+    }
     if (
       format === "javascript" ||
       format === "typescript" ||
@@ -4125,14 +4160,20 @@ export function verifyWeaveTarget(
   const windowNote = windowTruncated
     ? ` Verified ${examinedCount} of ${scan!.considered} candidate file(s); the rest were not examined — raise maxTargets to widen the window.`
     : "";
+  const oversizedNote =
+    oversizedCandidates.length > 0
+      ? ` Skipped ${oversizedCandidates.length} file(s) above the ${MAX_WEAVE_FILE_BYTES}-byte read ceiling: ${oversizedCandidates.slice(0, 3).map(sanitizeAgentText).join(", ")}${oversizedCandidates.length > 3 ? ", …" : ""}.`
+      : "";
   const skippedNote =
-    !windowTruncated && unexaminedCandidates > 0
+    !windowTruncated && unexaminedCandidates > oversizedCandidates.length
       ? ` Verified ${examinedCount} of ${candidateFiles.length} candidate file(s); the rest are not JS/TS/Python/native sources and were not examined.`
       : "";
-  const coverageNote = windowNote + skippedNote;
+  const coverageNote = windowNote + oversizedNote + skippedNote;
   const summary =
     (fileReports.length === 0
-      ? "No JS/TS/Python source files found to verify weave entanglement."
+      ? oversizedCandidates.length > 0
+        ? `No JS/TS/Python source files within the ${MAX_WEAVE_FILE_BYTES}-byte read ceiling to verify weave entanglement.`
+        : "No JS/TS/Python source files found to verify weave entanglement."
       : overallPassed
         ? `All ${scopePhrase} passed structural weave verification (weaveScore: ${weaveScore}/100). Ready for bla_harden.${advisoryNote}`
         : `${pendingRequired.length}/${scopePhrase} need structural weave adjustments (weaveScore: ${weaveScore}/100). Follow the ${allActions.length} agentActions and re-run bla_verify_weave.${advisoryNote}`) +
