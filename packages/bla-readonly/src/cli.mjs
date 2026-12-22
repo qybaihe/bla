@@ -5,7 +5,7 @@ import { verifyArtifact } from './verify.mjs';
 
 const help = `bla-readonly — offline inspection, JSON output
   bla-readonly audit <file-or-directory>
-  bla-readonly verify <file> --sha256 <64-hex-digest>
+  bla-readonly verify <file> --sha256 <64-hex-digest> [--max-artifact-bytes <N>]
   bla-readonly verify <file> --manifest <BLA-manifest.json> --public-key <trusted.pem>
   bla-readonly --help | --version
 Exit: 0 complete audit or verified match; 1 verification failed; 2 usage, I/O or partial audit.`;
@@ -21,6 +21,7 @@ function main([command, ...args]) {
   const options = { json: { type: 'boolean' } };
   if (command === 'verify') Object.assign(options, {
     sha256: { type: 'string' }, manifest: { type: 'string' }, 'public-key': { type: 'string' },
+    'max-artifact-bytes': { type: 'string' },
   });
   const { positionals, values, tokens } = parseArgs({ args, options, allowPositionals: true, strict: true, tokens: true });
   const flags = tokens.filter(t => t.kind === 'option').map(t => t.name);
@@ -31,11 +32,17 @@ function main([command, ...args]) {
     console.log(json(report));
     return report.status === 'complete' ? 0 : 2;
   }
-  const { sha256, manifest, 'public-key': publicKey } = values;
+  const { sha256, manifest, 'public-key': publicKey, 'max-artifact-bytes': maxArtifactBytes } = values;
   if (sha256 !== undefined ? manifest !== undefined || publicKey !== undefined : !manifest || !publicKey) {
     throw new Error('Use either --sha256, or both --manifest and --public-key');
   }
-  const result = verifyArtifact(positionals[0], { sha256, manifest, publicKey });
+  const artifactLimit = maxArtifactBytes !== undefined
+    ? Number(maxArtifactBytes)
+    : undefined;
+  if (artifactLimit !== undefined && (!Number.isFinite(artifactLimit) || artifactLimit <= 0)) {
+    throw new Error('--max-artifact-bytes must be a positive integer');
+  }
+  const result = verifyArtifact(positionals[0], { sha256, manifest, publicKey, maxArtifactBytes: artifactLimit });
   console.log(json(result));
   return result.ok ? 0 : 1;
 }

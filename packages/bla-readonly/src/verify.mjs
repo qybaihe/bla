@@ -8,6 +8,10 @@ const publicPem = (s) => typeof s === 'string' &&
   /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END PUBLIC KEY-----$/.test(s.trim());
 const sameFile = (a, b) => b.isFile() && a.dev === b.dev && a.ino === b.ino;
 const stable = (a, b) => sameFile(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+// Default 1 GiB cap for digest-mode artifact verification (--sha256).
+// Pinned-manifest mode already caps manifest at 1 MiB and public key at 16 KiB.
+// This prevents DoS via arbitrarily large artifacts in digest mode.
+const DEFAULT_MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
 
 // All paths come from the operator. Never resolve artifact paths from the
 // manifest. Limit the read on the open descriptor, even if the file grows.
@@ -64,8 +68,11 @@ export function verifyArtifact(path, options) {
   } else if (!SHA256.test(expected)) {
     throw new Error('--sha256 requires exactly 64 hexadecimal characters');
   }
+  const limit = options.maxArtifactBytes !== undefined
+    ? options.maxArtifactBytes
+    : DEFAULT_MAX_ARTIFACT_BYTES;
   const hash = createHash('sha256');
-  readChunks(path, Number.MAX_SAFE_INTEGER, part => hash.update(part));
+  readChunks(path, limit, part => hash.update(part));
   const actualSha256 = hash.digest('hex');
   const ok = actualSha256 === expected.toLowerCase();
   return { ...result, ok, artifactVerified: ok, actualSha256, ...(ok ? {} : { reason: 'Artifact SHA-256 mismatch' }) };
