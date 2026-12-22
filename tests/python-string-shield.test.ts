@@ -97,4 +97,67 @@ describe.skipIf(!PY3)("Python customer string encryption at maximum/bankrupt", (
       expect(runPy(out.code)).toBe(runPy(SOURCE));
     }
   });
+
+  it("does not merge string literals across separate statements or dedents while keeping implicit continuations", () => {
+    const src = [
+      "def separate_stmt():",
+      '    x = "hello"',
+      '    "world".upper()',
+      "    return x",
+      "",
+      'URL = "https://example.com"',
+      '"api" in URL',
+      "",
+      "def cross_dedent():",
+      '    return "hello"',
+      '"world".strip()',
+      "",
+      "def continuations():",
+      '    paren = ("alpha-"',
+      '             "beta")',
+      '    slash = "gamma-" \\',
+      '            "delta"',
+      "    return paren + ':' + slash",
+      "",
+      "def followed_by_note():",
+      '    token = "secret_token_next_line_999"',
+      '    """standalone note"""',
+      "    return token",
+      "",
+      "print(separate_stmt())",
+      "print(URL)",
+      "print(cross_dedent())",
+      "print(continuations())",
+      "print(followed_by_note())",
+      "",
+    ].join("\n");
+    const expected = runPy(src);
+    for (const intensity of ["maximum", "bankrupt"] as const) {
+      const out = protectPythonSource(src, { intensity, seed: `py-stmt-${intensity}`, weaveDecoys: false });
+      expect(runPy(out.code)).toBe(expected);
+      expect(out.code).not.toContain("secret_token_next_line_999");
+    }
+  });
+
+  it("keeps a space when replacing a string immediately following a Python keyword", () => {
+    const src = [
+      "def ret_tight():",
+      '    return"hello"',
+      "",
+      "def if_tight(x):",
+      '    if"a"in x:',
+      '        return""or"matched"',
+      '    return"missed"',
+      "",
+      "print(ret_tight())",
+      'print(if_tight("abc"))',
+      'print(if_tight("xyz"))',
+      "",
+    ].join("\n");
+    const expected = runPy(src);
+    for (const intensity of ["maximum", "bankrupt"] as const) {
+      const out = protectPythonSource(src, { intensity, seed: `py-kw-${intensity}`, weaveDecoys: false });
+      expect(runPy(out.code)).toBe(expected);
+    }
+  });
 });
