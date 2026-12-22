@@ -8,16 +8,28 @@ import {
   generateSelfSealSnippet,
 } from "../src/shields/runtime/self-seal.js";
 import {
+  bindGgufSidecarEntanglement,
+  bindSafetensorsSidecarEntanglement,
+  bindSqliteSidecarEntanglement,
   bindWasmSidecarEntanglement,
+  computeGgufSidecarCodeIdentity,
+  computeSafetensorsSidecarCodeIdentity,
   computeSidecarBindingDigest,
+  computeSqliteSidecarCodeIdentity,
+  generateSidecarGgufLoaderSnippet,
   generateSidecarJsPreamble,
   generateSidecarPythonPreamble,
+  generateSidecarSafetensorsLoaderSnippet,
+  generateSidecarSqliteLoaderSnippet,
   generateSidecarWasmLoaderSnippet,
   generateSidecarPycLoaderSnippet,
   computeWasmSidecarCodeIdentity,
 } from "../src/shields/runtime/sidecar-entangle.js";
 import { generateSidecarWasmBrowserLoaderSnippet } from "../src/shields/runtime/wasm-browser-sidecar-loader.js";
 import { generateSidecarAsarMainJsPreamble } from "../src/shields/runtime/sidecar-loaders/asar.js";
+import { encodeGgufString, encodeGgufStringKv } from "../src/shields/formats/gguf-layout.js";
+import { buildSafetensorsBuffer } from "../src/shields/formats/model.js";
+import { buildSampleSqliteDatabase } from "../src/shields/formats/sqlite.js";
 import { SeededPrng } from "../src/core/prng.js";
 import { PY3, python3 } from "./helpers/python-interpreter.js";
 
@@ -306,5 +318,218 @@ describe("generated sidecar readers enforce a read ceiling", () => {
     const res = runNode(dir, mainFile);
     expect(res.status).not.toBe(0);
     expect(res.out).toMatch(/integrity binding mismatch/);
+  });
+
+  it.skipIf(!hasPython())("Python preamble does not re-read an oversized disk sidecar through __loader__.get_data", () => {
+    const dir = scratch("py-preamble-no-zip-fallback");
+    sparse(join(dir, "sib.bin"), 64, "");
+    const entryPath = "main.py";
+    const sibName = "sib.bin";
+    const digest = computeSidecarBindingDigest(
+      { pathLabel: entryPath, bytes: new TextEncoder().encode("print('RAN')\n") },
+      [{ pathLabel: sibName, bytes: readFileSync(join(dir, sibName)) }],
+      "ceiling-py-spy",
+    );
+    const inject = generateSidecarPythonPreamble({
+      entryPath,
+      sidecarPaths: [sibName],
+      seedTag: "ceiling-py-spy",
+      expectedHex: digest.hex,
+      maxReadBytes: 16,
+    });
+    const spy = [
+      "class _SpyLoader:",
+      "    def get_data(self, _p):",
+      "        print('LOADER_CALLED')",
+      "        return b'sib'",
+      "__loader__ = _SpyLoader()",
+      "",
+    ].join("\n");
+    const entry = join(dir, entryPath);
+    writeFileSync(entry, `${spy}${inject.preamble}\nprint("RAN")\n`, "utf8");
+    const r = spawnSync(python3(), [entryPath], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    expect(r.status).not.toBe(0);
+    expect(`${r.stderr}${r.stdout}`).toMatch(/integrity binding mismatch/);
+    expect(`${r.stderr}${r.stdout}`).not.toContain("LOADER_CALLED");
+    expect(`${r.stderr}${r.stdout}`).not.toContain("RAN");
+  });
+
+  it.skipIf(!hasPython())("Python preamble still verifies a sidecar inside a real zipapp under the ceiling", () => {
+    const dir = scratch("py-preamble-zipapp");
+    const sibBytes = Buffer.from("zip-member-sidecar\n", "utf8");
+    const entryPath = "__main__.py";
+    const sibName = "sib.bin";
+    const digest = computeSidecarBindingDigest(
+      { pathLabel: entryPath, bytes: new TextEncoder().encode("print('RAN')\n") },
+      [{ pathLabel: sibName, bytes: sibBytes }],
+      "ceiling-py-zip",
+    );
+    const inject = generateSidecarPythonPreamble({
+      entryPath,
+      sidecarPaths: [sibName],
+      seedTag: "ceiling-py-zip",
+      expectedHex: digest.hex,
+      maxReadBytes: 1024,
+    });
+    const mainPy = join(dir, "__main__.py");
+    const buildPy = join(dir, "build_zip.py");
+    const pyzPath = join(dir, "app.pyz");
+    writeFileSync(mainPy, `${inject.preamble}\nprint("RAN")\n`, "utf8");
+    writeFileSync(join(dir, sibName), sibBytes);
+    writeFileSync(
+      buildPy,
+      [
+        "import zipfile",
+        "with zipfile.ZipFile('app.pyz', 'w') as z:",
+        "    z.write('__main__.py')",
+        "    z.write('sib.bin')",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const built = spawnSync(python3(), [buildPy], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    expect(built.status, built.stderr).toBe(0);
+    const ok = spawnSync(python3(), [pyzPath], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    expect(ok.status, `${ok.stderr}${ok.stdout}`).toBe(0);
+    expect(ok.stdout).toContain("RAN");
+
+    const tightDigest = computeSidecarBindingDigest(
+      { pathLabel: entryPath, bytes: new TextEncoder().encode("print('RAN')\n") },
+      [{ pathLabel: sibName, bytes: sibBytes }],
+      "ceiling-py-zip-tight",
+    );
+    const tightInject = generateSidecarPythonPreamble({
+      entryPath,
+      sidecarPaths: [sibName],
+      seedTag: "ceiling-py-zip-tight",
+      expectedHex: tightDigest.hex,
+      maxReadBytes: 4,
+    });
+    writeFileSync(mainPy, `${tightInject.preamble}\nprint("RAN")\n`, "utf8");
+    const rebuilt = spawnSync(python3(), [buildPy], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    expect(rebuilt.status, rebuilt.stderr).toBe(0);
+    const over = spawnSync(python3(), [pyzPath], { cwd: dir, encoding: "utf8", timeout: 15_000 });
+    expect(over.status).not.toBe(0);
+    expect(`${over.stderr}${over.stdout}`).toMatch(/integrity binding mismatch/);
+    expect(`${over.stderr}${over.stdout}`).not.toContain("RAN");
+  });
+
+  it.skipIf(!hasPython())("GGUF, Safetensors, and SQLite loader hooks fail closed above the ceiling and pass intact", () => {
+    const kv = encodeGgufStringKv("general.architecture", "llama");
+    const name = encodeGgufString("w");
+    const rest = Buffer.alloc(4 + 8 + 4 + 8);
+    rest.writeUInt32LE(1, 0);
+    rest.writeBigUInt64LE(1n, 4);
+    rest.writeUInt32LE(0, 12);
+    rest.writeBigUInt64LE(0n, 16);
+    const header = Buffer.alloc(24);
+    header.write("GGUF", 0, "ascii");
+    header.writeUInt32LE(3, 4);
+    header.writeBigUInt64LE(1n, 8);
+    header.writeBigUInt64LE(1n, 16);
+    const metaAndInfos = Buffer.concat([header, kv, name, rest]);
+    const rem = metaAndInfos.length % 32;
+    const ggufBytes = Buffer.concat([
+      metaAndInfos,
+      rem === 0 ? Buffer.alloc(0) : Buffer.alloc(32 - rem, 0),
+      Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+    ]);
+    const weights = Buffer.alloc(16);
+    const safetensorsBytes = buildSafetensorsBuffer(
+      { weight: { dtype: "F32", shape: [2, 2], data_offsets: [0, 16] } },
+      weights,
+    );
+    const sqliteBytes = buildSampleSqliteDatabase();
+
+    const cases: ReadonlyArray<{
+      readonly name: string;
+      readonly file: string;
+      readonly bytes: Buffer;
+      readonly bind: (opts: {
+        entryPath: string;
+        sidecarPaths: readonly string[];
+        seedTag: string;
+        entryBytes: Uint8Array;
+        sidecarBytes: readonly Uint8Array[];
+      }) => { readonly bytes: Buffer };
+      readonly identity: (bytes: Uint8Array) => string;
+      readonly snippet: (opts: {
+        codeIdentityHex: string;
+        relPaths: readonly string[];
+        maxReadBytes: number;
+      }) => { readonly preamble: string };
+    }> = [
+      {
+        name: "gguf",
+        file: "model.gguf",
+        bytes: ggufBytes,
+        bind: bindGgufSidecarEntanglement,
+        identity: computeGgufSidecarCodeIdentity,
+        snippet: ({ codeIdentityHex, relPaths, maxReadBytes }) =>
+          generateSidecarGgufLoaderSnippet({ codeIdentityHex, ggufRelPaths: relPaths, maxReadBytes }),
+      },
+      {
+        name: "safetensors",
+        file: "model.safetensors",
+        bytes: safetensorsBytes,
+        bind: bindSafetensorsSidecarEntanglement,
+        identity: computeSafetensorsSidecarCodeIdentity,
+        snippet: ({ codeIdentityHex, relPaths, maxReadBytes }) =>
+          generateSidecarSafetensorsLoaderSnippet({ codeIdentityHex, safetensorsRelPaths: relPaths, maxReadBytes }),
+      },
+      {
+        name: "sqlite",
+        file: "app.sqlite",
+        bytes: sqliteBytes,
+        bind: bindSqliteSidecarEntanglement,
+        identity: computeSqliteSidecarCodeIdentity,
+        snippet: ({ codeIdentityHex, relPaths, maxReadBytes }) =>
+          generateSidecarSqliteLoaderSnippet({ codeIdentityHex, sqliteRelPaths: relPaths, maxReadBytes }),
+      },
+    ];
+
+    for (const c of cases) {
+      const sibBytes = Buffer.from("tiny-sidecar\n", "utf8");
+      const bound = c.bind({
+        entryPath: c.file,
+        sidecarPaths: ["sib.bin"],
+        seedTag: `ceiling-${c.name}`,
+        entryBytes: c.bytes,
+        sidecarBytes: [sibBytes],
+      });
+      const identity = c.identity(bound.bytes);
+      const ceiling = bound.bytes.length + 64;
+
+      const intactDir = scratch(`${c.name}-intact`);
+      writeFileSync(join(intactDir, c.file), bound.bytes);
+      writeFileSync(join(intactDir, "sib.bin"), sibBytes);
+      const intactHook = c.snippet({
+        codeIdentityHex: identity,
+        relPaths: [c.file],
+        maxReadBytes: ceiling,
+      });
+      writeFileSync(join(intactDir, "loader.py"), `${intactHook.preamble}\nprint("RAN")\n`, "utf8");
+      const intact = spawnSync(python3(), ["loader.py"], { cwd: intactDir, encoding: "utf8", timeout: 15_000 });
+      expect(intact.status, `${c.name}: ${intact.stderr}`).toBe(0);
+      expect(intact.stdout).toContain("RAN");
+
+      const bigSibDir = scratch(`${c.name}-big-sib`);
+      writeFileSync(join(bigSibDir, c.file), bound.bytes);
+      sparse(join(bigSibDir, "sib.bin"), ceiling + 1, "");
+      writeFileSync(join(bigSibDir, "loader.py"), `${intactHook.preamble}\nprint("RAN")\n`, "utf8");
+      const bigSib = spawnSync(python3(), ["loader.py"], { cwd: bigSibDir, encoding: "utf8", timeout: 15_000 });
+      expect(bigSib.status, c.name).not.toBe(0);
+      expect(`${bigSib.stderr}${bigSib.stdout}`).toMatch(/integrity binding mismatch/);
+      expect(`${bigSib.stderr}${bigSib.stdout}`).not.toContain("RAN");
+
+      const bigEntryDir = scratch(`${c.name}-big-entry`);
+      sparse(join(bigEntryDir, c.file), ceiling + 1, "");
+      writeFileSync(join(bigEntryDir, "sib.bin"), sibBytes);
+      writeFileSync(join(bigEntryDir, "loader.py"), `${intactHook.preamble}\nprint("RAN")\n`, "utf8");
+      const bigEntry = spawnSync(python3(), ["loader.py"], { cwd: bigEntryDir, encoding: "utf8", timeout: 15_000 });
+      expect(bigEntry.status, c.name).not.toBe(0);
+      expect(`${bigEntry.stderr}${bigEntry.stdout}`).toMatch(/integrity binding mismatch/);
+      expect(`${bigEntry.stderr}${bigEntry.stdout}`).not.toContain("RAN");
+    }
   });
 });

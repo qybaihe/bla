@@ -1821,6 +1821,15 @@ function buildNativeSurgicalWorkorder(
   };
 }
 
+/**
+ * Largest source file the weave planner or verifier reads into memory. A
+ * generated bundle or sparse multi-gigabyte fixture is named as skipped instead
+ * of being read whole (and, for a multi-GB file, failing the string-length
+ * limit mid-read). Shared by `buildSurgicalWorkorderForFile` and
+ * `verifyWeaveTarget` so plan and verify never drift apart.
+ */
+const MAX_WEAVE_FILE_BYTES = 512 * 1024;
+
 function buildSurgicalWorkorderForFile(
   absPath: string,
   relPath: string,
@@ -1828,7 +1837,7 @@ function buildSurgicalWorkorderForFile(
 ): WeaveSurgicalWorkorder | undefined {
   try {
     const st = statSync(absPath);
-    if (!st.isFile() || st.size > 512 * 1024) return undefined;
+    if (!st.isFile() || st.size > MAX_WEAVE_FILE_BYTES) return undefined;
     if (
       format === "javascript" ||
       format === "typescript" ||
@@ -3983,14 +3992,6 @@ function verifyNativeWeaveFile(
   };
 }
 
-/**
- * Largest source file the verifier reads into memory. Matches the 512 KiB cap
- * `buildSurgicalWorkorderForFile` applies to plan reads: a generated bundle or
- * sparse multi-gigabyte fixture is named as skipped instead of being read whole
- * (and, for a multi-GB file, failing the string-length limit mid-read).
- */
-const MAX_WEAVE_FILE_BYTES = 512 * 1024;
-
 export function verifyWeaveTarget(
   targetPath: string,
   options: VerifyWeaveOptions = {},
@@ -4030,10 +4031,13 @@ export function verifyWeaveTarget(
       ext === ".rs" ||
       ext === ".go";
     if (isSourceCandidate) {
-      // Never read a candidate whole before checking it fits the ceiling.
+      // Never read a candidate whole before checking it is a regular file that
+      // fits the ceiling (a direct single-file target can bypass the walk's
+      // isFile filter, e.g. a FIFO named `pipe.js`).
       let size: number | undefined;
       try {
-        size = statSync(file).size;
+        const fileStats = statSync(file);
+        size = fileStats.isFile() ? fileStats.size : undefined;
       } catch {
         size = undefined;
       }
@@ -4162,7 +4166,7 @@ export function verifyWeaveTarget(
     : "";
   const oversizedNote =
     oversizedCandidates.length > 0
-      ? ` Skipped ${oversizedCandidates.length} file(s) above the ${MAX_WEAVE_FILE_BYTES}-byte read ceiling: ${oversizedCandidates.slice(0, 3).map(sanitizeAgentText).join(", ")}${oversizedCandidates.length > 3 ? ", …" : ""}.`
+      ? ` Skipped ${oversizedCandidates.length} file(s) above the ${MAX_WEAVE_FILE_BYTES}-byte read ceiling: ${oversizedCandidates.slice(0, 3).map((p) => sanitizeAgentText(p)).join(", ")}${oversizedCandidates.length > 3 ? ", …" : ""}.`
       : "";
   const skippedNote =
     !windowTruncated && unexaminedCandidates > oversizedCandidates.length
