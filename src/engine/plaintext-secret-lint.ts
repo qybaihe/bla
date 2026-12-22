@@ -253,6 +253,15 @@ export interface ExtractedLiteral {
    * cooked value (`\u0046LAG{…}` -> `FLAG{…}`) never appears verbatim.
    */
   readonly raw?: string;
+  /**
+   * True when this literal came from a real Babel parse (not the tolerant
+   * scanner guess). An exact literal is the value the shipped code carries by
+   * construction — a cooked escape or a joined `+` chain is real cleartext even
+   * though its text never appears verbatim in the source, so the "absent from
+   * source" suppression must not hide it. HTML documents mix exact inline-script
+   * literals with raw attribute text, so exactness is tracked per literal.
+   */
+  readonly exact?: true;
 }
 
 interface LiteralExtraction {
@@ -584,6 +593,7 @@ function extractLiteralsFromJsAst(source: string): ExtractedLiteral[] | null {
     value,
     ...(line !== undefined ? { line } : {}),
     ...(inRegex === true ? { inRegex: true as const } : {}),
+    exact: true as const,
   }));
 }
 
@@ -804,6 +814,7 @@ function extractLiteralsFromHtml(source: string): ExtractedLiteral[] {
         value: lit.value,
         ...(lit.raw !== undefined ? { raw: lit.raw } : {}),
         ...(lit.line !== undefined ? { line: bodyLine + lit.line - 1 } : {}),
+        ...(lit.exact === true ? { exact: true as const } : {}),
       });
     }
   }
@@ -1020,10 +1031,13 @@ export function lintPlaintextSecretsSource(
       literal: "",
     });
   }
-  for (const { value: lit, raw, line, inRegex } of extraction.literals) {
+  for (const { value: lit, raw, line, inRegex, exact } of extraction.literals) {
     // A parsed literal is verbatim cleartext in the file; the "no longer in the
     // source" suppression only makes sense for the tolerant scanner's guesses.
-    if (!extraction.exact && looksAlreadyEncrypted(truncated, lit, raw)) continue;
+    // HTML mixes exact inline-script literals with raw attribute text, so the
+    // per-literal flag wins over the document-level `exact` (which is false
+    // for every HTML document).
+    if (!extraction.exact && exact !== true && looksAlreadyEncrypted(truncated, lit, raw)) continue;
     const id = classifySensitiveLiteral(lit);
     if (!id) continue;
     const key = `${id}:${lit}`;
