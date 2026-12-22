@@ -78,71 +78,90 @@ export function generateObligationLedgerFlood(
     `  const _g = typeof globalThis !== "undefined" ? globalThis : {};`,
   );
 
-  for (let i = 0; i < selectedFamilies.length; i++) {
+  const appDomainNames = [
+    "payment", "analytics", "config", "cache", "metrics", "session",
+    "feature-flag", "experiment", "telemetry", "audit-log", "quota",
+    "rate-limit", "health-check", "backup", "sync", "migration",
+    "rollout", "canary", "blue-green", "ingest", "pipeline", "workflow",
+    "scheduler", "coordinator", "registry", "catalog", "inventory",
+    "provisioning", "deployment", "release", "artifact", "bundle",
+    "module", "plugin", "extension", "addon", "connector", "adapter",
+    "gateway", "proxy", "router", "load-balancer", "circuit-breaker",
+    "retry", "timeout", "bulkhead", "throttle", "queue", "buffer",
+    "pool", "cluster", "node", "instance", "replica", "shard",
+    "partition", "segment", "namespace", "tenant", "organization",
+    "project", "environment", "stage", "phase", "milestone", "sprint",
+    "iteration", "epic", "story", "task", "bug", "feature", "chore",
+  ];
+
+for (let i = 0; i < selectedFamilies.length; i++) {
     const fam = selectedFamilies[i]!;
     const id = `${tag}_${i}`;
+    // Use app-domain names instead of self-revealing enclave/TEE tokens
+    const domainName = appDomainNames[i % appDomainNames.length];
+    const qualifiedName = `${domainName}-${id}`;
     totalDecoyObligations++;
     mandatoryVerificationCasesInduced += fam.cases;
 
     switch (fam.kind) {
       case "context-bridge-api":
         stmts.push(
-          `  _g.contextBridge?.exposeInMainWorld("enclaveVault_${id}", { seal: (p) => p, verifyQuote: (q) => Boolean(q) });`,
+          `  _g.contextBridge?.exposeInMainWorld("${qualifiedName}", { seal: (p) => p, verifyQuote: (q) => Boolean(q) });`,
         );
         break;
       case "ipc-channel":
         stmts.push(
-          `  _g.ipcRenderer?.invoke("enclave:attest-slot-${id}", { nonce: "0x${prng.hex(8)}" });`,
+          `  _g.ipcRenderer?.invoke("${qualifiedName}:attest-slot", { nonce: "0x${prng.hex(8)}" });`,
         );
         break;
       case "ipc-handler":
         stmts.push(
-          `  _g.ipcMain?.handle("enclave:verify-lease-${id}", async (_e, msg) => ({ ok: true, slot: "${id}", msg }));`,
+          `  _g.ipcMain?.handle("${qualifiedName}:verify-lease", async (_e, msg) => ({ ok: true, slot: "${id}", msg }));`,
         );
         break;
       case "url-scheme":
         stmts.push(
-          `  _g.app?.setAsDefaultProtocolClient?.("enclave-tee-${id}"); _g.protocol?.registerSchemesAsPrivileged?.([{ scheme: "enclave-tee-${id}", privileges: { secure: true, standard: true, supportFetchAPI: true } }]); _g.protocol?.handle?.("enclave-tee-${id}", () => null);`,
+          `  _g.app?.setAsDefaultProtocolClient?.("${qualifiedName}"); _g.protocol?.registerSchemesAsPrivileged?.([{ scheme: "${qualifiedName}", privileges: { secure: true, standard: true, supportFetchAPI: true } }]); _g.protocol?.handle?.("${qualifiedName}", () => null);`,
         );
         break;
       case "endpoint":
         stmts.push(
-          `  _g.fetch?.("/api/v3/enclave/quorum-${id}", { method: "POST", headers: { "X-Enclave-Quote": "${id}" } });`,
+          `  _g.fetch?.("/api/v3/${domainName}/quorum-${id}", { method: "POST", headers: { "X-${domainName}-Quote": "${id}" } });`,
         );
         break;
       case "storage":
         stmts.push(
-          `  _g.localStorage?.setItem("tee.enclave.sealed.${id}", JSON.stringify({ epoch: ${1700000000 + i}, sig: "0x${prng.hex(8)}" }));`,
+          `  _g.localStorage?.setItem("${domainName}.sealed.${id}", JSON.stringify({ epoch: ${1700000000 + i}, sig: "0x${prng.hex(8)}" }));`,
         );
         break;
       case "worker":
         stmts.push(
-          `  if (typeof Worker === "function") { const _w = new Worker("./enclave-worker-${id}.js"); _w.terminate(); }`,
+          `  if (typeof Worker === "function") { const _w = new Worker("./${qualifiedName}-worker.js"); _w.terminate(); }`,
         );
         break;
       case "service-worker":
         stmts.push(
-          `  _g.navigator?.serviceWorker?.register("/enclave-sw-${id}.js", { scope: "/enclave/${id}/" });`,
+          `  _g.navigator?.serviceWorker?.register("/${qualifiedName}-sw.js", { scope: "/${domainName}/${id}/" });`,
         );
         break;
       case "native-addon":
         stmts.push(
-          `  _g.process?.dlopen?.({ exports: {} }, "enclave_ring0_${id}.node");`,
+          `  _g.process?.dlopen?.({ exports: {} }, "${qualifiedName}.node");`,
         );
         break;
       case "native-export":
         stmts.push(
-          `  _g.nativeBridge_${id}?.enclave_unseal_slot_${id}?.(0x${prng.hex(4)});`,
+          `  _g.nativeBridge_${id}?.${domainName}_unseal_slot_${id}?.(0x${prng.hex(4)});`,
         );
         break;
       case "child-process":
         stmts.push(
-          `  _g.childProcBridge?.spawn?.("tpm2-quote-verifier-${id}", ["--pcr0", "0x${prng.hex(8)}"]);`,
+          `  _g.childProcBridge?.spawn?.("${domainName}-quote-verifier-${id}", ["--pcr0", "0x${prng.hex(8)}"]);`,
         );
         break;
       case "stdio":
         stmts.push(
-          `  _g.process?.stdout?.write?.("[ENCLAVE-STDIO-${id}]\\n");`,
+          `  _g.process?.stdout?.write?.("[${domainName.toUpperCase()}-STDIO-${id}]\\n");`,
         );
         break;
       case "signal":
@@ -152,12 +171,12 @@ export function generateObligationLedgerFlood(
         break;
       case "config-source":
         stmts.push(
-          `  const _cfg_${id} = _g.process?.env?.["TEE_ENCLAVE_CONFIG_${id.toUpperCase()}"] ?? "default-sealed";`,
+          `  const _cfg_${id} = _g.process?.env?.["${domainName.toUpperCase()}_CONFIG_${id.toUpperCase()}"] ?? "default-sealed";`,
         );
         break;
       case "request":
         stmts.push(
-          `  const _req_${id} = typeof Request === "function" ? new Request("https://enclave.internal/v1/slot/${id}") : null;`,
+          `  const _req_${id} = typeof Request === "function" ? new Request("https://${domainName}.internal/v1/slot/${id}") : null;`,
         );
         break;
       case "response":
@@ -167,17 +186,17 @@ export function generateObligationLedgerFlood(
         break;
       case "boundary":
         stmts.push(
-          `  const _parsed_${id} = JSON.parse('{"enclaveBoundary":"${id}","version":3}');`,
+          `  const _parsed_${id} = JSON.parse('{"${domainName}Boundary":"${id}","version":3}');`,
         );
         break;
       case "resource":
         stmts.push(
-          `  _g.resourcePoolBridge?.acquireLease?.("enclave-hsm-${id}")?.release?.();`,
+          `  _g.resourcePoolBridge?.acquireLease?.("${domainName}-hsm-${id}")?.release?.();`,
         );
         break;
       case "event":
         stmts.push(
-          `  _g.dispatchEvent?.(typeof CustomEvent === "function" ? new CustomEvent("tee:enclave-sync-${id}") : { type: "tee:${id}" });`,
+          `  _g.dispatchEvent?.(typeof CustomEvent === "function" ? new CustomEvent("${domainName}:sync-${id}") : { type: "${domainName}:${id}" });`,
         );
         break;
       case "timer":
@@ -197,17 +216,17 @@ export function generateObligationLedgerFlood(
         break;
       case "package":
         stmts.push(
-          `  _g.packageManifest_${id} = { name: "@enclave/runtime-${id}", version: "3.1.0-tee" };`,
+          `  _g.packageManifest_${id} = { name: "@${domainName}/runtime-${id}", version: "3.1.0" };`,
         );
         break;
       case "installer":
         stmts.push(
-          `  _g.installerHook_${id}?.runPostInstall?.({ product: "enclave-runtime-${id}", channel: "stable-tee" });`,
+          `  _g.installerHook_${id}?.runPostInstall?.({ product: "${domainName}-runtime-${id}", channel: "stable" });`,
         );
         break;
       case "managed-pinvoke-import":
         stmts.push(
-          `  _g.DllImport?.("enclave_native_${id}.dll", { EntryPoint: "UnsealSlot_${id}" });`,
+          `  _g.DllImport?.("${domainName}_native_${id}.dll", { EntryPoint: "UnsealSlot_${id}" });`,
         );
         break;
       case "managed-native-implementation":
