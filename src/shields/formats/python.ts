@@ -781,8 +781,10 @@ function encodePythonCustomerStrings(
     for (const t of annotationTokens(line.tokens)) skip.add(t);
   }
 
-  // CPython concatenates string literals separated only by whitespace/comments.
-  const significant = tokens.filter((t) => t.kind !== "comment" && t.kind !== "newline");
+  // CPython concatenates string literals separated only by whitespace/comments
+  // within the same logical line (`tokenizePythonSource` already omits newlines
+  // inside brackets and after backslash continuations).
+  const significant = tokens.filter((t) => t.kind !== "comment");
   const isEncodable = (t: PythonToken | undefined): t is PythonToken =>
     t !== undefined &&
     t.kind === "string" &&
@@ -822,7 +824,9 @@ function encodePythonCustomerStrings(
     for (let b = 0; b < plain.length; b++) {
       cipher[b] = plain[b]! ^ (((stateSeed ^ k) + b * 73) & 255);
     }
-    out += source.slice(cursor, token.start) + `${decodeFnName}("${cipher.toString("hex")}", ${k})`;
+    const prev = significant[i - 1];
+    const sep = prev?.kind === "name" && prev.end === token.start ? " " : "";
+    out += source.slice(cursor, token.start) + `${sep}${decodeFnName}("${cipher.toString("hex")}", ${k})`;
     cursor = end;
     i = j - 1;
   }
