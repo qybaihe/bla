@@ -1,4 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+
+const isWindows = process.platform === "win32";
 
 export type BoundedRegularFileRead =
   | { readonly kind: "missing" }
@@ -39,6 +41,25 @@ export function readBoundedRegularFile(
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   );
   try {
+    // On Windows, O_NOFOLLOW is undefined (falls back to 0), so we need a
+    // post-open realpath comparison to detect symlink substitution.
+    // Compare the realpath of the path after opening with the dev/ino from fstat.
+    if (isWindows) {
+      try {
+        const pathRealpathAfterOpen = realpathSync(path);
+        const realpathStats = lstatSync(pathRealpathAfterOpen);
+        const stats = fstatSync(fd);
+        if (stats.dev !== realpathStats.dev || stats.ino !== realpathStats.ino) {
+          return {
+            kind: "not-regular",
+            detail: "path resolved to a different file via symlink substitution",
+          };
+        }
+      } catch {
+        // If realpath or lstat fails, fall through to existing dev/ino check
+      }
+    }
+
     const stats = fstatSync(fd);
     if (!stats.isFile()) {
       return {

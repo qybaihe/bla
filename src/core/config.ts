@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import {
   chmodSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync,
   openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync,
-  type Stats,
+  realpathSync, type Stats,
 } from "node:fs";
+
+const isWindows = process.platform === "win32";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProtectionIntensity } from "./types.js";
 import { physicalPath } from "./output-path.js";
@@ -258,6 +260,22 @@ function readConfigFile(path: string, expected = configFileStats(path)): BlaProj
   if (!expected) throw new Error(`BLA config file not found: ${path}`);
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
+    // On Windows, O_NOFOLLOW is undefined (falls back to 0), so we need a
+    // post-open realpath comparison to detect symlink substitution.
+    if (isWindows) {
+      try {
+        const pathRealpathAfterOpen = realpathSync(path);
+        const realpathStats = lstatSync(pathRealpathAfterOpen);
+        const stats = fstatSync(fd);
+        if (stats.dev !== realpathStats.dev || stats.ino !== realpathStats.ino) {
+          throw new Error(`BLA config resolved to a different file via symlink substitution: ${path}`);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes("symlink substitution")) throw err;
+        // If realpath or lstat fails, fall through to existing checks
+      }
+    }
+
     const stats = fstatSync(fd);
     if (!stats.isFile() || !isSameConfigFile(expected, stats)) {
       throw new Error(`BLA config changed while opening: ${path}`);
