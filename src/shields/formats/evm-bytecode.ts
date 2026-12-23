@@ -112,11 +112,21 @@ function readTerminalMetadata(bytes: Buffer): {
   }
   if (cursor !== end) return null;
   const canary = fields.get("bla_evm_canary");
+  const solc = fields.get("solc");
+  let numberedBlaKeys = 0;
+  for (const key of fields.keys()) {
+    if (/^bla_\d+$/.test(key)) numberedBlaKeys++;
+  }
+  // Public marker fields alone are spoofable and would let arbitrary input be
+  // truncated before protection. Require the full composition BLA emits:
+  // pinned solc bytes, the canary, and the numbered deception records.
   return {
     offset,
     length,
     hasBlaFields: fields.get("bla") === "[BLA-EVM-SHIELD]" &&
-      typeof canary === "string" && /^[0-9a-f]{16}$/.test(canary),
+      typeof canary === "string" && /^[0-9a-f]{16}$/.test(canary) &&
+      solc instanceof Buffer && solc.equals(Buffer.from([0x00, 0x08, 0x1e])) &&
+      numberedBlaKeys >= 10,
   };
 }
 
