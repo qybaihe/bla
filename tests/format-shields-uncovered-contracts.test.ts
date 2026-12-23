@@ -135,6 +135,8 @@ describe("dotnet managed shield", () => {
     });
     expect(result.buffer.subarray(0, input.length).equals(input)).toBe(true);
     expect(result.buffer.length).toBeGreaterThan(input.length);
+    expect(result.appendedMetadataBytes).toBe(result.buffer.length - input.length);
+    expect(result.buffer.toString("latin1")).toContain("charge:0");
     expect(result.buffer.toString("latin1")).not.toContain("BLA_DOTNET_CLR_SHIELD_V1");
   });
 
