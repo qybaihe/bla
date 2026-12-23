@@ -318,12 +318,23 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   }
 
   // 9. Electron ASAR archive: Pickles header (uint32LE(0) === 4, uint32LE(12) === jsonLen)
-  if (
-    ext === ".asar" ||
-    (header.length >= 16 &&
-      header.readUInt32LE(0) === 4 &&
-      header.subarray(16).toString("utf8").trimStart().startsWith('{"files"'))
-  ) {
+  // Magic-only detection must agree with the header's own size fields so a short
+  // or corrupted prefix is not routed to the ASAR shield (which fails closed on
+  // inconsistent headers). The .asar extension remains an explicit admission.
+  const looksLikeAsarHeader = (() => {
+    if (header.length < 16 || header.readUInt32LE(0) !== 4) return false;
+    const headerSize = header.readUInt32LE(4);
+    const innerPickleSize = header.readUInt32LE(8);
+    const jsonLen = header.readUInt32LE(12);
+    return headerSize >= 8 &&
+      innerPickleSize >= 4 &&
+      jsonLen > 0 &&
+      16 + jsonLen <= 8 + headerSize &&
+      16 + jsonLen <= header.length &&
+      8 + headerSize <= header.length &&
+      header.subarray(16, 16 + jsonLen).toString("utf8").trimStart().startsWith('{"files"');
+  })();
+  if (ext === ".asar" || looksLikeAsarHeader) {
     return "electron-asar";
   }
 
