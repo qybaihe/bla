@@ -10,6 +10,7 @@
  * secrecy against full WASM RE / online guessing / SMT (R8–R12 residual).
  */
 
+import { createHash } from "node:crypto";
 import { basename, relative, resolve, sep } from "node:path";
 import { listKnownBlaOutputsWithStatus } from "../core/output-registry.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
@@ -1195,6 +1196,14 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
  * informational findings become `note`, and paths are emitted with forward
  * slashes so GitHub can match them to repository files.
  */
+function packagingGateFingerprint(ruleId: string, relativePath: string): string {
+  // Keep the identity on the rule + file only: finding counts and advice text
+  // change between runs and must not reopen or churn code-scanning alerts.
+  return createHash("sha256")
+    .update(`${ruleId}\0${relativePath.replaceAll("\\", "/")}`)
+    .digest("hex");
+}
+
 export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog {
   const rulesMap = new Map<
     string,
@@ -1202,9 +1211,12 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
       id: string;
       name: string;
       shortDescription: { text: string };
+      help: { text: string };
+      helpUri: string;
       defaultConfiguration: { level: "error" | "warning" | "note" };
     }
   >();
+  const helpUri = `${BLA_IDENTITY.repositoryUrl}/blob/main/docs/cli-and-mcp.md#packaging-gates`;
   const results: SarifLog["runs"][0]["results"][number][] = [];
   // Same ordering sarif.ts uses: a rule's default level must reflect the worst
   // finding it carries. Taking it from the first finding alone understated a
@@ -1233,21 +1245,30 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
         shortDescription: {
           text: `BLA packaging gate '${f.gate}' (${f.shouldRefuseBankrupt ? "bankrupt refusal" : level === "warning" ? "warning" : "informational"})`,
         },
+        help: { text: sanitizeTerminalText(f.remediationRecipe ?? f.oneLineAdvice) },
+        helpUri,
         defaultConfiguration: { level },
       });
     } else if (levelRank[level] > levelRank[existingRule.defaultConfiguration.level]) {
       existingRule.defaultConfiguration = { level };
     }
+    const startLine = f.evidence?.find(
+      (evidence) => typeof evidence.line === "number" && evidence.line >= 1,
+    )?.line;
     results.push({
       ruleId,
       level,
       message: {
         text: `${f.gate}: ${f.findingCount} finding(s) — ${sanitizeTerminalText(f.oneLineAdvice)}`,
       },
+      partialFingerprints: {
+        "blaPackagingGate/v1": packagingGateFingerprint(ruleId, f.relativePath),
+      },
       locations: [
         {
           physicalLocation: {
             artifactLocation: { uri: sarifArtifactUri(f.relativePath) },
+            ...(startLine !== undefined ? { region: { startLine } } : {}),
           },
         },
       ],

@@ -133,6 +133,48 @@ describe("bla lint SARIF 2.1.0 output", () => {
     expect(rule?.defaultConfiguration.level).toBe("warning");
   });
 
+  it("emits line regions, rule help/helpUri, and stable fingerprints", () => {
+    const finding = (findingCount: number, advice: string): PackagingGateFinding => ({
+      gate: "plaintext-secret",
+      path: "license.cjs",
+      relativePath: "license.cjs",
+      shouldRefuseBankrupt: true,
+      oneLineAdvice: advice,
+      remediationRecipe: "Move the secret out of the shipped file.",
+      findingCount,
+      evidence: [{ id: "plaintext-flag-literal", line: 7, detail: "FLAG{...}" }],
+    });
+    const makeReport = (f: PackagingGateFinding): PackagingGatesReport =>
+      ({
+        schema: "bla-packaging-gates/v1",
+        directory: ".",
+        intensity: "bankrupt",
+        findings: [f],
+        blocking: [f],
+        remediationPlan: [],
+        shouldRefuseBankrupt: true,
+        gateCounts: { "plaintext-secret": f.findingCount },
+        coverage: [],
+        oneLineAdvice: "advice",
+        honestyNote: "",
+        details: {} as PackagingGatesReport["details"],
+      }) as unknown as PackagingGatesReport;
+
+    const first = buildPackagingGatesSarif(makeReport(finding(1, "1 finding(s) — advice")));
+    const second = buildPackagingGatesSarif(makeReport(finding(9, "9 finding(s) — changed advice")));
+    const result = first.runs[0].results[0]!;
+    expect(result.locations[0].physicalLocation.region?.startLine).toBe(7);
+    expect(result.partialFingerprints?.["blaPackagingGate/v1"]).toBeTruthy();
+    expect(result.partialFingerprints?.["blaPackagingGate/v1"]).toBe(
+      second.runs[0].results[0]!.partialFingerprints?.["blaPackagingGate/v1"],
+    );
+    const rule = first.runs[0].tool.driver.rules.find(
+      (r) => r.id === "BLA-LINT-PLAINTEXT-SECRET",
+    );
+    expect(rule?.help?.text).toContain("Move the secret");
+    expect(rule?.helpUri).toMatch(/^https:\/\//);
+  });
+
   it("emits SARIF from `bla lint --sarif`", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-lint-sarif-cli-"));
     try {
