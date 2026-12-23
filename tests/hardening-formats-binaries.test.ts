@@ -408,12 +408,12 @@ describe("classic PCAP framing", () => {
       if (le) {
         header.writeUInt16LE(2, 4);
         header.writeUInt16LE(4, 6);
-        header.writeUInt32LE(96, 16);
+        header.writeUInt32LE(200, 16);
         header.writeUInt32LE(1, 20);
       } else {
         header.writeUInt16BE(2, 4);
         header.writeUInt16BE(4, 6);
-        header.writeUInt32BE(96, 16);
+        header.writeUInt32BE(200, 16);
         header.writeUInt32BE(1, 20);
       }
       const output = protectPcapCaptureBuffer(header, { intensity: "bankrupt", seed });
@@ -425,13 +425,13 @@ describe("classic PCAP framing", () => {
         if (i === 1) expect(u32(output.buffer, at + 4)).toBe(nano ? 1_000_000 : 1_000);
         const captured = u32(output.buffer, at + 8);
         const original = u32(output.buffer, at + 12);
-        expect(captured).toBe(Math.min(96, original));
+        expect(captured).toBe(Math.min(200, original));
         at += 16 + captured;
       }
       expect(at).toBe(output.buffer.length);
       expect(inspectPcapCapture(output.buffer)).toMatchObject({
         validMagic: true, exactFraming: true, versionMajor: 2, versionMinor: 4,
-        packetCount: output.packetsInjected,
+        packetCount: output.packetsInjected, blaProtected: true,
       });
     });
   }
