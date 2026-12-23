@@ -156,6 +156,47 @@ describe("integrity coverage matrix (Direction-3)", () => {
     expect(ev.reasons.length).toBeGreaterThan(0);
   });
 
+  it("refuses a checker ring with no artifact nodes", () => {
+    const ev = evaluateCoverageMatrix({
+      schema: INTEGRITY_COVERAGE_SCHEMA,
+      nodes: [],
+      edges: { a: ["b"], b: ["a"] },
+      expectedSha256: {},
+    });
+    expect(ev.ok).toBe(false);
+    expect(ev.shouldRefuseBankrupt).toBe(true);
+    expect(ev.reasons).toContain("no-nodes");
+  });
+
+  it("refuses wrong schema, malformed shapes, and orphan edge targets", () => {
+    const badSchema = evaluateCoverageMatrix({
+      schema: "bla-integrity-coverage/v2",
+      nodes: ["a.js"],
+      edges: { "a.js": ["a.js"] },
+      expectedSha256: { "a.js": sha("a") },
+    } as never);
+    expect(badSchema.ok).toBe(false);
+    expect(badSchema.reasons).toContain("invalid-schema");
+
+    const badShape = evaluateCoverageMatrix({
+      schema: INTEGRITY_COVERAGE_SCHEMA,
+      nodes: "a.js",
+      edges: [],
+      expectedSha256: {},
+    } as never);
+    expect(badShape.ok).toBe(false);
+    expect(badShape.reasons).toContain("invalid-schema");
+
+    const orphan = evaluateCoverageMatrix({
+      schema: INTEGRITY_COVERAGE_SCHEMA,
+      nodes: ["a.js", "b.js"],
+      edges: { "a.js": ["missing.js"], "b.js": ["a.js", "b.js"] },
+      expectedSha256: { "a.js": sha("a"), "b.js": sha("b") },
+    });
+    expect(orphan.ok).toBe(false);
+    expect(orphan.reasons).toContain("orphan-target");
+  });
+
   it("reports unreadable JSON as parse-error, not invalid-hash", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-integrity-parse-"));
     writeFileSync(join(dir, "integrity-coverage.json"), '{"schema":', "utf8");
