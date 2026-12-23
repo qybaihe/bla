@@ -31,6 +31,9 @@ function readPcapHeader(bytes: Buffer): PcapHeader | null {
 
 /** The decoys are Ethernet frames; tshark dissects them as such only here. */
 const LINKTYPE_ETHERNET = 1;
+const PCAP_SHIELD_MARKER = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
+/** Marked decoy packets inspection requires before it calls a capture protected. */
+const MIN_MARKED_DECOY_PACKETS = 8;
 
 /**
  * Upper bound of what REA's tshark field pass prints for one injected packet.
@@ -310,7 +313,7 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
   let decoyPacketCount = 0;
   let answerFloodPackets = 0;
   let exactFraming = false;
-  const marker = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
+  const marker = PCAP_SHIELD_MARKER;
   if (header) {
     const le = header.littleEndian;
     versionMajor = le ? bytes.readUInt16LE(4) : bytes.readUInt16BE(4);
@@ -351,7 +354,8 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
     packetCount,
     decoyPacketCount,
     answerFloodPackets,
-    blaProtected: header !== null && exactFraming && decoyPacketCount >= 8,
+    blaProtected:
+      header !== null && exactFraming && decoyPacketCount >= MIN_MARKED_DECOY_PACKETS,
   };
 }
 
@@ -498,6 +502,26 @@ export function protectPcapCaptureBuffer(
     floodPackets > 0
       ? floodMinJsonBytes
       : injected.length * REA_FIELD_PASS_BYTES_PER_PACKET;
+
+  // A small snapshot length truncates the injected frames before the marker,
+  // so the caller would be told `applied: true` while inspect counts zero
+  // decoys. Refuse instead of shipping markers that were cut off.
+  const markedPackets = injected.filter((packet) =>
+    packet.includes(PCAP_SHIELD_MARKER),
+  ).length;
+  if (markedPackets < MIN_MARKED_DECOY_PACKETS) {
+    return {
+      buffer: input,
+      packetsInjected: 0,
+      canaryTokensEmbedded: 0,
+      diagnosticsEmbedded: 0,
+      estimatedTsharkJsonBytes: 0,
+      exceedsTsharkJsonBudget: false,
+      answerFloodPackets: 0,
+      applied: false,
+      skipReason: `capture snaplen is ${header.snaplen}, too small to keep the decoy marker in at least ${MIN_MARKED_DECOY_PACKETS} injected packets; the file was left byte-exact`,
+    };
+  }
 
   return {
     buffer: Buffer.concat([input, ...injected]),
