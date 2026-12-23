@@ -356,6 +356,21 @@ describe("EVM deployment and metadata", () => {
       expect(protectEvmBytecodeBuffer(input, options).buffer.subarray(0, input.length)).toEqual(input);
     }
   });
+
+  it("does not strip a public-marker lookalike map with an incomplete BLA composition", () => {
+    const code = Buffer.from([0x60, 0x00, 0x00]);
+    const spoof = buildSolidityMetadataTrailer([
+      ["solc", Buffer.from([0x00, 0x08, 0x1e])],
+      ["bla", "[BLA-EVM-SHIELD]"],
+      ["bla_evm_canary", "0123456789abcdef"],
+    ]);
+    const input = Buffer.concat([code, spoof]);
+    const res = protectEvmBytecodeBuffer(input, {
+      intensity: "balanced",
+      seed: "evm-spoof",
+    });
+    expect(res.buffer.subarray(0, input.length).equals(input)).toBe(true);
+  });
 });
 
 it("writes UF2 decoys as ordinary NOT_MAIN_FLASH comments", () => {
