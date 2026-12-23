@@ -893,6 +893,81 @@ describe("Issue #11: Doctor Real Readiness Checks & Command/Config/Skill/Handsha
     expect(docNoSqlite.healthy).toBe(false);
     expect(docNoSqlite.exitCode).toBe(1);
   });
+
+  it("checks malformed project MCP configs through the bounded reader without whole-file reads", () => {
+    const home = makeTempDir("bla-doc-bounded-home-");
+    const project = makeTempDir("bla-doc-bounded-proj-");
+    const configPath = join(project, ".mcp.json");
+
+    const oversizedHead = Buffer.from('{"mcpServers":{"bla-agents":{"command":"npx"}},', "utf8");
+    const oversized = Buffer.alloc(8 * 1024 * 1024 + 1, 0x20);
+    oversizedHead.copy(oversized, 0);
+    writeFileSync(configPath, oversized);
+
+    const started = Date.now();
+    const docOversized = runDoctor({
+      homeDir: home,
+      projectDirectory: project,
+      sqliteAvailableOverride: true,
+    });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(docOversized.healthy).toBe(true);
+    expect(docOversized.projectRegistrations ?? []).toEqual([]);
+
+    writeFileSync(
+      configPath,
+      '{\n  "mcpServers": {\n    "bla": { "command": "npx", "args": ["-y", "bla-agents", "mcp"], },\n  },\n}\n',
+      "utf8",
+    );
+    const docTrailingComma = runDoctor({
+      homeDir: home,
+      projectDirectory: project,
+      sqliteAvailableOverride: true,
+    });
+    expect(docTrailingComma.projectRegistrations).toHaveLength(1);
+    expect(docTrailingComma.projectRegistrations![0]!.configStatus).toBe("valid");
+
+    writeFileSync(
+      configPath,
+      '{"mcpServers": {"bla": {"command": "npx", "args": ["-y", "bla-agents", "mcp"]',
+      "utf8",
+    );
+    const docUnclosed = runDoctor({
+      homeDir: home,
+      projectDirectory: project,
+      sqliteAvailableOverride: true,
+    });
+    expect(docUnclosed.healthy).toBe(true);
+    expect(docUnclosed.projectRegistrations).toHaveLength(1);
+    expect(docUnclosed.projectRegistrations![0]!.configStatus).toBe("malformed");
+    expect(docUnclosed.projectRegistrations![0]!.status).toBe("warn");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not block when a project .mcp.json is a FIFO",
+    async () => {
+      const home = makeTempDir("bla-doc-fifo-home-");
+      const project = makeTempDir("bla-doc-fifo-proj-");
+      const stateDir = makeTempDir("bla-doc-fifo-state-");
+      const fifoPath = join(project, ".mcp.json");
+      const mkfifo = spawnSync("mkfifo", [fifoPath]);
+      expect(mkfifo.status).toBe(0);
+
+      const doctorModule = resolve(process.cwd(), "dist/setup/doctor.js");
+      const script = [
+        `import { runDoctor } from ${JSON.stringify(doctorModule)};`,
+        `const report = runDoctor({ homeDir: process.argv[1], projectDirectory: process.argv[2], sqliteAvailableOverride: true, env: { PATH: "" } });`,
+        `process.stdout.write(JSON.stringify({ healthy: report.healthy, registrations: report.projectRegistrations ?? [] }));`,
+      ].join("\n");
+      const res = await runCli(process.execPath, ["--input-type=module", "-e", script, home, project], {
+        timeoutMs: 5000,
+        env: { ...process.env, BLA_STATE_DIR: stateDir },
+      });
+      expect(res.stderr).toBe("");
+      expect(res.status).toBe(0);
+      expect(JSON.parse(res.stdout)).toEqual({ healthy: true, registrations: [] });
+    },
+  );
 });
 
 describe("Issue #12: Release Version, Tag, Commit & Tarball Consistency + Dual Tarball Smoke Verification", () => {

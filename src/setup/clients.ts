@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { BLA_IDENTITY } from "../identity.js";
@@ -1576,21 +1577,18 @@ export function getClientConfigAdapter(
   return ADAPTERS["json-mcpServers"];
 }
 
+// `~/.claude.json` also carries project history, so the ceiling must fit real
+// client configs while still refusing unbounded reads from untrusted repos.
+export const MAX_CLIENT_MCP_CONFIG_BYTES = 8 * 1024 * 1024;
+
 export function readClientMcpConfig(
   configPath: string,
   format: ClientConfigFormat,
   serverName: string = BLA_IDENTITY.mcpServerName,
 ): ConfigReadResult {
-  if (!existsSync(configPath)) {
-    return {
-      status: "missing",
-      entry: null,
-      otherServersCount: 0,
-    };
-  }
-  let rawContent: string;
+  let read: ReturnType<typeof readBoundedRegularFile>;
   try {
-    rawContent = readFileSync(configPath, "utf8");
+    read = readBoundedRegularFile(configPath, MAX_CLIENT_MCP_CONFIG_BYTES);
   } catch (err) {
     return {
       status: "malformed",
@@ -1599,7 +1597,26 @@ export function readClientMcpConfig(
       otherServersCount: 0,
     };
   }
-  return getClientConfigAdapter(format).readServer(rawContent, serverName);
+  if (read.kind === "missing") {
+    return {
+      status: "missing",
+      entry: null,
+      otherServersCount: 0,
+    };
+  }
+  if (read.kind === "not-regular" || read.kind === "too-large") {
+    const reason =
+      read.kind === "not-regular"
+        ? read.detail
+        : `file is ${read.bytes} bytes (limit ${MAX_CLIENT_MCP_CONFIG_BYTES})`;
+    return {
+      status: "malformed",
+      entry: null,
+      error: `Failed to read configuration file '${configPath}': ${reason}`,
+      otherServersCount: 0,
+    };
+  }
+  return getClientConfigAdapter(format).readServer(read.bytes.toString("utf8"), serverName);
 }
 
 export function resolveSupportedAgentClients(

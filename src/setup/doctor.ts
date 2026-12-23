@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { getDatabaseSyncClass } from "../core/sqlite-runtime.js";
 import { SeededPrng } from "../core/prng.js";
 import { BLA_IDENTITY, REA_INTERNAL_LIMITS } from "../identity.js";
@@ -32,6 +33,7 @@ import { protectPythonSource } from "../shields/formats/python.js";
 import { protectWasmBinary } from "../shields/formats/wasm.js";
 import { transformJavaScriptWithBlaShield } from "../shields/javascript/ast-shield.js";
 import {
+  MAX_CLIENT_MCP_CONFIG_BYTES,
   readClientMcpConfig,
   resolveSupportedAgentClients,
   type ClientConfigFormat,
@@ -761,12 +763,17 @@ function inspectProjectRegistrations(
     if (readRes.status === "malformed") {
       // Only worth a line when the file is about BLA at all; clients differ in
       // how much non-JSON (comments, trailing commas) they tolerate, so this
-      // is a warning, not a verdict.
+      // is a warning, not a verdict. Re-check through the same bounded regular
+      // reader: a FIFO, link, directory, or oversized file refused above must
+      // never be re-opened whole here.
       let mentionsBla = false;
       try {
-        const raw = readFileSync(configPath, "utf8");
-        mentionsBla =
-          raw.includes(BLA_IDENTITY.packageName) || raw.includes(BLA_IDENTITY.packageAlias);
+        const bounded = readBoundedRegularFile(configPath, MAX_CLIENT_MCP_CONFIG_BYTES);
+        if (bounded.kind === "ok") {
+          const raw = bounded.bytes.toString("utf8");
+          mentionsBla =
+            raw.includes(BLA_IDENTITY.packageName) || raw.includes(BLA_IDENTITY.packageAlias);
+        }
       } catch {
         mentionsBla = false;
       }
