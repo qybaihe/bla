@@ -147,7 +147,7 @@ function refuseUnsafeSource(
     readonly failBuildOnError: boolean;
     readonly onSkip?: (fileName: string, reason: string) => void;
   },
-): { readonly errors: readonly { readonly text: string; readonly location: { readonly file: string } }[] } {
+): { errors: { text: string; location: { file: string } }[] } {
   noteSkip(reason, ctx);
   return {
     errors: [
@@ -582,7 +582,7 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
           namespace?: string;
         }) => Promise<
           | { contents: string; loader: JsLoaderType }
-          | { errors: readonly { text: string; location: { file: string } }[] }
+          | { errors: { text: string; location: { file: string } }[] }
           | null
         >,
       ) => void;

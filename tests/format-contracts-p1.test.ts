@@ -593,7 +593,11 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
         let registeredCallback:
           | ((args: {
               path: string;
-            }) => Promise<{ contents: string; loader: string } | null>)
+            }) => Promise<
+              | { contents: string; loader: string }
+              | { errors: { text: string; location: { file: string } }[] }
+              | null
+            >)
           | undefined;
         const esbuildPlugin = blaEsbuildPlugin();
         esbuildPlugin.setup({
@@ -604,12 +608,12 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
 
         expect(registeredCallback).toBeDefined();
         const tsxLoaded = await registeredCallback!({ path: tsxPath });
-        expect(tsxLoaded?.loader).toBe("tsx");
-        expect(tsxLoaded?.contents).toContain("<div");
+        expect(tsxLoaded && "contents" in tsxLoaded && tsxLoaded.loader).toBe("tsx");
+        expect(tsxLoaded && "contents" in tsxLoaded && tsxLoaded.contents).toContain("<div");
 
         const jsxLoaded = await registeredCallback!({ path: jsxPath });
-        expect(jsxLoaded?.loader).toBe("jsx");
-        expect(jsxLoaded?.contents).toContain("<button");
+        expect(jsxLoaded && "contents" in jsxLoaded && jsxLoaded.loader).toBe("jsx");
+        expect(jsxLoaded && "contents" in jsxLoaded && jsxLoaded.contents).toContain("<button");
       } finally {
         rmSync(tmpDir, { recursive: true, force: true });
       }
