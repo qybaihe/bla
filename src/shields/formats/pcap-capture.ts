@@ -35,6 +35,9 @@ const PCAP_SHIELD_MARKER = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
 /** Marked decoy packets inspection requires before it calls a capture protected. */
 const MIN_MARKED_DECOY_PACKETS = 8;
 
+/** Record-count ceiling shared by inspection and protection admission. */
+const MAX_PCAP_RECORDS = 100_000;
+
 /**
  * Upper bound of what REA's tshark field pass prints for one injected packet.
  * REA does not dissect a capture in full: it asks tshark for a fixed list of
@@ -339,7 +342,7 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
       packetCount++;
       // Stopping at the cap leaves bytes unread: the framing is not exact
       // even when every record read so far was well-formed.
-      if (packetCount > 100_000) {
+      if (packetCount > MAX_PCAP_RECORDS) {
         truncated = true;
         break;
       }
@@ -372,18 +375,24 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
  * the field pass and `exceedsTsharkJsonBudget` is true. Otherwise it is an
  * upper bound for the ordinary decoys (measured against REA `05be423`: 116 KiB
  * for the 160 bankrupt ones), the claim is false, and REA reads the decoys. A
- * small snapshot length can truncate ordinary frames. Non-Ethernet captures
- * are returned unchanged.
+ * small snapshot length can truncate ordinary frames. Non-Ethernet captures,
+ * captures whose snaplen cuts off the decoy marker, and captures that would
+ * exceed the inspection record ceiling once decoys are appended are returned
+ * unchanged.
  */
 /**
  * Refuse a capture whose record table does not tile the file: a record whose
  * `incl_len` runs past EOF, or a trailing fragment too short for a record
  * header, means the original packets are damaged. `protect` must not append
- * decoys to that and ship it. `inspectPcapCapture` stays read-only.
+ * decoys to that and ship it. Returns the record count so admission can reserve
+ * room for the injected decoys under the inspection cap. `inspectPcapCapture`
+ * stays read-only.
  */
-function assertPcapRecordTableComplete(bytes: Buffer, littleEndian: boolean): void {
+function assertPcapRecordTableComplete(bytes: Buffer, littleEndian: boolean): number {
   let at = 24;
+  let records = 0;
   while (at + 16 <= bytes.length) {
+    records += 1;
     const incl = littleEndian ? bytes.readUInt32LE(at + 8) : bytes.readUInt32BE(at + 8);
     const nextAt = at + 16 + incl;
     if (nextAt > bytes.length) {
@@ -398,6 +407,7 @@ function assertPcapRecordTableComplete(bytes: Buffer, littleEndian: boolean): vo
       `Invalid or truncated libpcap capture: ${bytes.length - at} trailing byte(s) at offset ${at} cannot form a record header; refusing to protect a capture with incomplete records.`,
     );
   }
+  return records;
 }
 
 export function protectPcapCaptureBuffer(
@@ -417,9 +427,10 @@ export function protectPcapCaptureBuffer(
   readonly answerFloodPackets: number;
   /**
    * False when the capture was returned byte-exact. The record framing the
-   * shield rewrites is Ethernet-specific, so other link types and a zero
-   * snaplen are passed through untouched — the caller must not report a patched
-   * section or a countered REA vector for that.
+   * shield rewrites is Ethernet-specific, so other link types, a zero or
+   * marker-truncating snaplen, and captures whose decoys would push the record
+   * table past the inspection cap are passed through untouched — the caller
+   * must not report a patched section or a countered REA vector for that.
    */
   readonly applied: boolean;
   /** Why the capture was left byte-exact; present only when `applied` is false. */
@@ -429,7 +440,7 @@ export function protectPcapCaptureBuffer(
   if (!header) {
     throw new Error("Invalid or truncated libpcap capture: expected a 24-byte global header with the pcap magic.");
   }
-  assertPcapRecordTableComplete(input, header.littleEndian);
+  const inputRecords = assertPcapRecordTableComplete(input, header.littleEndian);
   if (header.linkType !== LINKTYPE_ETHERNET || header.snaplen === 0) {
     return {
       buffer: input,
@@ -496,12 +507,23 @@ export function protectPcapCaptureBuffer(
     );
   }
 
-  // Ordinary decoys: REA's field pass grows with the packet count, not the
-  // payload size (upper bound). The flood: a lower bound of what it prints.
-  const estimatedTsharkJsonBytes =
-    floodPackets > 0
-      ? floodMinJsonBytes
-      : injected.length * REA_FIELD_PASS_BYTES_PER_PACKET;
+  // Inspection stops at MAX_PCAP_RECORDS with exactFraming: false. Reserve room
+  // for every appended record so an accepted capture stays verifiable, and skip
+  // byte-exact instead of throwing so one large capture does not abort a
+  // directory protect/harden run.
+  if (inputRecords + injected.length > MAX_PCAP_RECORDS) {
+    return {
+      buffer: input,
+      packetsInjected: 0,
+      canaryTokensEmbedded: 0,
+      diagnosticsEmbedded: 0,
+      estimatedTsharkJsonBytes: 0,
+      exceedsTsharkJsonBudget: false,
+      answerFloodPackets: 0,
+      applied: false,
+      skipReason: `capture has ${inputRecords} record(s) and injecting ${injected.length} decoy(s) would exceed the ${MAX_PCAP_RECORDS}-record inspection cap; the file was left byte-exact`,
+    };
+  }
 
   // A small snapshot length truncates the injected frames before the marker,
   // so the caller would be told `applied: true` while inspect counts zero
@@ -522,6 +544,13 @@ export function protectPcapCaptureBuffer(
       skipReason: `capture snaplen is ${header.snaplen}, too small to keep the decoy marker in at least ${MIN_MARKED_DECOY_PACKETS} injected packets; the file was left byte-exact`,
     };
   }
+
+  // Ordinary decoys: REA's field pass grows with the packet count, not the
+  // payload size (upper bound). The flood: a lower bound of what it prints.
+  const estimatedTsharkJsonBytes =
+    floodPackets > 0
+      ? floodMinJsonBytes
+      : injected.length * REA_FIELD_PASS_BYTES_PER_PACKET;
 
   return {
     buffer: Buffer.concat([input, ...injected]),
