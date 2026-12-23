@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.10.20] — 2026-12-23
+
+Python string-shield runtime-equivalence fixes preserving logical-line statement boundaries and keyword spacing during customer string encryption — integrating community PR #817 (thanks @lvhaojie456; 470 test files / 2,639 tests passing).
+
+### Fixed
+- **Python string encryption statement boundaries and keyword spacing (#817, merged as `e837653`, thanks @lvhaojie456):** `encodePythonCustomerStrings` (`src/shields/formats/python.ts`) now keeps logical-line `newline` tokens in the significant token stream so implicit concatenation only folds plain string literals within the same logical line, instead of merging literals across separate statements or dedents (`URL = "https://example.com"` followed by `"api" in URL`, or `x = "hello"` followed by `"world".upper()`) or skipping secrets followed by a standalone string statement. Parenthesized and backslash-continued implicit concatenations still fold into a single decoder call. When a plain string literal immediately follows a keyword with no whitespace (`return"hello"`, `if"a"in x:`), the replacement now inserts a separating space before the generated decoder identifier instead of gluing them into an undefined name. Pinned by executable-equivalence regressions in `tests/python-string-shield.test.ts` at `maximum` and `bankrupt`.
+
 ## [3.10.19] — 2026-12-22
 
 Escaped/split secret detection in HTML inline scripts, bounded `verify-weave` candidate reads, an exhaustion runtime parse guard, post-read descriptor re-validation for project configs, output-directory containment for bound sidecars, and a 256 MiB read ceiling across generated runtime integrity readers — integrating all 6 community PRs from #806–#811 plus review follow-up `372df47` (thanks @DeryFerd; 470 test files / 2,637 tests passing).
