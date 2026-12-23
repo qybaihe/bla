@@ -261,6 +261,8 @@ export interface PackagingGatesReport {
    * findings and raw `details` entries are omitted from this report.
    */
   readonly excluded?: readonly string[];
+  /** True when `excluded` stopped at its cap and omits more matched files. */
+  readonly excludedTruncated?: boolean;
   /** Raw per-gate reports for agents that need detail. */
   readonly details: {
     readonly seals: readonly SealCommitmentReport[];
@@ -983,7 +985,12 @@ export function scanPackagingGates(
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
     ...(skippedListing.truncated ? { skippedHardenedOutputsTruncated: true } : {}),
-    ...(excluded.length > 0 ? { excluded: excluded.slice(0, 24) } : {}),
+    ...(excluded.length > 0
+      ? {
+          excluded: excluded.slice(0, 24),
+          ...(excluded.length > 24 ? { excludedTruncated: true } : {}),
+        }
+      : {}),
     details: {
       seals,
       wasmParams,
