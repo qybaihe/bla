@@ -6,12 +6,12 @@ import {
 
 const PCAP_MAGIC = 0xa1b2c3d4;
 
-function globalHeader(linkType = 1): Buffer {
+function globalHeader(linkType = 1, snaplen = 65535): Buffer {
   const h = Buffer.alloc(24, 0);
   h.writeUInt32LE(PCAP_MAGIC, 0);
   h.writeUInt16LE(2, 4);
   h.writeUInt16LE(4, 6);
-  h.writeUInt32LE(65535, 16);
+  h.writeUInt32LE(snaplen, 16);
   h.writeUInt32LE(linkType, 20);
   return h;
 }
@@ -81,6 +81,30 @@ describe("protect refuses a libpcap capture whose record table is incomplete", (
     expect(() =>
       protectPcapCaptureBuffer(atCap, { intensity: "balanced", seed: "pcap-cap" }),
     ).not.toThrow();
+  });
+
+  it("refuses a snaplen too small to retain the decoy marker instead of claiming applied", () => {
+    for (const snaplen of [64, 96, 160]) {
+      const input = globalHeader(1, snaplen);
+      const result = protectPcapCaptureBuffer(input, {
+        intensity: "balanced",
+        seed: "pcap-snaplen",
+      });
+      expect(result.applied).toBe(false);
+      expect(result.packetsInjected).toBe(0);
+      expect(result.buffer.equals(input)).toBe(true);
+      expect(result.skipReason).toMatch(/snaplen/i);
+    }
+
+    const usable = globalHeader(1, 200);
+    const result = protectPcapCaptureBuffer(usable, {
+      intensity: "balanced",
+      seed: "pcap-snaplen",
+    });
+    expect(result.applied).toBe(true);
+    const inspected = inspectPcapCapture(result.buffer);
+    expect(inspected.decoyPacketCount).toBeGreaterThanOrEqual(8);
+    expect(inspected.blaProtected).toBe(true);
   });
 
   it("still protects a well-formed capture", () => {
