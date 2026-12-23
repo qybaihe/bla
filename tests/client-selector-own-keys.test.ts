@@ -1,5 +1,12 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getClientConfigAdapter, normalizeClientId } from "../src/setup/clients.js";
+import {
+  getClientConfigAdapter,
+  normalizeClientId,
+  readClientMcpConfig,
+} from "../src/setup/clients.js";
 import { parseCliArgs } from "../src/cli.js";
 
 describe("client selectors", () => {
@@ -11,6 +18,31 @@ describe("client selectors", () => {
     const adapter = getClientConfigAdapter(name);
     expect(adapter.format).toBe("json-mcpServers");
     expect(adapter.readServer("{}").status).toBe("not_configured");
+  });
+  it("reads client MCP configs through bounded regular-file checks", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-mcp-config-"));
+    try {
+      const directoryConfig = join(dir, ".mcp.json");
+      mkdirSync(directoryConfig);
+      const directoryRes = readClientMcpConfig(directoryConfig, "json-mcpServers", "bla");
+      expect(directoryRes.status).toBe("malformed");
+      expect(directoryRes.error).toMatch(/not a regular file/i);
+
+      const largeConfig = join(dir, "large.json");
+      writeFileSync(largeConfig, Buffer.alloc(8 * 1024 * 1024 + 1, 0x20));
+      const largeRes = readClientMcpConfig(largeConfig, "json-mcpServers", "bla");
+      expect(largeRes.status).toBe("malformed");
+      expect(largeRes.error).toMatch(/limit/i);
+
+      const okConfig = join(dir, "ok.json");
+      writeFileSync(
+        okConfig,
+        JSON.stringify({ mcpServers: { bla: { command: "npx", args: ["bla-agents", "mcp"] } } }),
+      );
+      expect(readClientMcpConfig(okConfig, "json-mcpServers", "bla").status).toBe("valid");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("keeps normalized aliases and explicit formats", () => {
     expect(normalizeClientId("  CLAUDE-CODE ")).toBe("claude_code");
