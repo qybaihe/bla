@@ -20,6 +20,12 @@ import {
 
 // --- Erlang BEAM ------------------------------------------------------------
 
+function u32(value: number): Buffer {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(value >>> 0);
+  return b;
+}
+
 /** A minimal but complete `FOR1`/`BEAM` container holding one empty `AtU8` chunk. */
 function beamWithOneChunk(): Buffer {
   const formSize = 4 + 8; // "BEAM" + chunk header (name + size), empty payload
@@ -53,6 +59,33 @@ describe("Erlang BEAM parser fail-closed contracts", () => {
     const inspection = inspectErlangBeam(beamWithOneChunk());
     expect(inspection.validMagic).toBe(true);
     expect(inspection.chunkNames).toContain("AtU8");
+  });
+
+  it("still reports a protected large module after the chunk budget is already met", () => {
+    // A valid module with 70 chunks already sits at the balanced target of 72:
+    // the shield has to plant its minimum decoy chunks so protect -> inspect
+    // round-trips as protected instead of reporting false.
+    const chunks: Buffer[] = [];
+    const atomBody = Buffer.alloc(4 + 1 + 3);
+    atomBody.writeInt32BE(1, 0);
+    atomBody.writeUInt8(3, 4);
+    atomBody.write("mod", 5, "ascii");
+    const at = Buffer.concat([Buffer.from("AtU8", "latin1"), u32(atomBody.length), atomBody]);
+    chunks.push(at);
+    for (let i = 1; i < 70; i++) {
+      const payload = Buffer.alloc(4, 0x41);
+      chunks.push(Buffer.concat([Buffer.from("Code", "latin1"), u32(payload.length), payload]));
+    }
+    const form = Buffer.concat([Buffer.from("BEAM", "latin1"), ...chunks]);
+    const large = Buffer.concat([Buffer.from("FOR1", "latin1"), u32(form.length), form]);
+
+    const protectedBuf = protectErlangBeamBuffer(large, {
+      intensity: "balanced",
+      seed: "beam-large",
+    });
+    const inspected = inspectErlangBeam(protectedBuf.buffer);
+    expect(protectedBuf.chunksInjected).toBeGreaterThanOrEqual(4);
+    expect(inspected.blaProtected).toBe(true);
   });
 });
 
