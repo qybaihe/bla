@@ -2310,12 +2310,22 @@ function mcpEditDistance(a: string, b: string): number {
   return previous[b.length]!;
 }
 
+const MAX_MCP_SUGGEST_INPUT_CHARS = 128;
+
 function suggestMcpName(input: string, candidates: readonly string[]): string | undefined {
+  // Unknown tool names and argument keys are not covered by MAX_STRING_ARG_CHARS:
+  // bound before normalizing or running O(N*M) edit distance on the stdio loop.
+  if (input.length > MAX_MCP_SUGGEST_INPUT_CHARS) return undefined;
   const target = mcpNormalizeName(input);
   let best: string | undefined;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of candidates) {
-    const distance = mcpEditDistance(target, mcpNormalizeName(candidate));
+    const normalizedCandidate = mcpNormalizeName(candidate);
+    const longest = Math.max(target.length, normalizedCandidate.length);
+    const threshold = Math.max(1, Math.floor(longest * 0.34));
+    const lengthDiff = Math.abs(target.length - normalizedCandidate.length);
+    if (lengthDiff > threshold || lengthDiff >= bestDistance) continue;
+    const distance = mcpEditDistance(target, normalizedCandidate);
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
