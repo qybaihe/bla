@@ -1,4 +1,4 @@
-import { BLA_IDENTITY } from "../identity.js";
+import { BLA_IDENTITY, BLA_REPORT_SCHEMA_VERSION } from "../identity.js";
 import { escapeNonAsciiForTerminal, stringifySanitizedJson } from "../core/terminal-text.js";
 import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
@@ -57,6 +57,7 @@ import {
 } from "../engine/wasm-seal-xor-known-plaintext-lint.js";
 import {
   scanPackagingGates,
+  resolvePackagingGatesConfig,
   type PackagingGatesReport,
 } from "../engine/packaging-gates.js";
 import {
@@ -2167,38 +2168,49 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
     typeof args.directory === "string" && args.directory.length > 0
       ? resolvePath(args.directory)
       : process.cwd();
+  // Match CLI lint and hardenProject: project config supplies exclude, allow
+  // flags, and intensity unless the call overrides them explicitly.
+  const { config: cfg, exclude: configExclude } = resolvePackagingGatesConfig(directory);
+  const argExclude = stringListArg(args.exclude);
+  const exclude = [...new Set([...configExclude, ...(argExclude ?? [])])];
+  const allow = (arg: unknown, cfgValue: boolean | undefined): boolean =>
+    arg === true || cfgValue === true;
   const intensity =
     args.intensity === "stealth" ||
     args.intensity === "balanced" ||
     args.intensity === "maximum" ||
     args.intensity === "bankrupt"
       ? args.intensity
-      : "bankrupt";
+      : (cfg.intensity ?? "bankrupt");
   return scanPackagingGates({
     directory,
     intensity,
     includeProtectTimeGates: true,
-    ...(args.allow_plaintext_seal === true ? { allowPlaintextSeal: true } : {}),
-    ...(args.allow_wasm_clear_params === true
+    ...(allow(args.allow_plaintext_seal, cfg.allowPlaintextSeal)
+      ? { allowPlaintextSeal: true }
+      : {}),
+    ...(allow(args.allow_wasm_clear_params, cfg.allowWasmClearParamCarriers)
       ? { allowWasmClearParamCarriers: true }
       : {}),
-    ...(args.allow_js_aes_unwrap === true ? { allowJsAesUnwrap: true } : {}),
-    ...(args.allow_js_wasm_hydrate_dump === true
+    ...(allow(args.allow_js_aes_unwrap, cfg.allowJsAesUnwrap)
+      ? { allowJsAesUnwrap: true }
+      : {}),
+    ...(allow(args.allow_js_wasm_hydrate_dump, cfg.allowJsWasmHydrateDump)
       ? { allowJsWasmHydrateDump: true }
       : {}),
-    ...(args.allow_wasm_xor_mask_sidecar === true
+    ...(allow(args.allow_wasm_xor_mask_sidecar, cfg.allowWasmXorMaskSidecar)
       ? { allowWasmXorMaskSidecar: true }
       : {}),
-    ...(args.allow_wasm_seal_xor_known_plaintext === true
+    ...(allow(args.allow_wasm_seal_xor_known_plaintext, cfg.allowWasmSealXorKnownPlaintext)
       ? { allowWasmSealXorKnownPlaintext: true }
       : {}),
-    ...(args.allow_lane_independent === true
+    ...(allow(args.allow_lane_independent, cfg.allowLaneIndependentGates)
       ? { allowLaneIndependentGates: true }
       : {}),
-    ...(args.allow_stable_panel_derive === true
+    ...(allow(args.allow_stable_panel_derive, cfg.allowStablePanelDeriveAbi)
       ? { allowStablePanelDeriveAbi: true }
       : {}),
-    ...(args.allow_panel_offline_oracle === true
+    ...(allow(args.allow_panel_offline_oracle, cfg.allowPanelOfflineOracle)
       ? { allowPanelOfflineOracle: true }
       : {}),
     ...(args.allow_plaintext_string === true
@@ -2213,12 +2225,10 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
     ...(args.allow_missing_bind_runtime === true
       ? { allowMissingBindRuntime: true }
       : {}),
-    ...(args.allow_release_hygiene_leak === true
+    ...(allow(args.allow_release_hygiene_leak, cfg.allowReleaseHygieneLeak)
       ? { allowReleaseHygieneLeak: true }
       : {}),
-    ...(stringListArg(args.exclude) !== undefined
-      ? { exclude: stringListArg(args.exclude)! }
-      : {}),
+    ...(exclude.length > 0 ? { exclude } : {}),
   });
 }
 
@@ -2290,6 +2300,52 @@ function runLintWasmSealXorKnownPlaintext(args: Record<string, unknown>): WasmSe
   return lintWasmSealXorKnownPlaintextFile(abs, seal);
 }
 
+function mcpNormalizeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
+function mcpEditDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = previous[0]!;
+    previous[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = previous[j]!;
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      previous[j] = Math.min(previous[j]! + 1, previous[j - 1]! + 1, diagonal + cost);
+      diagonal = above;
+    }
+  }
+  return previous[b.length]!;
+}
+
+const MAX_MCP_SUGGEST_INPUT_CHARS = 128;
+
+function suggestMcpName(input: string, candidates: readonly string[]): string | undefined {
+  // Unknown tool names and argument keys are not covered by MAX_STRING_ARG_CHARS:
+  // bound before normalizing or running O(N*M) edit distance on the stdio loop.
+  if (input.length > MAX_MCP_SUGGEST_INPUT_CHARS) return undefined;
+  const target = mcpNormalizeName(input);
+  let best: string | undefined;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const normalizedCandidate = mcpNormalizeName(candidate);
+    const longest = Math.max(target.length, normalizedCandidate.length);
+    const threshold = Math.max(1, Math.floor(longest * 0.34));
+    const lengthDiff = Math.abs(target.length - normalizedCandidate.length);
+    if (lengthDiff > threshold || lengthDiff >= bestDistance) continue;
+    const distance = mcpEditDistance(target, normalizedCandidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  if (best === undefined) return undefined;
+  const longest = Math.max(target.length, mcpNormalizeName(best).length);
+  return bestDistance <= Math.max(1, Math.floor(longest * 0.34)) ? best : undefined;
+}
+
 export function validateMcpToolCall(
   params: unknown,
 ):
@@ -2321,10 +2377,14 @@ export function validateMcpToolCall(
 
   const tool = BLA_MCP_TOOLS.find((t) => t.name === params.name);
   if (!tool) {
+    const suggestion = suggestMcpName(
+      params.name,
+      BLA_MCP_TOOLS.map((candidate) => candidate.name),
+    );
     return {
       ok: false,
       code: -32602,
-      message: `Invalid params: unknown BLA MCP tool '${params.name}'`,
+      message: `Invalid params: unknown BLA MCP tool '${params.name}'${suggestion !== undefined ? ` (did you mean '${suggestion}'?)` : ""}`,
     };
   }
 
@@ -2354,10 +2414,11 @@ export function validateMcpToolCall(
   const allowedProps = tool.inputSchema.properties;
   for (const key of Object.keys(rawArgs)) {
     if (!Object.hasOwn(allowedProps, key)) {
+      const suggestion = suggestMcpName(key, Object.keys(allowedProps));
       return {
         ok: false,
         code: -32602,
-        message: `Invalid params for '${tool.name}': unknown argument '${key}'`,
+        message: `Invalid params for '${tool.name}': unknown argument '${key}'${suggestion !== undefined ? ` (did you mean '${suggestion}'?)` : ""}`,
       };
     }
   }
@@ -3513,6 +3574,10 @@ export async function handleMcpRequest(
           refused = result.status === "unverified" || result.status === "fail";
         }
 
+        const responsePayload =
+          typeof payload === "object" && payload !== null && !Array.isArray(payload)
+            ? { ...(payload as Record<string, unknown>), schemaVersion: BLA_REPORT_SCHEMA_VERSION }
+            : payload;
         return {
           jsonrpc: "2.0",
           id: req.id,
@@ -3523,10 +3588,10 @@ export async function handleMcpRequest(
                 // Same rule as the CLI: artifact-derived names must not carry
                 // C1 control bytes into host-rendered output. JSON.stringify
                 // leaves U+0080-U+009F intact; stringifySanitizedJson escapes them.
-                text: stringifySanitizedJson(payload, null, 2),
+                text: stringifySanitizedJson(responsePayload, null, 2),
               },
             ],
-            structuredContent: payload,
+            structuredContent: responsePayload,
             // A refused write is a tool-level error the agent must act on.
             isError: refused,
           },

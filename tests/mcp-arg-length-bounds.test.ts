@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleMcpRequest,
@@ -73,6 +74,46 @@ describe("MCP string-length and numeric magnitude bounds", () => {
       for (const fn of Object.values(handlers)) expect(fn).not.toHaveBeenCalled();
     },
   );
+
+  it("suggests the closest known tool and argument names", async () => {
+    const tool = await call("bla_hardne", {});
+    expect(tool.res?.error?.code).toBe(-32602);
+    expect(tool.res?.error?.message).toContain("did you mean 'bla_harden'");
+
+    const dryRun = await call("bla_harden", { dryRun: true });
+    expect(dryRun.res?.error?.code).toBe(-32602);
+    expect(dryRun.res?.error?.message).toMatch(
+      /unknown argument 'dryRun'.*did you mean 'dry_run'/,
+    );
+
+    const selfSeal = await call("bla_harden", { selfSeal: true });
+    expect(selfSeal.res?.error?.code).toBe(-32602);
+    expect(selfSeal.res?.error?.message).toMatch(
+      /unknown argument 'selfSeal'.*did you mean 'self_seal'/,
+    );
+  });
+
+  it("skips did-you-mean edit distance for oversized unknown tool and argument names", async () => {
+    const oversizedTool = `bla_harden${"x".repeat(1024 * 1024)}`;
+    const toolStart = performance.now();
+    const tool = await call(oversizedTool, {});
+    const toolElapsed = performance.now() - toolStart;
+    expect(tool.res?.error?.code).toBe(-32602);
+    expect(tool.res?.error?.message).toContain("unknown BLA MCP tool");
+    expect(tool.res?.error?.message).not.toContain("did you mean");
+    expect(toolElapsed).toBeLessThan(50);
+    for (const fn of Object.values(tool.handlers)) expect(fn).not.toHaveBeenCalled();
+
+    const oversizedKey = `dry_run${"x".repeat(1024 * 1024)}`;
+    const argStart = performance.now();
+    const arg = await call("bla_harden", { [oversizedKey]: true });
+    const argElapsed = performance.now() - argStart;
+    expect(arg.res?.error?.code).toBe(-32602);
+    expect(arg.res?.error?.message).toContain("unknown argument");
+    expect(arg.res?.error?.message).not.toContain("did you mean");
+    expect(argElapsed).toBeLessThan(50);
+    for (const fn of Object.values(arg.handlers)) expect(fn).not.toHaveBeenCalled();
+  });
 
   it("rejects a string array item beyond the default character cap", async () => {
     const { res, handlers } = await call("bla_harden", {

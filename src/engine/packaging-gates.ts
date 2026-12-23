@@ -10,7 +10,10 @@
  * secrecy against full WASM RE / online guessing / SMT (R8–R12 residual).
  */
 
-import { basename, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { loadBlaConfig, type BlaProjectConfig } from "../core/config.js";
 import { listKnownBlaOutputsWithStatus } from "../core/output-registry.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, isInsideBuildOutput } from "./harden-apply.js";
@@ -261,6 +264,8 @@ export interface PackagingGatesReport {
    * findings and raw `details` entries are omitted from this report.
    */
   readonly excluded?: readonly string[];
+  /** True when `excluded` stopped at its cap and omits more matched files. */
+  readonly excludedTruncated?: boolean;
   /** Raw per-gate reports for agents that need detail. */
   readonly details: {
     readonly seals: readonly SealCommitmentReport[];
@@ -552,6 +557,66 @@ function buildGateRemediationMeta(
         sourceRefactorRecipe: `Delete or exclude leaked environment artifact \`${rel}\` (SOLUTION/writeup notes, populated \`.env\`, SSH/PEM private keys, or \`.pdb\`/\`.dSYM\`/\`.dwp\` debug databases) from the release directory before hardening.`,
       };
   }
+}
+
+function loadPackagingGatesTargetConfig(
+  absTarget: string,
+): { config: BlaProjectConfig; sourcePath: string | null } {
+  const configDir =
+    existsSync(absTarget) && statSync(absTarget).isDirectory()
+      ? absTarget
+      : dirname(absTarget);
+  let loaded = loadBlaConfig(configDir);
+  if (
+    loaded.sourcePath === null &&
+    (BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(configDir))
+  ) {
+    loaded = loadBlaConfig(dirname(configDir));
+  }
+  return loaded;
+}
+
+function rebasePackagingExcludePatterns(
+  patterns: readonly string[] | undefined,
+  configDir: string,
+  scanDir: string,
+): string[] {
+  const out = new Set<string>();
+  const root = resolve(configDir);
+  const scan = resolve(scanDir);
+  for (const raw of patterns ?? []) {
+    out.add(raw);
+    if (root === scan) continue;
+    const normalized = raw.trim().replaceAll("\\", "/");
+    if (normalized.length === 0) continue;
+    const resolvedPattern = resolve(root, normalized);
+    const rel = relative(scan, resolvedPattern);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
+      const rebased = (rel || basename(resolvedPattern)).split(sep).join("/");
+      if (rebased.length > 0) out.add(rebased);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Project config for a packaging-gates target (its directory, the parent of a
+ * single-file target, or the project above a build-output directory), with
+ * config-root-anchored `exclude` globs rebased onto the scan root so
+ * `dist/vendor.js` still matches when linting `dist/` directly. A pre-loaded
+ * explicit config (`--config`) takes precedence over target lookup.
+ */
+export function resolvePackagingGatesConfig(
+  target: string,
+  loadedConfig?: { readonly config: BlaProjectConfig; readonly sourcePath: string | null },
+): { readonly config: BlaProjectConfig; readonly exclude: string[] } {
+  const absDir = resolve(target);
+  const loaded = loadedConfig?.sourcePath ? loadedConfig : loadPackagingGatesTargetConfig(absDir);
+  const configDir = loaded.sourcePath !== null ? dirname(loaded.sourcePath) : absDir;
+  return {
+    config: loaded.config,
+    exclude: rebasePackagingExcludePatterns(loaded.config.exclude, configDir, absDir),
+  };
 }
 
 /**
@@ -924,12 +989,14 @@ export function scanPackagingGates(
     0,
   );
   const excluded = [...excludedPaths].sort();
+  const excludedTruncated = excluded.length > 24;
+  const reportedExcluded = excluded.slice(0, 24);
   const skippedNote =
     (skippedHardenedOutputs.length > 0
       ? ` ${skippedListing.truncated ? "At least " : ""}${skippedHardenedOutputs.length} BLA-hardened output file(s) were not linted (see skippedHardenedOutputs${skippedListing.truncated ? ", which lists the first 24" : ""}) — lint the files they were built from.`
       : "") +
-    (excluded.length > 0
-      ? ` ${excluded.length} linted file(s) matched exclude and were left out of the report (see excluded).`
+    (reportedExcluded.length > 0
+      ? ` ${excludedTruncated ? "At least " : ""}${reportedExcluded.length} linted file(s) matched exclude and were left out of the report (see excluded${excludedTruncated ? ", which lists the first 24" : ""}).`
       : "") +
     (foldedSources > 0
       ? ` ${foldedSources} finding(s) repeat in the source a build-output file was made from; they are listed once, on the file that ships (sameFindingInSource).`
@@ -983,7 +1050,12 @@ export function scanPackagingGates(
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
     ...(skippedListing.truncated ? { skippedHardenedOutputsTruncated: true } : {}),
-    ...(excluded.length > 0 ? { excluded: excluded.slice(0, 24) } : {}),
+    ...(reportedExcluded.length > 0
+      ? {
+          excluded: reportedExcluded,
+          ...(excludedTruncated ? { excludedTruncated: true } : {}),
+        }
+      : {}),
     details: {
       seals,
       wasmParams,
@@ -1160,6 +1232,20 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
     report.oneLineAdvice,
     report.honestyNote,
   ];
+  const truncatedGates = report.coverage
+    .filter((entry) => entry.truncated)
+    .map((entry) => entry.gate);
+  if (truncatedGates.length > 0) {
+    lines.push(
+      `WARNING: coverage truncated for ${truncatedGates.map((gate) => sanitizeTerminalText(gate)).join(", ")} — findings for those gates may be incomplete.`,
+    );
+  }
+  if (report.skippedHardenedOutputsTruncated === true) {
+    lines.push("WARNING: skippedHardenedOutputs lists only the first 24 files.");
+  }
+  if (report.excludedTruncated === true) {
+    lines.push("WARNING: excluded lists only the first 24 files.");
+  }
   if (report.findings.length === 0) {
     lines.push("  (no findings)");
     return lines.join("\n");
@@ -1170,6 +1256,21 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
       `  [${tag}] ${f.gate} · ${sanitizeTerminalText(f.relativePath)} · ${f.findingCount} finding(s)`,
     );
     lines.push(`    ${sanitizeTerminalText(f.oneLineAdvice)}`);
+    if (f.enforcedByHarden !== undefined) {
+      lines.push(`    enforcedByHarden: ${f.enforcedByHarden}`);
+    }
+    if (f.recommendedMcpTool !== undefined) {
+      lines.push(`    recommended tool: ${sanitizeTerminalText(f.recommendedMcpTool)}`);
+    }
+    if (f.evidence !== undefined && f.evidence.length > 0) {
+      lines.push("    evidence:");
+      for (const row of f.evidence) {
+        const where =
+          typeof row.line === "number" && row.line >= 1 ? `line ${row.line}` : "line unknown";
+        const detail = row.detail !== undefined ? `: ${sanitizeTerminalText(row.detail)}` : "";
+        lines.push(`      - [${sanitizeTerminalText(row.id)}] ${where}${detail}`);
+      }
+    }
     if (f.sameFindingInSource !== undefined && f.sameFindingInSource.length > 0) {
       lines.push(
         `    same finding in its source: ${f.sameFindingInSource.map((s) => sanitizeTerminalText(s)).join(", ")}`,
@@ -1195,6 +1296,14 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
  * informational findings become `note`, and paths are emitted with forward
  * slashes so GitHub can match them to repository files.
  */
+function packagingGateFingerprint(ruleId: string, relativePath: string): string {
+  // Keep the identity on the rule + file only: finding counts and advice text
+  // change between runs and must not reopen or churn code-scanning alerts.
+  return createHash("sha256")
+    .update(`${ruleId}\0${relativePath.replaceAll("\\", "/")}`)
+    .digest("hex");
+}
+
 export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog {
   const rulesMap = new Map<
     string,
@@ -1202,9 +1311,12 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
       id: string;
       name: string;
       shortDescription: { text: string };
+      help: { text: string };
+      helpUri: string;
       defaultConfiguration: { level: "error" | "warning" | "note" };
     }
   >();
+  const helpUri = `${BLA_IDENTITY.repositoryUrl}/blob/main/docs/cli-and-mcp.md#reading-a-lint-report`;
   const results: SarifLog["runs"][0]["results"][number][] = [];
   // Same ordering sarif.ts uses: a rule's default level must reflect the worst
   // finding it carries. Taking it from the first finding alone understated a
@@ -1233,21 +1345,31 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
         shortDescription: {
           text: `BLA packaging gate '${f.gate}' (${f.shouldRefuseBankrupt ? "bankrupt refusal" : level === "warning" ? "warning" : "informational"})`,
         },
+        help: { text: sanitizeTerminalText(f.remediationRecipe ?? f.oneLineAdvice) },
+        helpUri,
         defaultConfiguration: { level },
       });
     } else if (levelRank[level] > levelRank[existingRule.defaultConfiguration.level]) {
       existingRule.defaultConfiguration = { level };
     }
+    const startLine = f.evidence?.find(
+      (evidence) =>
+        typeof evidence.line === "number" && Number.isInteger(evidence.line) && evidence.line >= 1,
+    )?.line;
     results.push({
       ruleId,
       level,
       message: {
         text: `${f.gate}: ${f.findingCount} finding(s) — ${sanitizeTerminalText(f.oneLineAdvice)}`,
       },
+      partialFingerprints: {
+        "blaPackagingGate/v1": packagingGateFingerprint(ruleId, f.relativePath),
+      },
       locations: [
         {
           physicalLocation: {
             artifactLocation: { uri: sarifArtifactUri(f.relativePath) },
+            ...(startLine !== undefined ? { region: { startLine } } : {}),
           },
         },
       ],

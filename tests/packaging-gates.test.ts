@@ -7,6 +7,8 @@ import {
   evaluateHardenProjectPackagingBlocks,
   formatPackagingGatesReport,
   scanPackagingGates,
+  type PackagingGateFinding,
+  type PackagingGatesReport,
 } from "../src/engine/packaging-gates.js";
 import { buildTestWasmWithXorMaskSidecar } from "../src/engine/wasm-xor-mask-sidecar-lint.js";
 
@@ -205,5 +207,46 @@ describe("a finding on a build-output file and on the source it was made from", 
     );
     expect(secrets.map((f) => f.relativePath).sort()).toEqual(["lib/license.cjs", "src/license.cjs"]);
     expect(secrets.every((f) => f.sameFindingInSource === undefined)).toBe(true);
+  });
+
+  it("prints evidence rows, truncated coverage, recommended tool, and harden enforcement", () => {
+    const finding: PackagingGateFinding = {
+      gate: "plaintext-secret",
+      path: "/tmp/dist/license.cjs",
+      relativePath: "dist/license.cjs",
+      shouldRefuseBankrupt: true,
+      oneLineAdvice: "advice",
+      findingCount: 3,
+      evidence: [
+        { id: "plaintext-flag-literal", severity: "error", line: 7, detail: "FLAG{example}" },
+      ],
+      remediationRecipe: "Encrypt the literal.",
+      recommendedMcpTool: "bla_encrypt_strings",
+      enforcedByHarden: false,
+    };
+    const report = {
+      schema: PACKAGING_GATES_SCHEMA,
+      directory: "/tmp",
+      intensity: "bankrupt",
+      findings: [finding],
+      blocking: [finding],
+      remediationPlan: [],
+      shouldRefuseBankrupt: true,
+      gateCounts: { "plaintext-secret": 1 },
+      coverage: [{ gate: "plaintext-secret", reports: 1, truncated: true }],
+      oneLineAdvice: "advice",
+      honestyNote: "honesty",
+      details: {} as PackagingGatesReport["details"],
+    } as unknown as PackagingGatesReport;
+
+    const text = formatPackagingGatesReport(report);
+    expect(text).toContain("evidence:");
+    expect(text).toContain("plaintext-flag-literal");
+    expect(text).toContain("line 7");
+    expect(text).toContain("FLAG{example}");
+    expect(text).toContain("recommended tool: bla_encrypt_strings");
+    expect(text).toContain("enforcedByHarden: false");
+    expect(text).toContain("truncated");
+    expect(text).toContain("plaintext-secret");
   });
 });

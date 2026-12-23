@@ -27,6 +27,13 @@ export const BLA_IDENTITY = Object.freeze({
  */
 export const BLA_REPORT_SCHEMA_VERSION = "bla-agents-report/v1" as const;
 
+/** Attach the versioned report-envelope marker to a JSON object report. */
+export function withReportSchemaVersion<T extends object>(
+  report: T,
+): T & { schemaVersion: string } {
+  return { ...report, schemaVersion: BLA_REPORT_SCHEMA_VERSION };
+}
+
 /**
  * Exact internal resource limits & sentinels extracted from REA (`morluto/rea`):
  * - `src/domain/javascript/javascriptSemanticResourceLimits.ts`

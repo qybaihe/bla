@@ -18,6 +18,8 @@ export interface SarifLog {
             readonly id: string;
             readonly name: string;
             readonly shortDescription: { readonly text: string };
+            readonly help?: { readonly text: string; readonly markdown?: string };
+            readonly helpUri?: string;
             readonly defaultConfiguration: {
               readonly level: "error" | "warning" | "note";
             };
@@ -28,6 +30,7 @@ export interface SarifLog {
         readonly ruleId: string;
         readonly level: "error" | "warning" | "note";
         readonly message: { readonly text: string };
+        readonly partialFingerprints?: Readonly<Record<string, string>>;
         readonly locations: readonly [
           {
             readonly physicalLocation: {
