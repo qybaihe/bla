@@ -1,8 +1,56 @@
-import { readdirSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const probeControl = vi.hoisted(() => ({ failLint: false, failWeave: false }));
+
+vi.mock("../src/engine/packaging-gates.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/engine/packaging-gates.js")>();
+  return {
+    ...actual,
+    scanPackagingGates: (...args: Parameters<typeof actual.scanPackagingGates>) => {
+      if (probeControl.failLint) throw new Error("lint probe failure");
+      return actual.scanPackagingGates(...args);
+    },
+  };
+});
+
+vi.mock("../src/shields/weave/weave-decoy.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/shields/weave/weave-decoy.js")>();
+  return {
+    ...actual,
+    verifyWeaveTarget: (...args: Parameters<typeof actual.verifyWeaveTarget>) => {
+      if (probeControl.failWeave) throw new Error("weave probe failure");
+      return actual.verifyWeaveTarget(...args);
+    },
+  };
+});
+
 import { runDoctor } from "../src/setup/doctor.js";
 import { formatDoctorReport } from "../src/ui/reporter.js";
+
+const tempRoots: string[] = [];
+function makeTempRoot(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+function stubOsTempDir(dir: string): void {
+  vi.stubEnv("TMPDIR", dir);
+  vi.stubEnv("TEMP", dir);
+  vi.stubEnv("TMP", dir);
+}
+
+afterEach(() => {
+  probeControl.failLint = false;
+  probeControl.failWeave = false;
+  vi.unstubAllEnvs();
+  for (const dir of tempRoots.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("doctor reports every empirically-verified shield", () => {
   const report = runDoctor({ homeDir: "/nonexistent-bla-home" });
@@ -56,13 +104,67 @@ describe("doctor reports every empirically-verified shield", () => {
     expect(text).toContain("IL2CPP Metadata");
   });
 
-  it("probes packaging-gates lint and weave verification with temp fixtures", () => {
+  it("probes packaging-gates lint and weave verification and cleans up its isolated temp dir", () => {
     expect(report.engines.packagingGatesLint).toBe("ready");
     expect(report.engines.weaveVerifier).toBe("ready");
-    const leftover = readdirSync(tmpdir()).filter(
-      (name) => name.startsWith("bla-doctor-lint-") || name.startsWith("bla-doctor-weave-"),
-    );
-    expect(leftover).toEqual([]);
+
+    const isolatedTmp = makeTempRoot("bla-doctor-test-tmp-");
+    const isolatedHome = makeTempRoot("bla-doctor-test-home-");
+    stubOsTempDir(isolatedTmp);
+    const isolatedReport = runDoctor({ homeDir: isolatedHome, sqliteAvailableOverride: true });
+    expect(isolatedReport.engines.packagingGatesLint).toBe("ready");
+    expect(isolatedReport.engines.weaveVerifier).toBe("ready");
+    expect(readdirSync(isolatedTmp)).toEqual([]);
+    expect(readdirSync(isolatedHome)).toEqual([]);
+  });
+
+  it("cleans up probe temp directories even when the probes throw", () => {
+    const isolatedTmp = makeTempRoot("bla-doctor-throw-tmp-");
+    const isolatedHome = makeTempRoot("bla-doctor-throw-home-");
+    stubOsTempDir(isolatedTmp);
+    probeControl.failLint = true;
+    probeControl.failWeave = true;
+
+    const failed = runDoctor({ homeDir: isolatedHome, sqliteAvailableOverride: true });
+    expect(failed.engines.packagingGatesLint).toBe("unavailable");
+    expect(failed.engines.weaveVerifier).toBe("unavailable");
+    expect(failed.healthy).toBe(false);
+    expect(readdirSync(isolatedTmp)).toEqual([]);
+    expect(readdirSync(isolatedHome)).toEqual([]);
+  });
+
+  it("falls back to homeDir when the OS temp directory cannot create probe directories", () => {
+    const writableHome = makeTempRoot("bla-doctor-fallback-home-");
+    const notADirectory = join(makeTempRoot("bla-doctor-fallback-blocker-"), "file");
+    writeFileSync(notADirectory, "", "utf8");
+    const readOnlyTmp =
+      process.platform !== "win32" && process.getuid?.() !== 0
+        ? makeTempRoot("bla-doctor-readonly-tmp-")
+        : undefined;
+    stubOsTempDir(notADirectory);
+
+    const fallbackReport = runDoctor({ homeDir: writableHome, sqliteAvailableOverride: true });
+    expect(fallbackReport.engines.packagingGatesLint).toBe("ready");
+    expect(fallbackReport.engines.weaveVerifier).toBe("ready");
+    expect(fallbackReport.healthy).toBe(true);
+    expect(
+      readdirSync(writableHome).filter(
+        (name) => name.startsWith("bla-doctor-lint-") || name.startsWith("bla-doctor-weave-"),
+      ),
+    ).toEqual([]);
+
+    if (readOnlyTmp !== undefined) {
+      chmodSync(readOnlyTmp, 0o555);
+      try {
+        stubOsTempDir(readOnlyTmp);
+        const readOnlyReport = runDoctor({ homeDir: writableHome, sqliteAvailableOverride: true });
+        expect(readOnlyReport.engines.packagingGatesLint).toBe("ready");
+        expect(readOnlyReport.engines.weaveVerifier).toBe("ready");
+        expect(readOnlyReport.healthy).toBe(true);
+      } finally {
+        chmodSync(readOnlyTmp, 0o755);
+      }
+    }
   });
 
   it("prints the lint and weave probes in the readiness report", () => {

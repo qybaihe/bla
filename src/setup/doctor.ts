@@ -464,7 +464,43 @@ function minimalManagedPeProbe(): Buffer {
   return buf;
 }
 
-function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines"] {
+/**
+ * Run a read-only engine probe inside a fresh temporary directory, removing it
+ * in `finally` whether the probe passes or throws. Falls back to `homeDir` when
+ * the OS temp directory is read-only (sandboxes, locked-down CI), so an
+ * unwritable `/tmp` does not falsely mark healthy engines unavailable.
+ */
+function runDoctorProbeInTempDir(
+  prefix: string,
+  homeDir: string,
+  probe: (probeDir: string) => boolean,
+): EngineHealthStatus {
+  for (const parent of [tmpdir(), homeDir]) {
+    let probeDir: string;
+    try {
+      probeDir = mkdtempSync(join(parent, prefix));
+    } catch {
+      continue;
+    }
+    try {
+      return probe(probeDir) ? "ready" : "unavailable";
+    } catch {
+      return "unavailable";
+    } finally {
+      try {
+        rmSync(probeDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup must not flip a passing probe to unavailable.
+      }
+    }
+  }
+  return "unavailable";
+}
+
+function checkEngines(
+  sqliteOverride?: boolean,
+  homeDir: string = homedir(),
+): DoctorDiagnosticReport["engines"] {
   let javascriptAstShield: EngineHealthStatus = "ready";
   try {
     const out = transformJavaScriptWithBlaShield("const __blaProbe = 1;\n", {
@@ -700,45 +736,33 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     il2cppMetadataShield = "unavailable";
   }
 
-  let packagingGatesLint: EngineHealthStatus = "ready";
-  try {
-    const probeDir = mkdtempSync(join(tmpdir(), "bla-doctor-lint-"));
-    try {
+  const packagingGatesLint = runDoctorProbeInTempDir(
+    "bla-doctor-lint-",
+    homeDir,
+    (probeDir) => {
       writeFileSync(join(probeDir, "main.js"), "export const probe = 1;\n", "utf8");
       const report = scanPackagingGates({ directory: probeDir, intensity: "stealth" });
-      if (
-        report.schema !== PACKAGING_GATES_SCHEMA ||
-        !Array.isArray(report.findings) ||
-        typeof report.shouldRefuseBankrupt !== "boolean"
-      ) {
-        packagingGatesLint = "unavailable";
-      }
-    } finally {
-      rmSync(probeDir, { recursive: true, force: true });
-    }
-  } catch {
-    packagingGatesLint = "unavailable";
-  }
+      return (
+        report.schema === PACKAGING_GATES_SCHEMA &&
+        Array.isArray(report.findings) &&
+        typeof report.shouldRefuseBankrupt === "boolean"
+      );
+    },
+  );
 
-  let weaveVerifier: EngineHealthStatus = "ready";
-  try {
-    const probeDir = mkdtempSync(join(tmpdir(), "bla-doctor-weave-"));
-    try {
+  const weaveVerifier = runDoctorProbeInTempDir(
+    "bla-doctor-weave-",
+    homeDir,
+    (probeDir) => {
       writeFileSync(join(probeDir, "main.js"), "export const probe = 1;\n", "utf8");
       const report = verifyWeaveTarget(probeDir);
-      if (
-        report.schema !== WEAVE_VERIFY_SCHEMA ||
-        typeof report.overallPassed !== "boolean" ||
-        typeof report.weaveScore !== "number"
-      ) {
-        weaveVerifier = "unavailable";
-      }
-    } finally {
-      rmSync(probeDir, { recursive: true, force: true });
-    }
-  } catch {
-    weaveVerifier = "unavailable";
-  }
+      return (
+        report.schema === WEAVE_VERIFY_SCHEMA &&
+        typeof report.overallPassed === "boolean" &&
+        typeof report.weaveScore === "number"
+      );
+    },
+  );
 
   let sqliteRuntime: EngineHealthStatus = "ready";
   if (typeof sqliteOverride === "boolean") {
@@ -911,7 +935,7 @@ export function runDoctor(homeDirOrOptions?: string | DoctorOptions): DoctorDiag
     (f) => f.relativePath !== "SKILL.md",
   );
 
-  const engines = checkEngines(options.sqliteAvailableOverride);
+  const engines = checkEngines(options.sqliteAvailableOverride, home);
   const globalIssues: string[] = [];
   const localMcpHandshake = options.verifyHandshake
     ? probeLocalMcpHandshake(resolveHandshakeTimeoutMs(options.handshakeTimeoutMs))
