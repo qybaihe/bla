@@ -328,12 +328,11 @@ function emitMeasureFunction(
     lines.push(`          if (n <= 0) break;`);
     lines.push(`          off += n;`);
     lines.push(`        }`);
-    if (hardFailOnSiblingMismatch) {
-      lines.push(`        if (off !== sz) throw new Error("integrity check failed");`);
-      lines.push(`        return ${bufVar};`);
-    } else {
-      lines.push(`        return off === sz ? ${bufVar} : ${bufVar}.subarray(0, off);`);
-    }
+    // A short read is a measurement failure in both modes: soft mode catches
+    // the throw and records an unmeasured digest, rather than hashing a partial
+    // buffer whose bytes may have been truncated by a race.
+    lines.push(`        if (off !== sz) throw new Error("integrity check failed");`);
+    lines.push(`        return ${bufVar};`);
     lines.push(`      } finally { _fs.closeSync(${fdVar}); }`);
     lines.push(`    };`);
   }
