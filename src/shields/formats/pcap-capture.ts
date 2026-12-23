@@ -32,6 +32,9 @@ function readPcapHeader(bytes: Buffer): PcapHeader | null {
 /** The decoys are Ethernet frames; tshark dissects them as such only here. */
 const LINKTYPE_ETHERNET = 1;
 
+/** Record-count ceiling shared by inspection and protection admission. */
+const MAX_PCAP_RECORDS = 100_000;
+
 /**
  * Upper bound of what REA's tshark field pass prints for one injected packet.
  * REA does not dissect a capture in full: it asks tshark for a fixed list of
@@ -336,7 +339,7 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
       packetCount++;
       // Stopping at the cap leaves bytes unread: the framing is not exact
       // even when every record read so far was well-formed.
-      if (packetCount > 100_000) {
+      if (packetCount > MAX_PCAP_RECORDS) {
         truncated = true;
         break;
       }
@@ -379,7 +382,14 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
  */
 function assertPcapRecordTableComplete(bytes: Buffer, littleEndian: boolean): void {
   let at = 24;
+  let records = 0;
   while (at + 16 <= bytes.length) {
+    records += 1;
+    if (records > MAX_PCAP_RECORDS) {
+      throw new Error(
+        `Invalid libpcap capture: record table exceeds the ${MAX_PCAP_RECORDS}-record inspection cap; refusing to protect it.`,
+      );
+    }
     const incl = littleEndian ? bytes.readUInt32LE(at + 8) : bytes.readUInt32BE(at + 8);
     const nextAt = at + 16 + incl;
     if (nextAt > bytes.length) {

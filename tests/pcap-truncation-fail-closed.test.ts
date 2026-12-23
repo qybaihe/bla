@@ -64,6 +64,25 @@ describe("protect refuses a libpcap capture whose record table is incomplete", (
     expect(inspection.exactFraming).toBe(false);
   });
 
+  it("refuses to protect a capture whose record table exceeds the inspection record cap", () => {
+    const one = record(Buffer.from("12345678", "latin1"));
+    const aboveCap = Buffer.concat([
+      globalHeader(),
+      ...Array.from({ length: 100_001 }, () => one),
+    ]);
+    expect(() =>
+      protectPcapCaptureBuffer(aboveCap, { intensity: "balanced", seed: "pcap-cap" }),
+    ).toThrow(/record.*cap/i);
+
+    const atCap = Buffer.concat([
+      globalHeader(),
+      ...Array.from({ length: 100_000 }, () => one),
+    ]);
+    expect(() =>
+      protectPcapCaptureBuffer(atCap, { intensity: "balanced", seed: "pcap-cap" }),
+    ).not.toThrow();
+  });
+
   it("still protects a well-formed capture", () => {
     const wellFormed = Buffer.concat([
       globalHeader(),
