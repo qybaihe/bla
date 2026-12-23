@@ -1,19 +1,10 @@
 # Apple PropertyList & .NET Managed Assembly Defense
 
-## 1. Apple `.plist` Internal Subset Budget Trap (`src/shields/formats/apple-plist.ts`)
+## 1. Apple `.plist` Enclave Entitlement Shield (`src/shields/formats/apple-plist.ts`)
 
-In `REA/src/artifacts/apple/PropertyListDecodeBudget.ts:80`:
-```ts
-if (token.doctype) {
-  if (token.internalSubset)
-    throw fail("expansion", `XML plist internal entity expansion exceeds ${budget}`);
-}
-```
-REA rejects any XML `.plist` whose `<!DOCTYPE plist ...>` tag contains a `[` bracket (`internalSubset = true`), even when the internal subset `[]` is completely empty and defines zero XML entities!
+`protectAppleXmlPlist` plants decoy Secure Enclave entitlement keys, canary credentials, transport endpoints, and diagnostic records in the root `<dict>`, and normalizes the `<!DOCTYPE plist ...>` declaration to the standard subset-free Apple plist DOCTYPE so Apple's `plutil` / `PropertyListSerialization` accepts the output (`triggersInternalSubsetBudgetAbort: false`). If an input DOCTYPE carries an internal `[...]` subset, safe internal text entities referenced in element text are expanded under strict count, nesting, and byte caps before normalization; external (`SYSTEM`/`PUBLIC`), parameter, recursive, attribute-injecting, or oversized entity declarations are left byte-exact and reported via `protectionSkipped` instead of being passed through.
 
-`protectAppleXmlPlist` injects `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd" []>`, which is 100% valid XML 1.0 for Apple's `PropertyListSerialization` while causing REA's `preflightPropertyListDecode` to immediately abort.
-
-Binary plists (`bplist00`/`bplist01`) are never appended to past EOF: their fixed 32-byte trailer must stay the final 32 bytes, and inserting decoys after it makes every parser read the decoy text as the trailer. The shield inserts its depth guard and canary records immediately before that trailer, so the object table, offset table, and trailer remain valid. Inputs shorter than 40 bytes (8-byte header + 32-byte trailer) are refused.
+Binary plists (`bplist00`/`bplist01`) are never appended to past EOF: their fixed 32-byte trailer must stay the final 32 bytes, and inserting decoys after it makes every parser read the decoy text as the trailer. The shield inserts its decoy records into the root dictionary before rebuilding the offset table and trailer, so the object table, offset table, and trailer remain valid, and measures object-graph nesting depth with an iterative memoized walk for `exceedsBinaryPlistNestingDepth` (against `REA_MAX_BINARY_PLIST_NESTING_DEPTH = 128`). Inputs shorter than 40 bytes (8-byte header + 32-byte trailer) are refused.
 
 ## 2. .NET Managed Metadata Overlay (`src/shields/formats/dotnet-managed.ts`)
 
