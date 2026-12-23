@@ -31,7 +31,10 @@ export type CoverageRefuseReason =
   | "invalid-hash"
   | "parse-error"
   | "disconnected"
-  | "no-checkers";
+  | "no-checkers"
+  | "invalid-schema"
+  | "no-nodes"
+  | "orphan-target";
 
 export interface CoverageEvaluation {
   readonly schema: typeof INTEGRITY_COVERAGE_SCHEMA;
@@ -47,6 +50,10 @@ export interface CoverageEvaluation {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function uniqueSorted(xs: readonly string[]): string[] {
   return [...new Set(xs)].sort();
@@ -90,10 +97,42 @@ function isWeaklyConnected(
  *  4. Connectivity — undirected coverage graph is weakly connected (else refuse)
  */
 export function evaluateCoverageMatrix(matrix: CoverageMatrix): CoverageEvaluation {
-  const nodes = uniqueSorted(matrix.nodes ?? []);
-  const edges = matrix.edges ?? {};
+  const raw = matrix as unknown;
+  const schema = isJsonObject(raw) ? raw.schema : undefined;
+  const nodesRaw = isJsonObject(raw) ? raw.nodes : undefined;
+  const edgesRaw = isJsonObject(raw) ? raw.edges : undefined;
+  const expectedRaw = isJsonObject(raw) ? raw.expectedSha256 : undefined;
+  const shapeValid =
+    schema === INTEGRITY_COVERAGE_SCHEMA &&
+    Array.isArray(nodesRaw) &&
+    nodesRaw.every((n) => typeof n === "string" && n.length > 0) &&
+    isJsonObject(edgesRaw) &&
+    Object.values(edgesRaw).every(
+      (targets) =>
+        Array.isArray(targets) &&
+        targets.every((t) => typeof t === "string" && t.length > 0),
+    ) &&
+    isJsonObject(expectedRaw) &&
+    Object.values(expectedRaw).every((v) => typeof v === "string");
+  if (!shapeValid) {
+    return {
+      schema: INTEGRITY_COVERAGE_SCHEMA,
+      ok: false,
+      shouldRefuseBankrupt: true,
+      reasons: ["invalid-schema"],
+      uncoveredNodes: [],
+      uncoveredCheckers: [],
+      missingHashNodes: [],
+      invalidHashNodes: [],
+      checkerCount: 0,
+      oneLineAdvice:
+        "ERROR: Integrity coverage refuse [invalid-schema]. Matrix must be bla-integrity-coverage/v1 JSON with a string[] nodes list, a checker -> string[] edges map, and an expectedSha256 string map.",
+    };
+  }
+  const nodes = uniqueSorted(nodesRaw as string[]);
+  const edges = edgesRaw as Readonly<Record<string, readonly string[]>>;
   const checkers = uniqueSorted(Object.keys(edges));
-  const expected = matrix.expectedSha256 ?? {};
+  const expected = expectedRaw as Readonly<Record<string, string>>;
 
   const covered = new Set<string>();
   for (const targets of Object.values(edges)) {
@@ -122,11 +161,20 @@ export function evaluateCoverageMatrix(matrix: CoverageMatrix): CoverageEvaluati
   }
 
   const reasons: CoverageRefuseReason[] = [];
+  if (nodes.length === 0) reasons.push("no-nodes");
   if (checkers.length === 0) reasons.push("no-checkers");
   if (uncoveredNodes.length > 0) reasons.push("uncovered-node");
   if (uncoveredCheckers.length > 0) reasons.push("checker-not-covered");
   if (missingHashNodes.length > 0) reasons.push("missing-hash");
   if (invalidHashNodes.length > 0) reasons.push("invalid-hash");
+  const declaredTargets = new Set<string>([...nodes, ...checkers]);
+  let hasOrphanTarget = false;
+  for (const targets of Object.values(edges)) {
+    for (const t of targets) {
+      if (!declaredTargets.has(t)) hasOrphanTarget = true;
+    }
+  }
+  if (hasOrphanTarget) reasons.push("orphan-target");
 
   // Connectivity over the union of nodes ∪ checker ids.
   const connNodes = uniqueSorted([...nodes, ...checkers]);
@@ -137,7 +185,7 @@ export function evaluateCoverageMatrix(matrix: CoverageMatrix): CoverageEvaluati
   const advice = ok
     ? "Integrity coverage matrix satisfies full coverage, anti-single-point, hashes, and connectivity."
     : `ERROR: Integrity coverage refuse [${reasons.join(", ")}]. ` +
-      `Need ≥2 interleaved checkers that cover each other and every node, with sha256 hex for each node.`;
+      `Need ≥2 interleaved checkers that cover each other and every declared node, with no orphan targets and sha256 hex for each node.`;
 
   return {
     schema: INTEGRITY_COVERAGE_SCHEMA,
