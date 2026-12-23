@@ -22,6 +22,8 @@ export type DefenseScoreGapId =
   | "gguf-sidecar-host-verify-only"
   | "safetensors-sidecar-host-verify-only"
   | "dex-sidecar-host-verify-only"
+  | "bun-sidecar-host-verify-only"
+  | "asar-sidecar-host-verify-only"
   | "sqlite-sidecar-host-verify-only"
   | "sqlite-business-data-readable"
   | "sqlite-decoy-columns-evaluable"
@@ -92,6 +94,17 @@ export interface DefenseScoreHonestyInput {
    * next to the database). Clears `sqlite-sidecar-host-verify-only`.
    */
   readonly sqliteSidecarLoaderHookApplied?: boolean;
+  /**
+   * True when a Bun runtime hook verifies the companion note at process start.
+   * No such hook ships today, so a Bun companion note is host-verify-only.
+   */
+  readonly bunSidecarLoaderHookApplied?: boolean;
+  /**
+   * True when the Electron ASAR carries the in-archive main JS preamble that
+   * re-measures sidecar members at runtime. Otherwise the archive note is
+   * host-verify-only.
+   */
+  readonly asarSidecarRuntimeHookApplied?: boolean;
   /**
    * How a SQLite database's generated decoy columns are defined: `"eval"`
    * when they call the function no stock connection has (opt-in), otherwise
@@ -283,6 +296,36 @@ function collectGapsForFormat(
       id: "wasm-sidecar-host-verify-only",
       summary:
         "sidecarEntangle planted a WASM bla.sidecar.v1 custom section verified by host verifyWasmSidecarCustomSection; WebAssembly.instantiate ignores custom sections unless a same-directory Node CJS/ESM (builtin-only imports) or browser fetch (no static imports) loader was auto-wired with the load-time hook (issue #40 / DESIGN).",
+      scoreCap: 93,
+    });
+  }
+
+  // Bun companion notes are host-verify only until Bun itself verifies them at
+  // process start; stripping the note or sidecar does not fail-close the binary.
+  if (
+    NATIVE_FORMATS.has(input.detectedFormat) &&
+    input.sidecarEntangleEnabled === true &&
+    input.bunSidecarLoaderHookApplied !== true
+  ) {
+    gaps.push({
+      id: "bun-sidecar-host-verify-only",
+      summary:
+        "sidecarEntangle planted a Bun companion note verified by host verifyBunSidecarCompanionNote; Bun does not verify the companion note at process start, so removing the note or sidecar does not fail-close the binary until a Bun runtime hook exists (issue #40 / DESIGN).",
+      scoreCap: 93,
+    });
+  }
+
+  // ASAR archive notes are host-verify only unless the in-archive main JS
+  // preamble is present to re-measure the sidecar members at runtime.
+  if (
+    input.detectedFormat === "electron-asar" &&
+    input.sidecarEntangleEnabled === true &&
+    input.asarSidecarRuntimeHookApplied !== true
+  ) {
+    gaps.push({
+      id: "asar-sidecar-host-verify-only",
+      summary:
+        "sidecarEntangle planted an ASAR .bla/sidecar.v1.json archive note verified by host verifyAsarSidecarArchiveNote; Electron still loads the archive after note or member removal unless the in-archive main JS preamble (__blaAsarSidecarDigest) is present (issue #40 / DESIGN).",
       scoreCap: 93,
     });
   }

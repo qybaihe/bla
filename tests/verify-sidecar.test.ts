@@ -1,7 +1,7 @@
 import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
 import { MAX_SIDECAR_ENTRY_BYTES, verifySidecarTarget } from "../src/engine/verify-sidecar.js";
 import {
@@ -9,6 +9,7 @@ import {
   bindBunSidecarEntanglement,
   bindSqliteSidecarEntanglement,
   bindWasmSidecarEntanglement,
+  entangleWasmLoaderWithSidecars,
 } from "../src/shields/runtime/sidecar-entangle.js";
 import { buildSampleSqliteDatabase } from "../src/shields/formats/sqlite.js";
 
@@ -67,8 +68,37 @@ describe("verifySidecarTarget", () => {
     const result = verifySidecarTarget(join(dir, "core.wasm"));
     expect(result.ok, result.reason).toBe(true);
     expect(result.verifier).toBe("wasm-custom-section");
+    expect(result.enforcement).toBe("host-verify-only");
+    expect(result.loaderHookApplied).toBe(false);
     expect(result.format).toBe("wasm");
     expect(result.measuredHex).toBe(bound.digest.hex);
+  });
+
+  it("reports runtime-fail-closed only when a loader hook is wired beside the wasm", () => {
+    const dir = makeTempDir();
+    const entry = fixtureComputeScore();
+    const sibSrc = "sidecar-payload\n";
+    const bound = bindWasmSidecarEntanglement({
+      entryPath: "core.wasm",
+      sidecarPaths: ["sib.bin"],
+      seedTag: "verify-cli-wasm-hook",
+      entryBytes: entry,
+      sidecarBytes: [new TextEncoder().encode(sibSrc)],
+    });
+    writeFileSync(join(dir, "sib.bin"), sibSrc, "utf8");
+    writeFileSync(join(dir, "core.wasm"), bound.bytes);
+    const loader = entangleWasmLoaderWithSidecars({
+      loaderSource: 'module.exports = require("./core.wasm");\n',
+      wasmBytes: bound.bytes,
+      carrier: "commonjs",
+      baseDir: dir,
+    });
+    writeFileSync(join(dir, "loader.js"), loader.code, "utf8");
+
+    const result = verifySidecarTarget(join(dir, "core.wasm"));
+    expect(result.ok, result.reason).toBe(true);
+    expect(result.enforcement).toBe("runtime-fail-closed");
+    expect(result.loaderHookApplied).toBe(true);
   });
 
   it("fails closed when the wasm sidecar section is absent", () => {
@@ -102,6 +132,7 @@ describe("verifySidecarTarget", () => {
     const result = verifySidecarTarget(join(dir, "app"));
     expect(result.ok, result.reason).toBe(true);
     expect(result.verifier).toBe("bun-companion-note");
+    expect(result.enforcement).toBe("host-verify-only");
 
     writeFileSync(join(dir, "app.bunfs-snapshot"), Buffer.from("tampered\n"));
     const bad = verifySidecarTarget(join(dir, "app"));
@@ -195,6 +226,7 @@ describe("verifySidecarTarget", () => {
     const result = verifySidecarTarget(join(dir, "app.js"));
     expect(result.ok).toBe(false);
     expect(result.verifier).toBe("runtime-only");
+    expect(result.enforcement).toBe("runtime-fail-closed");
     expect(result.reason).toContain("runtime");
   });
 
@@ -202,6 +234,7 @@ describe("verifySidecarTarget", () => {
     const result = verifySidecarTarget(join(tmpdir(), "definitely-missing.wasm"));
     expect(result.ok).toBe(false);
     expect(result.verifier).toBe("entry-missing");
+    expect(result.enforcement).toBe("not-applicable");
   });
 });
 
@@ -231,5 +264,31 @@ describe("bla verify-sidecar CLI", () => {
     // json flag keeps working alongside the exit contract
     await expect(runCli(["verify-sidecar", wasmPath, "--json"])).resolves.toBe(2);
     expect(readFileSync(wasmPath).length).toBeGreaterThan(0);
+  });
+
+  it("prints the enforcement level in --json output", async () => {
+    const dir = makeTempDir();
+    const entry = fixtureComputeScore();
+    const bound = bindWasmSidecarEntanglement({
+      entryPath: "core.wasm",
+      sidecarPaths: ["sib.bin"],
+      seedTag: "verify-cli-json-enforcement",
+      entryBytes: entry,
+      sidecarBytes: [new TextEncoder().encode("sidecar-payload\n")],
+    });
+    writeFileSync(join(dir, "sib.bin"), "sidecar-payload\n", "utf8");
+    const wasmPath = join(dir, "core.wasm");
+    writeFileSync(wasmPath, bound.bytes);
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
+      logs.push(args.map(String).join(" "));
+    });
+    try {
+      await expect(runCli(["verify-sidecar", wasmPath, "--json"])).resolves.toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    const payload = JSON.parse(logs.join("\n")) as { enforcement?: string };
+    expect(payload.enforcement).toBe("host-verify-only");
   });
 });
