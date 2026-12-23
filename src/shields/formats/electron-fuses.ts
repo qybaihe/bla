@@ -276,6 +276,8 @@ export function inspectElectronFusesBuffer(
   const nodeCliInspectEnabled = real.wire[3] === ELECTRON_FUSE_STATE.ENABLED;
   const asarIntegrityEnforced = real.wire[4] === ELECTRON_FUSE_STATE.ENABLED;
   const onlyLoadFromAsarEnforced = real.wire[5] === ELECTRON_FUSE_STATE.ENABLED;
+  const browserProcessSpecificV8SnapshotEnabled = real.wire[6] === ELECTRON_FUSE_STATE.ENABLED;
+  const fileProtocolExtraPrivilegesEnabled = real.wire[7] === ELECTRON_FUSE_STATE.ENABLED;
 
   const hardened =
     !runAsNodeEnabled &&
@@ -283,7 +285,9 @@ export function inspectElectronFusesBuffer(
     !nodeOptionsEnabled &&
     !nodeCliInspectEnabled &&
     asarIntegrityEnforced &&
-    onlyLoadFromAsarEnforced;
+    onlyLoadFromAsarEnforced &&
+    !browserProcessSpecificV8SnapshotEnabled &&
+    !fileProtocolExtraPrivilegesEnabled;
 
   return {
     status: "verified",
@@ -643,6 +647,18 @@ export function hardenElectronFusesWithContext(
       name: "OnlyLoadAppFromAsar",
       byte: ELECTRON_FUSE_STATE.ENABLED,
       value: "enabled",
+    },
+    {
+      index: 6,
+      name: "LoadBrowserProcessSpecificV8Snapshot",
+      byte: ELECTRON_FUSE_STATE.DISABLED,
+      value: "disabled",
+    },
+    {
+      index: 7,
+      name: "GrantFileProtocolExtraPrivileges",
+      byte: ELECTRON_FUSE_STATE.DISABLED,
+      value: "disabled",
     },
   ];
 

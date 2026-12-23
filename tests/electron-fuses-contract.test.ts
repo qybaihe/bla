@@ -67,6 +67,22 @@ describe("the Electron fuse reader", () => {
     expect(result.hardened).toBe(false);
   });
 
+  it("does not report hardened when fuse 6 or 7 is still enabled", () => {
+    const withFuse6 = [...REAL_WIRE];
+    withFuse6[6] = ELECTRON_FUSE_STATE.ENABLED;
+    const result6 = inspectElectronFusesBuffer(fuseBlock(withFuse6));
+    expect(result6.status).toBe("verified");
+    expect(result6.fuses.LoadBrowserProcessSpecificV8Snapshot).toBe("enabled");
+    expect(result6.hardened).toBe(false);
+
+    const withFuse7 = [...REAL_WIRE];
+    withFuse7[7] = ELECTRON_FUSE_STATE.ENABLED;
+    const result7 = inspectElectronFusesBuffer(fuseBlock(withFuse7));
+    expect(result7.status).toBe("verified");
+    expect(result7.fuses.GrantFileProtocolExtraPrivileges).toBe("enabled");
+    expect(result7.hardened).toBe(false);
+  });
+
   it("does not mistake the decoy sentinel overflow for a real fuse block", () => {
     const decoys = buildDecoyElectronFuseSentinels(new SeededPrng("decoys"), 34);
     const result = inspectElectronFusesBuffer(decoys);
@@ -102,6 +118,8 @@ describe("the in-place Electron fuse hardening helper", () => {
     expect(hardened.nodeCliInspectEnabled).toBe(false);
     expect(hardened.asarIntegrityEnforced).toBe(true);
     expect(hardened.onlyLoadFromAsarEnforced).toBe(true);
+    expect(hardened.fuses.LoadBrowserProcessSpecificV8Snapshot).toBe("disabled");
+    expect(hardened.fuses.GrantFileProtocolExtraPrivileges).toBe("disabled");
     expect(hardened.hardened).toBe(true);
   });
 

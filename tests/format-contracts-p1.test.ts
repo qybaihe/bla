@@ -928,6 +928,8 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
         ELECTRON_FUSE_STATE.ENABLED,
         ELECTRON_FUSE_STATE.DISABLED,
         ELECTRON_FUSE_STATE.DISABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
       ]);
 
       const report = hardenElectronFusesWithContext(elf, {
@@ -964,6 +966,8 @@ describe("P1 Format Contracts (#13 ASAR, #14 Python, #15 JS/Bundler, #16 ELF64, 
         ELECTRON_FUSE_STATE.REMOVED,
         ELECTRON_FUSE_STATE.ENABLED,
         ELECTRON_FUSE_STATE.ENABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
+        ELECTRON_FUSE_STATE.DISABLED,
       ]);
       expect(inspectElectronFusesBuffer(removedSafeWire).hardened).toBe(true);
     });
