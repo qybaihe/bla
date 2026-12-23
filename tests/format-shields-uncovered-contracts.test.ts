@@ -235,6 +235,12 @@ describe("go / flutter exhaustion plants", () => {
     const elf = buildMappedGoFlutterElfFixture();
     expect(elf.subarray(0, 4)).toEqual(Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
     expect(elf[4]).toBe(2);
+
+    const shoff = Number(elf.readBigUInt64LE(40));
+    const shentsize = elf.readUInt16LE(58);
+    const dynsymSh = shoff + 4 * shentsize; // section index 4 is .dynsym
+    expect(elf.readBigUInt64LE(dynsymSh + 48)).toBe(8n); // sh_addralign
+    expect(elf.readBigUInt64LE(dynsymSh + 56)).toBe(24n); // sh_entsize (Elf64_Sym size)
   });
 });
 

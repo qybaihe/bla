@@ -457,7 +457,8 @@ export function buildMappedGoFlutterElfFixture(): Buffer {
   bytes.writeBigUInt64LE(BigInt(dynsymOff), sh4 + 24);
   bytes.writeBigUInt64LE(BigInt(dynsymSize), sh4 + 32);
   bytes.writeUInt32LE(5, sh4 + 40);
-  bytes.writeBigUInt64LE(24n, sh4 + 48);
+  bytes.writeBigUInt64LE(8n, sh4 + 48); // sh_addralign
+  bytes.writeBigUInt64LE(24n, sh4 + 56); // sh_entsize (sizeof Elf64_Sym)
 
   const sh5 = 128 + 320;
   const dynstrNameOff = names.indexOf(Buffer.from(".dynstr\0"));
