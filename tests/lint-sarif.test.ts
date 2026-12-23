@@ -172,7 +172,29 @@ describe("bla lint SARIF 2.1.0 output", () => {
       (r) => r.id === "BLA-LINT-PLAINTEXT-SECRET",
     );
     expect(rule?.help?.text).toContain("Move the secret");
-    expect(rule?.helpUri).toMatch(/^https:\/\//);
+    expect(rule?.helpUri).toBe(
+      "https://github.com/qybaihe/bla/blob/main/docs/cli-and-mcp.md#reading-a-lint-report",
+    );
+
+    const base = finding(1, "advice");
+    const nonInteger = buildPackagingGatesSarif(
+      makeReport({
+        ...base,
+        evidence: [
+          { id: "fractional", line: 1.5 },
+          { id: "zero", line: 0 },
+          { id: "infinite", line: Number.POSITIVE_INFINITY },
+          { id: "valid", line: 12 },
+        ],
+      }),
+    );
+    expect(nonInteger.runs[0].results[0]!.locations[0].physicalLocation.region?.startLine).toBe(12);
+    const noValidLine = buildPackagingGatesSarif(
+      makeReport({ ...base, evidence: [{ id: "fractional", line: 2.5 }] }),
+    );
+    expect(
+      noValidLine.runs[0].results[0]!.locations[0].physicalLocation.region,
+    ).toBeUndefined();
   });
 
   it("emits SARIF from `bla lint --sarif`", async () => {

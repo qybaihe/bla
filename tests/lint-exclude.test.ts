@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildTestJsAesUnwrapFootgun } from "../src/engine/js-aes-unwrap-lint.js";
 import { hardenProject } from "../src/engine/harden.js";
-import { scanPackagingGates } from "../src/engine/packaging-gates.js";
+import { formatPackagingGatesReport, scanPackagingGates } from "../src/engine/packaging-gates.js";
 import { BLA_MCP_TOOLS, handleMcpRequest } from "../src/mcp/server.js";
 import { runCli } from "../src/cli.js";
 
@@ -128,6 +128,12 @@ describe("bla lint exclude", () => {
     });
     expect(truncated.excluded).toHaveLength(24);
     expect(truncated.excludedTruncated).toBe(true);
+    expect(truncated.oneLineAdvice).toContain(
+      "At least 24 linted file(s) matched exclude and were left out of the report (see excluded, which lists the first 24).",
+    );
+    expect(formatPackagingGatesReport(truncated)).toContain(
+      "WARNING: excluded lists only the first 24 files.",
+    );
 
     const small = makeFiles(24);
     const complete = scanPackagingGates({
@@ -137,6 +143,12 @@ describe("bla lint exclude", () => {
     });
     expect(complete.excluded).toHaveLength(24);
     expect(complete.excludedTruncated).toBeUndefined();
+    expect(complete.oneLineAdvice).toContain(
+      "24 linted file(s) matched exclude and were left out of the report (see excluded).",
+    );
+    expect(formatPackagingGatesReport(complete)).not.toContain(
+      "WARNING: excluded lists only the first 24 files.",
+    );
   });
 
   it("merges project config exclude into CLI lint", async () => {

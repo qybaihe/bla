@@ -989,12 +989,14 @@ export function scanPackagingGates(
     0,
   );
   const excluded = [...excludedPaths].sort();
+  const excludedTruncated = excluded.length > 24;
+  const reportedExcluded = excluded.slice(0, 24);
   const skippedNote =
     (skippedHardenedOutputs.length > 0
       ? ` ${skippedListing.truncated ? "At least " : ""}${skippedHardenedOutputs.length} BLA-hardened output file(s) were not linted (see skippedHardenedOutputs${skippedListing.truncated ? ", which lists the first 24" : ""}) — lint the files they were built from.`
       : "") +
-    (excluded.length > 0
-      ? ` ${excluded.length} linted file(s) matched exclude and were left out of the report (see excluded).`
+    (reportedExcluded.length > 0
+      ? ` ${excludedTruncated ? "At least " : ""}${reportedExcluded.length} linted file(s) matched exclude and were left out of the report (see excluded${excludedTruncated ? ", which lists the first 24" : ""}).`
       : "") +
     (foldedSources > 0
       ? ` ${foldedSources} finding(s) repeat in the source a build-output file was made from; they are listed once, on the file that ships (sameFindingInSource).`
@@ -1048,10 +1050,10 @@ export function scanPackagingGates(
     honestyNote: HONESTY_NOTE,
     ...(skippedHardenedOutputs.length > 0 ? { skippedHardenedOutputs } : {}),
     ...(skippedListing.truncated ? { skippedHardenedOutputsTruncated: true } : {}),
-    ...(excluded.length > 0
+    ...(reportedExcluded.length > 0
       ? {
-          excluded: excluded.slice(0, 24),
-          ...(excluded.length > 24 ? { excludedTruncated: true } : {}),
+          excluded: reportedExcluded,
+          ...(excludedTruncated ? { excludedTruncated: true } : {}),
         }
       : {}),
     details: {
@@ -1241,6 +1243,9 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
   if (report.skippedHardenedOutputsTruncated === true) {
     lines.push("WARNING: skippedHardenedOutputs lists only the first 24 files.");
   }
+  if (report.excludedTruncated === true) {
+    lines.push("WARNING: excluded lists only the first 24 files.");
+  }
   if (report.findings.length === 0) {
     lines.push("  (no findings)");
     return lines.join("\n");
@@ -1311,7 +1316,7 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
       defaultConfiguration: { level: "error" | "warning" | "note" };
     }
   >();
-  const helpUri = `${BLA_IDENTITY.repositoryUrl}/blob/main/docs/cli-and-mcp.md#packaging-gates`;
+  const helpUri = `${BLA_IDENTITY.repositoryUrl}/blob/main/docs/cli-and-mcp.md#reading-a-lint-report`;
   const results: SarifLog["runs"][0]["results"][number][] = [];
   // Same ordering sarif.ts uses: a rule's default level must reflect the worst
   // finding it carries. Taking it from the first finding alone understated a
@@ -1348,7 +1353,8 @@ export function buildPackagingGatesSarif(report: PackagingGatesReport): SarifLog
       existingRule.defaultConfiguration = { level };
     }
     const startLine = f.evidence?.find(
-      (evidence) => typeof evidence.line === "number" && evidence.line >= 1,
+      (evidence) =>
+        typeof evidence.line === "number" && Number.isInteger(evidence.line) && evidence.line >= 1,
     )?.line;
     results.push({
       ruleId,
