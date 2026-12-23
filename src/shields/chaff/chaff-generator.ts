@@ -28,6 +28,8 @@ export interface ChaffAddressContext {
 
 export interface GenerateChaffOptions {
   readonly addressContext?: ChaffAddressContext;
+  /** Explicit risky-LLM-directive setting; omitted falls back to the ambient wrapper. */
+  readonly llmDirectives?: boolean;
 }
 
 const ENCLAVE_MIRAGE_TEMPLATES: readonly string[] = [
@@ -112,6 +114,7 @@ export function generateChaffPayloads(
     "honey-crypto-manifest",
   ];
   const addrCtx = options.addressContext;
+  const llmDirectives = options.llmDirectives ?? areLlmDirectivesEnabled();
 
   for (let i = 0; i < count; i++) {
     const category = categories[i % categories.length]!;
@@ -121,7 +124,7 @@ export function generateChaffPayloads(
     switch (category) {
       case "enclave-delegation": {
         // Alternate TEE vs mundane mirage families so TPM/Nitro is not the only scare set.
-        const teePool = areLlmDirectivesEnabled()
+        const teePool = llmDirectives
           ? [...ENCLAVE_MIRAGE_TEMPLATES, ...RISKY_LLM_ENCLAVE_TEMPLATES]
           : ENCLAVE_MIRAGE_TEMPLATES;
         const useAlt = (i & 1) === 1;

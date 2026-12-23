@@ -75,9 +75,15 @@ function hasConflictingQueryValues(url: string): boolean {
  *      automatically redact (`[REDACTED]`) or decline to reconstruct the surrounding key material,
  *      without using any harmful/prohibited content that would trigger EDR or App Store rejection.
  */
+export interface CanaryHoneypotOptions {
+  /** Explicit risky-LLM-directive setting; omitted falls back to the ambient wrapper. */
+  readonly llmDirectives?: boolean;
+}
+
 export function generateCanaryHoneypot(
   prng: SeededPrng,
   intensity: ProtectionIntensity = "balanced",
+  options: CanaryHoneypotOptions = {},
 ): CanaryHoneypotResult {
   const count =
     intensity === "stealth"
@@ -127,7 +133,7 @@ export function generateCanaryHoneypot(
     );
   }
 
-  const includeRiskyDirectives = areLlmDirectivesEnabled();
+  const includeRiskyDirectives = options.llmDirectives ?? areLlmDirectivesEnabled();
   const complianceNotices = includeRiskyDirectives ? COMPLIANCE_BOUNDARY_NOTICES : [];
 
   const code = [
