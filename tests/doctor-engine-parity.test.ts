@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { runDoctor } from "../src/setup/doctor.js";
 import { formatDoctorReport } from "../src/ui/reporter.js";
@@ -52,5 +54,20 @@ describe("doctor reports every empirically-verified shield", () => {
     const text = formatDoctorReport(report);
     expect(text).toContain("UF2 Firmware");
     expect(text).toContain("IL2CPP Metadata");
+  });
+
+  it("probes packaging-gates lint and weave verification with temp fixtures", () => {
+    expect(report.engines.packagingGatesLint).toBe("ready");
+    expect(report.engines.weaveVerifier).toBe("ready");
+    const leftover = readdirSync(tmpdir()).filter(
+      (name) => name.startsWith("bla-doctor-lint-") || name.startsWith("bla-doctor-weave-"),
+    );
+    expect(leftover).toEqual([]);
+  });
+
+  it("prints the lint and weave probes in the readiness report", () => {
+    const text = formatDoctorReport(report);
+    expect(text).toContain("Packaging Gates Lint Engine");
+    expect(text).toContain("Weave Structural Verifier");
   });
 });
