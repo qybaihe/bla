@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "@babel/parser";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, basename, join, relative, resolve } from "node:path";
 import { findSiblingSealSidecars } from "./seal-commitment-lint.js";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -120,11 +120,23 @@ export function panelLocalDeriveReplacementName(seedRoot: string, original: stri
   return `_blaPdLocal_${hex}`;
 }
 
-function siblingSealHasPanelTokenSha(filePath: string | undefined): boolean {
+/** Sibling seal sidecars are small JSON files; never allocate one whole. */
+const MAX_SIBLING_SEAL_BYTES = 1024 * 1024;
+
+function siblingSealHasPanelTokenSha(
+  filePath: string | undefined,
+  notes?: string[],
+): boolean {
   if (!filePath || filePath === "<memory>") return false;
   try {
     const dir = dirname(resolve(filePath));
     for (const sealPath of findSiblingSealSidecars(dir)) {
+      const st = statSync(sealPath, { throwIfNoEntry: false });
+      if (!st?.isFile()) continue;
+      if (st.size > MAX_SIBLING_SEAL_BYTES) {
+        noteOnce(notes ?? [], `sibling seal ${basename(sealPath)} is larger than ${MAX_SIBLING_SEAL_BYTES} bytes and was not read`);
+        continue;
+      }
       const body = readFileSync(sealPath, "utf8");
       if (PANEL_TOKEN_SHA.test(body)) return true;
     }
@@ -137,6 +149,7 @@ function siblingSealHasPanelTokenSha(filePath: string | undefined): boolean {
 export function lintPanelDeriveAbiSource(
   source: string,
   options: { readonly path?: string } = {},
+  notes?: string[],
 ): PanelDeriveAbiReport {
   const pathLabel = options.path ?? "<memory>";
   const truncated = source.length > 500_000;
@@ -191,6 +204,7 @@ export function lintPanelDeriveAbiSource(
   const hasPanelTokenSha = PANEL_TOKEN_SHA.test(text);
   const siblingOracle = siblingSealHasPanelTokenSha(
     pathLabel.includes("#") ? pathLabel.replace(/#.*$/, "") : pathLabel,
+    notes,
   );
   const hasLocalDerive = localSymbols.size > 0;
   if ((hasPanelTokenSha && hasLocalDerive) || (hasLocalDerive && siblingOracle)) {
@@ -283,7 +297,10 @@ function buildOversizedInputReport(abs: string, bytes: number): PanelDeriveAbiRe
   };
 }
 
-export function lintPanelDeriveAbiFile(filePath: string): PanelDeriveAbiReport {
+export function lintPanelDeriveAbiFile(
+  filePath: string,
+  notes?: string[],
+): PanelDeriveAbiReport {
   const abs = resolve(filePath);
   const stats = statSync(abs, { throwIfNoEntry: false });
   if (stats === undefined) {
@@ -295,7 +312,7 @@ export function lintPanelDeriveAbiFile(filePath: string): PanelDeriveAbiReport {
   if (stats.size > MAX_PANEL_INPUT_BYTES) {
     return buildOversizedInputReport(abs, stats.size);
   }
-  return lintPanelDeriveAbiSource(readFileSync(abs, "utf8"), { path: abs });
+  return lintPanelDeriveAbiSource(readFileSync(abs, "utf8"), { path: abs }, notes);
 }
 
 export interface PanelDeriveRewriteResult {
@@ -522,7 +539,7 @@ export function discoverAndLintPanelDerive(
   const reports: PanelDeriveAbiReport[] = [];
   for (const p of withoutKnownBlaOutputs(candidates)) {
     try {
-      reports.push(lintPanelDeriveAbiFile(p));
+      reports.push(lintPanelDeriveAbiFile(p, notes));
     } catch (error) {
       noteOnce(notes, `cannot lint ${relative(abs, p) || p}: ${(error as Error).message}`);
     }
