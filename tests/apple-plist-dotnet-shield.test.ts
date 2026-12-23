@@ -19,12 +19,15 @@ describe("Apple PropertyList & .NET Managed Metadata Shields", () => {
     expect(res.xmlPlist).toContain("BLAEnclaveAttestationAuthority");
   });
 
-  it("models .NET ManagedDecodeBudget row (256B) and string (6x + 2) charges", () => {
+  it("reports zero managed-metadata charge for a text-only overlay", () => {
     const plan = planDotnetManagedBudgetExhaustion(
       new SeededPrng("dotnet-seed"),
       "bankrupt",
     );
     expect(plan.decoyPInvokeImports).toHaveLength(16);
-    expect(plan.totalReaRepresentationChargeBytes).toBeGreaterThan(2_000_000);
+    expect(plan.decoyNamespaceCount).toBe(0);
+    expect(plan.estimatedReaStringChargeBytes).toBe(0);
+    expect(plan.estimatedReaRowChargeBytes).toBe(0);
+    expect(plan.totalReaRepresentationChargeBytes).toBe(0);
   });
 });
