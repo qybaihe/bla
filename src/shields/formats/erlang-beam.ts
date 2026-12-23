@@ -319,8 +319,12 @@ export function protectErlangBeamBuffer(
     "utf8",
   );
 
+  // `inspectErlangBeam` requires at least 4 marker-bearing decoy chunks. A
+  // module that already reaches the chunk target still gets the floor so
+  // protect -> inspect round-trips as protected.
+  const minDecoyChunks = 4;
   let chunksInjected = 0;
-  while (baseChunks.length < targetChunks) {
+  while (baseChunks.length < targetChunks || chunksInjected < minDecoyChunks) {
     const idx = chunksInjected;
     // 4-char IFF names; "Bla0".."Bla9" then "Bl10"+ via hex
     const name =
