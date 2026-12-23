@@ -19,6 +19,24 @@ describe("Apple PropertyList & .NET Managed Metadata Shields", () => {
     expect(res.xmlPlist).toContain("BLAEnclaveAttestationAuthority");
   });
 
+  it("preserves an internal-subset DOCTYPE and reports the budget-abort trigger", () => {
+    const raw = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd" [
+  <!ENTITY appname "MyApp">
+]>
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>&appname;</string>
+</dict>
+</plist>`;
+    const res = protectAppleXmlPlist(raw, { seed: "plist-entity" });
+    expect(res.triggersInternalSubsetBudgetAbort).toBe(true);
+    expect(res.xmlPlist).toContain('<!ENTITY appname "MyApp">');
+    expect(res.xmlPlist).toContain("&appname;");
+    expect(res.xmlPlist).toContain("BLAEnclaveAttestationAuthority");
+  });
+
   it("models .NET ManagedDecodeBudget row (256B) and string (6x + 2) charges", () => {
     const plan = planDotnetManagedBudgetExhaustion(
       new SeededPrng("dotnet-seed"),

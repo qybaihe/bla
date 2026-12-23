@@ -117,6 +117,7 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
   const keys = new Set<string>();
   let sawPlist = false;
   let doctype: { start: number; end: number } | undefined;
+  let doctypeHasInternalSubset = false;
   let rootDict: { start: number; end: number } | undefined;
   let keyStart = 0;
   for (const match of xml.matchAll(XML_MARKUP)) {
@@ -125,6 +126,7 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
     const end = start + tag.length;
     if (tag.startsWith("<!DOCTYPE")) {
       doctype = { start, end };
+      doctypeHasInternalSubset = tag.includes("[");
       continue;
     }
     const element = /^<(\/?)([\w:.-]+)/.exec(tag);
@@ -161,14 +163,20 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
     xml = xml.slice(0, rootDict.start) + insert + xml.slice(rootDict.end);
   }
   if (doctype) {
-    xml = xml.slice(0, doctype.start) + PLIST_DOCTYPE + xml.slice(doctype.end);
+    // Keep an internal subset (entity declarations) intact: replacing it with
+    // the fixed DOCTYPE would leave entity references undefined and make the
+    // document unparseable. An internal subset also triggers REA's budget
+    // abort, which the report must say instead of hardcoding false.
+    if (!doctypeHasInternalSubset) {
+      xml = xml.slice(0, doctype.start) + PLIST_DOCTYPE + xml.slice(doctype.end);
+    }
   } else {
     const declarationEnd = xml.startsWith("<?xml") ? xml.indexOf("?>") + 2 : 0;
     xml = `${xml.slice(0, declarationEnd)}\n${PLIST_DOCTYPE}\n${xml.slice(declarationEnd)}`.trim();
   }
   return {
     xmlPlist: xml,
-    triggersInternalSubsetBudgetAbort: false,
+    triggersInternalSubsetBudgetAbort: doctypeHasInternalSubset,
     ...stats,
     ...(rootDict ? {} : { protectionSkipped: "XML plist root element is not a <dict>" }),
   };
@@ -263,6 +271,29 @@ function encodeBplistString(value: string): Buffer {
   return encodePlistSizedObject(0x60, value.length, Buffer.from(value, "utf16le").swap16());
 }
 
+function bplistMaxNestingDepth(
+  objects: readonly Buffer[],
+  rootId: number,
+  refWidth: number,
+): number {
+  const visiting = new Set<number>();
+  const walk = (id: number): number => {
+    if (visiting.has(id)) return 0;
+    const object = objects[id];
+    if (!object) return 0;
+    const type = object[0]! & 0xf0;
+    if (type < 0xa0 || type > 0xd0) return 1;
+    visiting.add(id);
+    let maxChild = 0;
+    for (const ref of readBplistReferences(object, refWidth, objects.length, type === 0xd0)) {
+      maxChild = Math.max(maxChild, walk(ref));
+    }
+    visiting.delete(id);
+    return 1 + maxChild;
+  };
+  return walk(rootId);
+}
+
 function protectBinaryPlist(
   input: Buffer,
   options: PlistOptions,
@@ -348,7 +379,11 @@ function protectBinaryPlist(
   newTrailer.writeBigUInt64BE(BigInt(objects.length), 8);
   newTrailer.writeBigUInt64BE(BigInt(rootId), 16);
   newTrailer.writeBigUInt64BE(BigInt(tableStart), 24);
-  return { buffer: Buffer.concat([BPLIST_HEADER, ...objects, table, newTrailer]), stats };
+  const depth = bplistMaxNestingDepth(objects, rootId, newRefWidth);
+  return {
+    buffer: Buffer.concat([BPLIST_HEADER, ...objects, table, newTrailer]),
+    stats: { ...stats, exceedsBinaryPlistNestingDepth: depth > REA_MAX_BINARY_PLIST_NESTING_DEPTH },
+  };
 }
 
 export function protectApplePlistBuffer(rawBuffer: Buffer, options: PlistOptions = {}): PlistShieldStats & {

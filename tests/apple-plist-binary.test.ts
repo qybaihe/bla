@@ -22,6 +22,33 @@ function bplistWithArrayRoot(): Buffer {
   return Buffer.concat([header, objects, offsets, trailer]);
 }
 
+function bplistWithDeepArrayChain(arrayCount: number): Buffer {
+  const header = Buffer.from("bplist00", "ascii");
+  const objects: Buffer[] = [
+    Buffer.from([0xd1, 0x01, 0x02]), // root dictionary: key 1, value 2
+    Buffer.from([0x51, 0x6b]), // "k"
+  ];
+  for (let i = 0; i < arrayCount; i++) {
+    objects.push(Buffer.from([0xa1, 2 + i + 1])); // array -> next object
+  }
+  objects.push(Buffer.from([0x51, 0x78])); // "x"
+  const body = Buffer.concat(objects);
+  const offsetsStart = header.length + body.length;
+  const offsets = Buffer.alloc(objects.length * 2);
+  let off = header.length;
+  objects.forEach((obj, i) => {
+    offsets.writeUInt16BE(off, i * 2);
+    off += obj.length;
+  });
+  const trailer = Buffer.alloc(32);
+  trailer[6] = 2; // offsetWidth
+  trailer[7] = 1; // refWidth
+  trailer.writeBigUInt64BE(BigInt(objects.length), 8);
+  trailer.writeBigUInt64BE(0n, 16);
+  trailer.writeBigUInt64BE(BigInt(offsetsStart), 24);
+  return Buffer.concat([header, body, offsets, trailer]);
+}
+
 const ARRAY_XML_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <array>
@@ -47,6 +74,19 @@ describe("binary Apple plist protection", () => {
     expect(res.protectionSkipped).toMatch(/root object is not a dictionary/i);
     expect(res.buffer.equals(raw)).toBe(true);
     expect(res.decoyEnclaveEntitlementsAdded).toBe(0);
+  });
+
+  it("measures binary plist nesting depth instead of hardcoding false", () => {
+    const deep = protectApplePlistBuffer(bplistWithDeepArrayChain(127), {
+      intensity: "balanced",
+      seed: "plist-depth",
+    });
+    expect(deep.exceedsBinaryPlistNestingDepth).toBe(true);
+    const shallow = protectApplePlistBuffer(bplistWithDeepArrayChain(10), {
+      intensity: "balanced",
+      seed: "plist-depth",
+    });
+    expect(shallow.exceedsBinaryPlistNestingDepth).toBe(false);
   });
 
   it("names the skip when an XML plist root is not a dictionary", () => {
