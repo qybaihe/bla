@@ -57,6 +57,7 @@ import {
 } from "../engine/wasm-seal-xor-known-plaintext-lint.js";
 import {
   scanPackagingGates,
+  resolvePackagingGatesConfig,
   type PackagingGatesReport,
 } from "../engine/packaging-gates.js";
 import {
@@ -2169,16 +2170,9 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
       : process.cwd();
   // Match CLI lint and hardenProject: project config supplies exclude, allow
   // flags, and intensity unless the call overrides them explicitly.
-  let loaded = loadBlaConfig(directory);
-  if (
-    !loaded.sourcePath &&
-    (BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(directory))
-  ) {
-    loaded = loadBlaConfig(dirname(directory));
-  }
-  const cfg = loaded.config;
+  const { config: cfg, exclude: configExclude } = resolvePackagingGatesConfig(directory);
   const argExclude = stringListArg(args.exclude);
-  const exclude = [...new Set([...(cfg.exclude ?? []), ...(argExclude ?? [])])];
+  const exclude = [...new Set([...configExclude, ...(argExclude ?? [])])];
   const allow = (arg: unknown, cfgValue: boolean | undefined): boolean =>
     arg === true || cfgValue === true;
   const intensity =
