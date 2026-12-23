@@ -46,6 +46,7 @@ import {
   scanPackagingGates,
   formatPackagingGatesReport,
   buildPackagingGatesSarif,
+  resolvePackagingGatesConfig,
 } from "./engine/packaging-gates.js";
 import { runShowcaseBenchmark } from "./engine/benchmark.js";
 import { verifySidecarTarget } from "./engine/verify-sidecar.js";
@@ -1176,8 +1177,14 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       }
 
       case "lint": {
-        const loaded = loadBlaConfig(process.cwd(), parsed.configPath);
-        const target = parsed.positionals[0] ?? loaded.config.input ?? ".";
+        const cwdLoaded =
+          parsed.positionals[0] === undefined || parsed.configPath !== undefined
+            ? loadBlaConfig(process.cwd(), parsed.configPath)
+            : undefined;
+        const target = parsed.positionals[0] ?? cwdLoaded?.config.input ?? ".";
+        const resolvedConfig = resolvePackagingGatesConfig(target, cwdLoaded);
+        const loaded = { config: resolvedConfig.config };
+        const exclude = [...new Set([...resolvedConfig.exclude, ...parsed.exclude])];
         const report = scanPackagingGates({
           directory: resolve(target),
           intensity: argv.some((a) => a === "--intensity" || a.startsWith("--intensity="))
@@ -1212,7 +1219,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowStablePanelDeriveAbi ||
             loaded.config.allowStablePanelDeriveAbi === true,
           includeProtectTimeGates: true,
-          ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
+          ...(exclude.length > 0 ? { exclude } : {}),
         });
         if (parsed.json) {
           // Strip heavy details.details raw blobs for CLI JSON by default — keep findings/blocking.

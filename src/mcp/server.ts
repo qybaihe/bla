@@ -57,6 +57,7 @@ import {
 } from "../engine/wasm-seal-xor-known-plaintext-lint.js";
 import {
   scanPackagingGates,
+  resolvePackagingGatesConfig,
   type PackagingGatesReport,
 } from "../engine/packaging-gates.js";
 import {
@@ -2167,38 +2168,49 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
     typeof args.directory === "string" && args.directory.length > 0
       ? resolvePath(args.directory)
       : process.cwd();
+  // Match CLI lint and hardenProject: project config supplies exclude, allow
+  // flags, and intensity unless the call overrides them explicitly.
+  const { config: cfg, exclude: configExclude } = resolvePackagingGatesConfig(directory);
+  const argExclude = stringListArg(args.exclude);
+  const exclude = [...new Set([...configExclude, ...(argExclude ?? [])])];
+  const allow = (arg: unknown, cfgValue: boolean | undefined): boolean =>
+    arg === true || cfgValue === true;
   const intensity =
     args.intensity === "stealth" ||
     args.intensity === "balanced" ||
     args.intensity === "maximum" ||
     args.intensity === "bankrupt"
       ? args.intensity
-      : "bankrupt";
+      : (cfg.intensity ?? "bankrupt");
   return scanPackagingGates({
     directory,
     intensity,
     includeProtectTimeGates: true,
-    ...(args.allow_plaintext_seal === true ? { allowPlaintextSeal: true } : {}),
-    ...(args.allow_wasm_clear_params === true
+    ...(allow(args.allow_plaintext_seal, cfg.allowPlaintextSeal)
+      ? { allowPlaintextSeal: true }
+      : {}),
+    ...(allow(args.allow_wasm_clear_params, cfg.allowWasmClearParamCarriers)
       ? { allowWasmClearParamCarriers: true }
       : {}),
-    ...(args.allow_js_aes_unwrap === true ? { allowJsAesUnwrap: true } : {}),
-    ...(args.allow_js_wasm_hydrate_dump === true
+    ...(allow(args.allow_js_aes_unwrap, cfg.allowJsAesUnwrap)
+      ? { allowJsAesUnwrap: true }
+      : {}),
+    ...(allow(args.allow_js_wasm_hydrate_dump, cfg.allowJsWasmHydrateDump)
       ? { allowJsWasmHydrateDump: true }
       : {}),
-    ...(args.allow_wasm_xor_mask_sidecar === true
+    ...(allow(args.allow_wasm_xor_mask_sidecar, cfg.allowWasmXorMaskSidecar)
       ? { allowWasmXorMaskSidecar: true }
       : {}),
-    ...(args.allow_wasm_seal_xor_known_plaintext === true
+    ...(allow(args.allow_wasm_seal_xor_known_plaintext, cfg.allowWasmSealXorKnownPlaintext)
       ? { allowWasmSealXorKnownPlaintext: true }
       : {}),
-    ...(args.allow_lane_independent === true
+    ...(allow(args.allow_lane_independent, cfg.allowLaneIndependentGates)
       ? { allowLaneIndependentGates: true }
       : {}),
-    ...(args.allow_stable_panel_derive === true
+    ...(allow(args.allow_stable_panel_derive, cfg.allowStablePanelDeriveAbi)
       ? { allowStablePanelDeriveAbi: true }
       : {}),
-    ...(args.allow_panel_offline_oracle === true
+    ...(allow(args.allow_panel_offline_oracle, cfg.allowPanelOfflineOracle)
       ? { allowPanelOfflineOracle: true }
       : {}),
     ...(args.allow_plaintext_string === true
@@ -2213,12 +2225,10 @@ function runPackagingGatesLint(args: Record<string, unknown>): PackagingGatesRep
     ...(args.allow_missing_bind_runtime === true
       ? { allowMissingBindRuntime: true }
       : {}),
-    ...(args.allow_release_hygiene_leak === true
+    ...(allow(args.allow_release_hygiene_leak, cfg.allowReleaseHygieneLeak)
       ? { allowReleaseHygieneLeak: true }
       : {}),
-    ...(stringListArg(args.exclude) !== undefined
-      ? { exclude: stringListArg(args.exclude)! }
-      : {}),
+    ...(exclude.length > 0 ? { exclude } : {}),
   });
 }
 

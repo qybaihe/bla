@@ -10,7 +10,9 @@
  * secrecy against full WASM RE / online guessing / SMT (R8–R12 residual).
  */
 
-import { basename, relative, resolve, sep } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { loadBlaConfig, type BlaProjectConfig } from "../core/config.js";
 import { listKnownBlaOutputsWithStatus } from "../core/output-registry.js";
 import { compileExcludeMatcher } from "../core/exclude.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, isInsideBuildOutput } from "./harden-apply.js";
@@ -554,6 +556,66 @@ function buildGateRemediationMeta(
         sourceRefactorRecipe: `Delete or exclude leaked environment artifact \`${rel}\` (SOLUTION/writeup notes, populated \`.env\`, SSH/PEM private keys, or \`.pdb\`/\`.dSYM\`/\`.dwp\` debug databases) from the release directory before hardening.`,
       };
   }
+}
+
+function loadPackagingGatesTargetConfig(
+  absTarget: string,
+): { config: BlaProjectConfig; sourcePath: string | null } {
+  const configDir =
+    existsSync(absTarget) && statSync(absTarget).isDirectory()
+      ? absTarget
+      : dirname(absTarget);
+  let loaded = loadBlaConfig(configDir);
+  if (
+    loaded.sourcePath === null &&
+    (BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(configDir))
+  ) {
+    loaded = loadBlaConfig(dirname(configDir));
+  }
+  return loaded;
+}
+
+function rebasePackagingExcludePatterns(
+  patterns: readonly string[] | undefined,
+  configDir: string,
+  scanDir: string,
+): string[] {
+  const out = new Set<string>();
+  const root = resolve(configDir);
+  const scan = resolve(scanDir);
+  for (const raw of patterns ?? []) {
+    out.add(raw);
+    if (root === scan) continue;
+    const normalized = raw.trim().replaceAll("\\", "/");
+    if (normalized.length === 0) continue;
+    const resolvedPattern = resolve(root, normalized);
+    const rel = relative(scan, resolvedPattern);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
+      const rebased = (rel || basename(resolvedPattern)).split(sep).join("/");
+      if (rebased.length > 0) out.add(rebased);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Project config for a packaging-gates target (its directory, the parent of a
+ * single-file target, or the project above a build-output directory), with
+ * config-root-anchored `exclude` globs rebased onto the scan root so
+ * `dist/vendor.js` still matches when linting `dist/` directly. A pre-loaded
+ * explicit config (`--config`) takes precedence over target lookup.
+ */
+export function resolvePackagingGatesConfig(
+  target: string,
+  loadedConfig?: { readonly config: BlaProjectConfig; readonly sourcePath: string | null },
+): { readonly config: BlaProjectConfig; readonly exclude: string[] } {
+  const absDir = resolve(target);
+  const loaded = loadedConfig?.sourcePath ? loadedConfig : loadPackagingGatesTargetConfig(absDir);
+  const configDir = loaded.sourcePath !== null ? dirname(loaded.sourcePath) : absDir;
+  return {
+    config: loaded.config,
+    exclude: rebasePackagingExcludePatterns(loaded.config.exclude, configDir, absDir),
+  };
 }
 
 /**
