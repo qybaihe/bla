@@ -1021,11 +1021,21 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const seed = parsed.dryRun
           ? parsed.seed
           : resolveProjectSeed(process.cwd(), parsed.seed, parsed.configPath).seed;
+        // hardenProject looks its config up from the target. A config named by
+        // --config, or one whose `input` picked the target, is resolved here so
+        // its `exclude` list applies too (same lookup as `bla lint`).
+        const { exclude: configExclude } = resolvePackagingGatesConfig(
+          directory,
+          parsed.positionals[0] === undefined || parsed.configPath !== undefined
+            ? loaded
+            : undefined,
+        );
+        const exclude = [...new Set([...configExclude, ...parsed.exclude])];
         const report = hardenProject({
           directory,
           ...(parsed.apply ? { apply: true } : {}),
           ...(parsed.clearStaleLock ? { clearStaleLock: true } : {}),
-          ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
+          ...(exclude.length > 0 ? { exclude } : {}),
           ...(parsed.maxArtifacts !== undefined ? { maxArtifacts: parsed.maxArtifacts } : {}),
           ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
           intensity: explicitIntensity,

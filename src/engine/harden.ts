@@ -76,6 +76,7 @@ import {
 } from "./release-hygiene-lint.js";
 import {
   evaluateHardenProjectPackagingBlocks,
+  rebasePackagingExcludePatterns,
 } from "./packaging-gates.js";
 import {
   ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
@@ -2253,7 +2254,12 @@ function withNextSteps(
   return steps.length > 0 ? { ...report, nextSteps: steps } : report;
 }
 
-/** The project config that applies to a harden target (its directory, or the project above a build dir). */
+/**
+ * The project config that applies to a harden target (its directory, or the
+ * project above a build dir). A config found above the target anchors `exclude`
+ * at the project root, so those globs are rebased onto the target directory:
+ * `dist/vendor.js` still matches when hardening `dist/` directly.
+ */
 function loadProjectConfigFor(absDir: string): BlaProjectConfig | undefined {
   if (!existsSync(absDir)) return undefined;
   const configDir = statSync(absDir).isDirectory() ? absDir : dirname(absDir);
@@ -2264,7 +2270,13 @@ function loadProjectConfigFor(absDir: string): BlaProjectConfig | undefined {
   if (directLoaded.sourcePath !== null) return directLoaded.config;
   if ((BLA_BUILD_OUTPUT_DIR_NAMES as readonly string[]).includes(basename(configDir))) {
     const parentLoaded = loadProjectConfigFor(dirname(configDir));
-    if (parentLoaded !== undefined) return parentLoaded;
+    if (parentLoaded !== undefined) {
+      if (parentLoaded.exclude === undefined) return parentLoaded;
+      return {
+        ...parentLoaded,
+        exclude: rebasePackagingExcludePatterns(parentLoaded.exclude, dirname(configDir), configDir),
+      };
+    }
   }
   return undefined;
 }
