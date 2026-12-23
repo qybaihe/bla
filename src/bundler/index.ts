@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { posix } from "node:path";
 import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../core/types.js";
@@ -594,10 +595,34 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         // being read twice over. The ceiling is enforced on the descriptor the
         // bytes come from: a `stat` taken before the open could understate a
         // source that grew in between, and the whole file was then buffered
-        // past the advertised limit.
-        const handle = await fs.open(args.path, "r");
+        // past the advertised limit. The same descriptor checks reject links,
+        // FIFOs, devices and directories before any read can block.
+        const linkStats = await fs.lstat(args.path);
+        if (!linkStats.isFile()) {
+          return noteSkip(
+            "source is not a regular file; refusing to read a link, FIFO, device, or directory",
+            {
+              fileName: args.path,
+              failBuildOnError,
+              onSkip: (f, reason) => skips.note(f, reason),
+            },
+          );
+        }
+        const openFlags =
+          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+        const handle = await fs.open(args.path, openFlags);
         try {
           const stats = await handle.stat();
+          if (!stats.isFile() || stats.dev !== linkStats.dev || stats.ino !== linkStats.ino) {
+            return noteSkip(
+              "source changed to a different or non-regular file while it was being opened",
+              {
+                fileName: args.path,
+                failBuildOnError,
+                onSkip: (f, reason) => skips.note(f, reason),
+              },
+            );
+          }
           if (stats.size > maxSourceBytes) {
             return noteSkip(
               `source is ${stats.size} bytes, above the ${maxSourceBytes}-byte shield ceiling`,

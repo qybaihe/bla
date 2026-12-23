@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -167,6 +167,20 @@ describe("the esbuild plugin enforces its ceiling on the descriptor it reads", (
     expect(result).not.toBeNull();
     expect(handleControl.readCalls).toBe(0);
     expect(handleControl.closeCalls).toBe(1);
+  });
+
+  it("skips non-regular sources before opening them", async () => {
+    const dir = createTempDir();
+    const nonRegular = join(dir, "directory.js");
+    mkdirSync(nonRegular);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await esbuildLoad({ maxSourceBytes: 4096 })({ path: nonRegular });
+
+    expect(result).toBeNull();
+    expect(handleControl.readCalls).toBe(0);
+    expect(handleControl.closeCalls).toBe(0);
+    expect(warnings().some((m) => m.includes("not a regular file"))).toBe(true);
   });
 
   it("propagates open errors instead of silently skipping unreadable sources", async () => {
