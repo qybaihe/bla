@@ -1160,6 +1160,17 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
     report.oneLineAdvice,
     report.honestyNote,
   ];
+  const truncatedGates = report.coverage
+    .filter((entry) => entry.truncated)
+    .map((entry) => entry.gate);
+  if (truncatedGates.length > 0) {
+    lines.push(
+      `WARNING: coverage truncated for ${truncatedGates.map((gate) => sanitizeTerminalText(gate)).join(", ")} — findings for those gates may be incomplete.`,
+    );
+  }
+  if (report.skippedHardenedOutputsTruncated === true) {
+    lines.push("WARNING: skippedHardenedOutputs lists only the first 24 files.");
+  }
   if (report.findings.length === 0) {
     lines.push("  (no findings)");
     return lines.join("\n");
@@ -1170,6 +1181,21 @@ export function formatPackagingGatesReport(report: PackagingGatesReport): string
       `  [${tag}] ${f.gate} · ${sanitizeTerminalText(f.relativePath)} · ${f.findingCount} finding(s)`,
     );
     lines.push(`    ${sanitizeTerminalText(f.oneLineAdvice)}`);
+    if (f.enforcedByHarden !== undefined) {
+      lines.push(`    enforcedByHarden: ${f.enforcedByHarden}`);
+    }
+    if (f.recommendedMcpTool !== undefined) {
+      lines.push(`    recommended tool: ${sanitizeTerminalText(f.recommendedMcpTool)}`);
+    }
+    if (f.evidence !== undefined && f.evidence.length > 0) {
+      lines.push("    evidence:");
+      for (const row of f.evidence) {
+        const where =
+          typeof row.line === "number" && row.line >= 1 ? `line ${row.line}` : "line unknown";
+        const detail = row.detail !== undefined ? `: ${sanitizeTerminalText(row.detail)}` : "";
+        lines.push(`      - [${sanitizeTerminalText(row.id)}] ${where}${detail}`);
+      }
+    }
     if (f.sameFindingInSource !== undefined && f.sameFindingInSource.length > 0) {
       lines.push(
         `    same finding in its source: ${f.sameFindingInSource.map((s) => sanitizeTerminalText(s)).join(", ")}`,
