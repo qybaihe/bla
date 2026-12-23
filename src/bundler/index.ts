@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { posix } from "node:path";
 import { parse } from "@babel/parser";
 import type { ProtectionIntensity } from "../core/types.js";
@@ -28,6 +29,9 @@ export interface BlaBundlerPluginOptions {
    * When `true`, a transform failure throws and fails the build. When `false`
    * (the default), a transform failure logs a warning and passes the chunk
    * through unshielded so one bad module does not break the whole build.
+   * Non-regular or mid-open swapped sources always fail the esbuild module
+   * load: passing them through would make esbuild's default loader open the
+   * refused link, FIFO, or device itself.
    */
   readonly failBuildOnError?: boolean;
   /**
@@ -127,6 +131,32 @@ function noteSkip(
   );
   ctx.onSkip?.(ctx.fileName, reason);
   return null;
+}
+
+/**
+ * Refuse a non-regular or mid-open swapped source without letting esbuild fall
+ * back to its built-in loader (`return null`), which would block on a FIFO or
+ * device or read a symlink target unshielded. Records the skip summary and
+ * stops the load with a structured plugin error (or throws when
+ * `failBuildOnError` is true).
+ */
+function refuseUnsafeSource(
+  reason: string,
+  ctx: {
+    readonly fileName: string;
+    readonly failBuildOnError: boolean;
+    readonly onSkip?: (fileName: string, reason: string) => void;
+  },
+): { errors: { text: string; location: { file: string } }[] } {
+  noteSkip(reason, ctx);
+  return {
+    errors: [
+      {
+        text: `[bla-shield] ${sanitizeTerminalText(reason)}`,
+        location: { file: sanitizeTerminalText(ctx.fileName) },
+      },
+    ],
+  };
 }
 
 function summarizeSkipReason(reason: string): string {
@@ -550,7 +580,11 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         cb: (args: {
           path: string;
           namespace?: string;
-        }) => Promise<{ contents: string; loader: JsLoaderType } | null>,
+        }) => Promise<
+          | { contents: string; loader: JsLoaderType }
+          | { errors: { text: string; location: { file: string } }[] }
+          | null
+        >,
       ) => void;
       onEnd?: (
         cb: (result: {
@@ -594,10 +628,35 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         // being read twice over. The ceiling is enforced on the descriptor the
         // bytes come from: a `stat` taken before the open could understate a
         // source that grew in between, and the whole file was then buffered
-        // past the advertised limit.
-        const handle = await fs.open(args.path, "r");
+        // past the advertised limit. The same descriptor checks reject links,
+        // FIFOs, devices and directories before any read can block, and fail
+        // the module load instead of falling back to esbuild's own file read.
+        const linkStats = await fs.lstat(args.path);
+        if (!linkStats.isFile()) {
+          return refuseUnsafeSource(
+            "source is not a regular file; refusing to read a link, FIFO, device, or directory",
+            {
+              fileName: args.path,
+              failBuildOnError,
+              onSkip: (f, reason) => skips.note(f, reason),
+            },
+          );
+        }
+        const openFlags =
+          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+        const handle = await fs.open(args.path, openFlags);
         try {
           const stats = await handle.stat();
+          if (!stats.isFile() || stats.dev !== linkStats.dev || stats.ino !== linkStats.ino) {
+            return refuseUnsafeSource(
+              "source changed to a different or non-regular file while it was being opened",
+              {
+                fileName: args.path,
+                failBuildOnError,
+                onSkip: (f, reason) => skips.note(f, reason),
+              },
+            );
+          }
           if (stats.size > maxSourceBytes) {
             return noteSkip(
               `source is ${stats.size} bytes, above the ${maxSourceBytes}-byte shield ceiling`,
