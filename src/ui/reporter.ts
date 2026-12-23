@@ -278,6 +278,8 @@ export function formatDoctorReport(doc: DoctorDiagnosticReport): string {
     `  • .NET Managed Assembly Budget Shield:                 ${formatEngineStatus(doc.engines.dotnetManagedShield)}`,
     `  • UF2 Firmware Container Shield:                       ${formatEngineStatus(doc.engines.uf2FirmwareShield)}`,
     `  • Unity IL2CPP Metadata Shield:                        ${formatEngineStatus(doc.engines.il2cppMetadataShield)}`,
+    `  • Packaging Gates Lint Engine:                         ${formatEngineStatus(doc.engines.packagingGatesLint)}`,
+    `  • Weave Structural Verifier:                           ${formatEngineStatus(doc.engines.weaveVerifier)}`,
     `  • SQLite Honey-Table & Trap-Column Runtime:            ${formatEngineStatus(doc.engines.sqliteRuntime)}`,
     "",
     `${ANSI.bold}Detected Coding Agent Integrations:${ANSI.reset}`,

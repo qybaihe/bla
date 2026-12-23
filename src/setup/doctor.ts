@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { getDatabaseSyncClass } from "../core/sqlite-runtime.js";
 import { SeededPrng } from "../core/prng.js";
 import { BLA_IDENTITY, REA_INTERNAL_LIMITS } from "../identity.js";
+import { PACKAGING_GATES_SCHEMA, scanPackagingGates } from "../engine/packaging-gates.js";
 import { protectZipOrApkBuffer } from "../shields/formats/archive.js";
 import { generateAndroidR8Counter } from "../shields/formats/android-r8.js";
 import { protectApplePlistBuffer } from "../shields/formats/apple-plist.js";
@@ -31,6 +32,7 @@ import { protectNativeBinary } from "../shields/formats/native.js";
 import { protectPcapCaptureBuffer } from "../shields/formats/pcap-capture.js";
 import { protectPythonSource } from "../shields/formats/python.js";
 import { protectWasmBinary } from "../shields/formats/wasm.js";
+import { verifyWeaveTarget, WEAVE_VERIFY_SCHEMA } from "../shields/weave/weave-decoy.js";
 import { transformJavaScriptWithBlaShield } from "../shields/javascript/ast-shield.js";
 import {
   MAX_CLIENT_MCP_CONFIG_BYTES,
@@ -174,6 +176,8 @@ export interface DoctorDiagnosticReport {
     readonly dotnetManagedShield: EngineHealthStatus;
     readonly uf2FirmwareShield: EngineHealthStatus;
     readonly il2cppMetadataShield: EngineHealthStatus;
+    readonly packagingGatesLint: EngineHealthStatus;
+    readonly weaveVerifier: EngineHealthStatus;
     readonly sqliteRuntime: EngineHealthStatus;
     readonly astParser: EngineHealthStatus;
     readonly asarPacker: EngineHealthStatus;
@@ -462,7 +466,43 @@ function minimalManagedPeProbe(): Buffer {
   return buf;
 }
 
-function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines"] {
+/**
+ * Run a read-only engine probe inside a fresh temporary directory, removing it
+ * in `finally` whether the probe passes or throws. Falls back to `homeDir` when
+ * the OS temp directory is read-only (sandboxes, locked-down CI), so an
+ * unwritable `/tmp` does not falsely mark healthy engines unavailable.
+ */
+function runDoctorProbeInTempDir(
+  prefix: string,
+  homeDir: string,
+  probe: (probeDir: string) => boolean,
+): EngineHealthStatus {
+  for (const parent of [tmpdir(), homeDir]) {
+    let probeDir: string;
+    try {
+      probeDir = mkdtempSync(join(parent, prefix));
+    } catch {
+      continue;
+    }
+    try {
+      return probe(probeDir) ? "ready" : "unavailable";
+    } catch {
+      return "unavailable";
+    } finally {
+      try {
+        rmSync(probeDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup must not flip a passing probe to unavailable.
+      }
+    }
+  }
+  return "unavailable";
+}
+
+function checkEngines(
+  sqliteOverride?: boolean,
+  homeDir: string = homedir(),
+): DoctorDiagnosticReport["engines"] {
   let javascriptAstShield: EngineHealthStatus = "ready";
   try {
     const out = transformJavaScriptWithBlaShield("const __blaProbe = 1;\n", {
@@ -698,6 +738,34 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     il2cppMetadataShield = "unavailable";
   }
 
+  const packagingGatesLint = runDoctorProbeInTempDir(
+    "bla-doctor-lint-",
+    homeDir,
+    (probeDir) => {
+      writeFileSync(join(probeDir, "main.js"), "export const probe = 1;\n", "utf8");
+      const report = scanPackagingGates({ directory: probeDir, intensity: "stealth" });
+      return (
+        report.schema === PACKAGING_GATES_SCHEMA &&
+        Array.isArray(report.findings) &&
+        typeof report.shouldRefuseBankrupt === "boolean"
+      );
+    },
+  );
+
+  const weaveVerifier = runDoctorProbeInTempDir(
+    "bla-doctor-weave-",
+    homeDir,
+    (probeDir) => {
+      writeFileSync(join(probeDir, "main.js"), "export const probe = 1;\n", "utf8");
+      const report = verifyWeaveTarget(probeDir);
+      return (
+        report.schema === WEAVE_VERIFY_SCHEMA &&
+        typeof report.overallPassed === "boolean" &&
+        typeof report.weaveScore === "number"
+      );
+    },
+  );
+
   let sqliteRuntime: EngineHealthStatus = "ready";
   if (typeof sqliteOverride === "boolean") {
     sqliteRuntime = sqliteOverride ? "ready" : "unavailable";
@@ -730,6 +798,8 @@ function checkEngines(sqliteOverride?: boolean): DoctorDiagnosticReport["engines
     dotnetManagedShield,
     uf2FirmwareShield,
     il2cppMetadataShield,
+    packagingGatesLint,
+    weaveVerifier,
     sqliteRuntime,
     astParser: javascriptAstShield,
     asarPacker: electronAsarPacker,
@@ -872,7 +942,7 @@ export function runDoctor(homeDirOrOptions?: string | DoctorOptions): DoctorDiag
     (f) => f.relativePath !== "SKILL.md",
   );
 
-  const engines = checkEngines(options.sqliteAvailableOverride);
+  const engines = checkEngines(options.sqliteAvailableOverride, home);
   const globalIssues: string[] = [];
   const localMcpHandshake = options.verifyHandshake
     ? probeLocalMcpHandshake(resolveHandshakeTimeoutMs(options.handshakeTimeoutMs))
