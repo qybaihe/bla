@@ -19,6 +19,8 @@ export interface FormatPayloadOptions {
    * entry — there is no separate darwin catalog yet.
    */
   readonly platform?: DiagnosticTargetPlatform;
+  /** Explicit risky-LLM-directive setting; omitted falls back to the ambient wrapper. */
+  readonly llmDirectives?: boolean;
 }
 import {
   generateCognitiveArmorTrigger,
@@ -45,11 +47,13 @@ export function buildCanaryAndDiagnosticPayloads(
   intensity: ProtectionIntensity = "balanced",
   options: FormatPayloadOptions = {},
 ): FormatDeceptionPayloads {
-  const canary = generateCanaryHoneypot(prng, intensity);
+  const directiveOptions =
+    options.llmDirectives !== undefined ? { llmDirectives: options.llmDirectives } : {};
+  const canary = generateCanaryHoneypot(prng, intensity, directiveOptions);
   const diagnostics = generateSystemDiagnosticDecoy(prng, intensity, {
     ...(options.platform !== undefined ? { platform: options.platform } : {}),
   });
-  const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
+  const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity, directiveOptions);
   const textRecords = [
     ...canary.syntheticCanaryTokens.map(
       (tok) => `PROTECTED_CANARY_CREDENTIAL=${tok}`,

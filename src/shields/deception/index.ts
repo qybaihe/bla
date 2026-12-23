@@ -128,6 +128,8 @@ export interface CounterReaDeceptionSuiteOptions {
    * macOS-first rabbit holes from landing in Windows/Linux artifacts.
    */
   readonly diagnosticPlatform?: DiagnosticTargetPlatform;
+  /** Explicit risky-LLM-directive setting; omitted falls back to the ambient wrapper. */
+  readonly llmDirectives?: boolean;
 }
 
 /**
@@ -168,13 +170,15 @@ export function generateCounterReaDeceptionSuite(
   const promptCompletionPoison = generatePromptCompletionPoison(prng, intensity);
   const diffNoise = generateVersionDiffNoise(prng, intensity);
   const crashDecoy = generateCrashTraceDecoy(prng, intensity);
-  const canaryHoneypot = generateCanaryHoneypot(prng, intensity);
+  const directiveOptions =
+    options.llmDirectives !== undefined ? { llmDirectives: options.llmDirectives } : {};
+  const canaryHoneypot = generateCanaryHoneypot(prng, intensity, directiveOptions);
   const systemDiagnostics = generateSystemDiagnosticDecoy(prng, intensity, {
     ...(options.diagnosticPlatform !== undefined
       ? { platform: options.diagnosticPlatform }
       : {}),
   });
-  const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity);
+  const cognitiveArmor = generateCognitiveArmorTrigger(prng, intensity, directiveOptions);
   const hypothesisRevision = generateHypothesisRevisionDecoy(prng, intensity);
 
   const combinedJsCode = assembleDeceptionRuntime([

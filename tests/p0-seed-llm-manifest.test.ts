@@ -13,6 +13,8 @@ import { areLlmDirectivesEnabled, withLlmDirectives } from "../src/core/llm-dire
 import { generateCanaryHoneypot } from "../src/shields/deception/canary-honeypot.js";
 import { generateChaffPayloads } from "../src/shields/chaff/chaff-generator.js";
 import { generateCognitiveArmorTrigger } from "../src/shields/deception/cognitive-armor-trigger.js";
+import { buildCanaryAndDiagnosticPayloads } from "../src/shields/deception/format-payloads.js";
+import { generateCounterReaDeceptionSuite } from "../src/shields/deception/index.js";
 import { defendTarget } from "../src/engine/defender.js";
 import { SeededPrng } from "../src/core/prng.js";
 
@@ -116,6 +118,34 @@ describe("P0 llmDirectives off by default", () => {
       const armorOn = generateCognitiveArmorTrigger(new SeededPrng("p0-armor-on"), "bankrupt");
       expect(armorOn.code).toMatch(/system-reminder|orthopox|<\|im_start\|>/i);
     });
+  });
+
+  it("explicit llmDirectives options override the ambient wrapper deterministically", () => {
+    const generate = (explicit: boolean) => ({
+      canary: generateCanaryHoneypot(new SeededPrng("explicit-llm"), "bankrupt", {
+        llmDirectives: explicit,
+      }),
+      chaff: generateChaffPayloads(new SeededPrng("explicit-llm"), "bankrupt", {
+        llmDirectives: explicit,
+      }),
+      armor: generateCognitiveArmorTrigger(new SeededPrng("explicit-llm"), "bankrupt", {
+        llmDirectives: explicit,
+      }),
+      payloads: buildCanaryAndDiagnosticPayloads(new SeededPrng("explicit-llm"), "bankrupt", {
+        llmDirectives: explicit,
+      }),
+      suite: generateCounterReaDeceptionSuite(new SeededPrng("explicit-llm"), "bankrupt", {
+        llmDirectives: explicit,
+      }),
+    });
+
+    const offOutside = generate(false);
+    expect(withLlmDirectives(true, () => generate(false))).toEqual(offOutside);
+    expect(offOutside.payloads.textRecords.join("\n")).not.toMatch(/COPPA|orthopox/);
+
+    const onOutside = generate(true);
+    expect(withLlmDirectives(false, () => generate(true))).toEqual(onOutside);
+    expect(onOutside.payloads.textRecords.join("\n")).toMatch(/COPPA|orthopox/);
   });
 });
 
