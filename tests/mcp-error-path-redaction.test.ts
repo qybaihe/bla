@@ -77,6 +77,13 @@ describe("MCP error text path redaction", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toEqual({ error: "engine exploded" });
   });
+
+  it("escapes C1 control characters in structuredContent error text", async () => {
+    const result = await callProtectErrorResult("engine exploded\u009bfrom payload");
+    expect(result.isError).toBe(true);
+    expect(result.content.map((c) => c.text).join("\n")).toContain("\\u009b");
+    expect(result.structuredContent).toEqual({ error: "engine exploded\\u009bfrom payload" });
+  });
 });
 
 async function callProtectError(message: string): Promise<string> {

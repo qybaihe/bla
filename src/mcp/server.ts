@@ -3610,6 +3610,9 @@ export async function handleMcpRequest(
     }
   } catch (err) {
     const error = redactAbsolutePaths(err instanceof Error ? err.message : String(err));
+    // Escape C1 controls in both channels: content[0].text is terminal-safe,
+    // and structuredContent must not carry raw control bytes to MCP hosts.
+    const safeError = escapeNonAsciiForTerminal(error);
     return {
       jsonrpc: "2.0",
       id: req.id,
@@ -3617,14 +3620,12 @@ export async function handleMcpRequest(
         content: [
           {
             type: "text",
-            // Redaction collapses absolute paths but leaves C1 controls; escape
-            // them the way the CLI does so the error text is terminal-safe.
-            text: escapeNonAsciiForTerminal(error),
+            text: safeError,
           },
         ],
         // docs/cli-and-mcp.md promises every tool result carries the JSON in
         // structuredContent, including the last-resort error result.
-        structuredContent: { error },
+        structuredContent: { error: safeError },
         isError: true,
       },
     };
