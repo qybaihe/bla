@@ -98,6 +98,221 @@ const PLIST_DOCTYPE = '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "htt
 // tokens so embedded markup cannot affect the element stack.
 const XML_MARKUP = /<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?[^]*?\?>|<!DOCTYPE(?:<!--[^]*?-->|"[^"]*"|'[^']*'|\[(?:<!--[^]*?-->|"[^"]*"|'[^']*'|[^"'\]])*\]|[^>"'\[])*>|<\/?[A-Za-z_][\w:.-]*(?:"[^"]*"|'[^']*'|[^<>"'])*>/g;
 
+const PREDEFINED_XML_ENTITIES = new Set(["amp", "lt", "gt", "quot", "apos"]);
+const ENTITY_REF = /&([A-Za-z_:][\w:.-]*|#x[\da-fA-F]+|#\d+);/g;
+const CUSTOM_ENTITY_IN_TAG = /&([A-Za-z_:][\w:.-]*);/g;
+const MAX_PLIST_INTERNAL_ENTITIES = 16;
+const MAX_PLIST_ENTITY_VALUE_BYTES = 4 * 1024;
+const MAX_PLIST_ENTITY_NESTING = 4;
+const MAX_PLIST_EXPANDED_XML_BYTES = 256 * 1024;
+
+/**
+ * Extract the raw `[...]` internal subset of a `<!DOCTYPE ...>` token matched by
+ * {@link XML_MARKUP}, skipping quoted identifiers and comments so `[` inside a
+ * system/public literal is not mistaken for a subset.
+ */
+function readDoctypeInternalSubset(tag: string): string | undefined {
+  const end = tag.length - 1;
+  let i = "<!DOCTYPE".length;
+  const skipQuotedOrComment = (at: number): number => {
+    const ch = tag[at]!;
+    if (ch === '"' || ch === "'") {
+      const close = tag.indexOf(ch, at + 1);
+      return close < 0 || close >= end ? -1 : close + 1;
+    }
+    if (tag.startsWith("<!--", at)) {
+      const close = tag.indexOf("-->", at + 4);
+      return close < 0 || close + 3 > end ? -1 : close + 3;
+    }
+    return at;
+  };
+  while (i < end) {
+    const next = skipQuotedOrComment(i);
+    if (next < 0) return undefined;
+    if (next !== i) {
+      i = next;
+      continue;
+    }
+    if (tag[i] !== "[") {
+      i++;
+      continue;
+    }
+    const open = i + 1;
+    i = open;
+    while (i < end) {
+      const innerNext = skipQuotedOrComment(i);
+      if (innerNext < 0) return undefined;
+      if (innerNext !== i) {
+        i = innerNext;
+        continue;
+      }
+      if (tag[i] === "]") {
+        return tag.slice(i + 1, end).trim() === "" ? tag.slice(open, i) : undefined;
+      }
+      i++;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Expand bounded internal text entities in element character data so the
+ * DOCTYPE can still be normalized to the subset-free {@link PLIST_DOCTYPE}
+ * that Apple's plist parser accepts. External/parameter/DTD declarations,
+ * recursive or undefined entities, attribute references, and expansion bombs
+ * are refused so the caller can leave the input byte-exact with a skip reason.
+ */
+function expandPlistInternalSubset(
+  xml: string,
+  subset: string,
+): { readonly ok: true; readonly xml: string } | { readonly ok: false; readonly reason: string } {
+  const entities = new Map<string, string>();
+  let at = 0;
+  while (at < subset.length) {
+    const ws = /^\s+/.exec(subset.slice(at));
+    if (ws) {
+      at += ws[0].length;
+      continue;
+    }
+    if (subset.startsWith("<!--", at)) {
+      const close = subset.indexOf("-->", at + 4);
+      if (close < 0) {
+        return { ok: false, reason: "XML plist DOCTYPE internal subset has an unterminated comment" };
+      }
+      at = close + 3;
+      continue;
+    }
+    if (at >= subset.length) break;
+    const decl = /^<!ENTITY\s+([A-Za-z_:][\w:.-]*)\s+(?:"([^"]*)"|'([^']*)')\s*>/.exec(subset.slice(at));
+    if (!decl) {
+      return {
+        ok: false,
+        reason: "XML plist DOCTYPE internal subset declares external, parameter, or unsupported DTD entities",
+      };
+    }
+    const [, name, doubleQuoted, singleQuoted] = decl;
+    const value = (doubleQuoted ?? singleQuoted)!;
+    if (
+      entities.size >= MAX_PLIST_INTERNAL_ENTITIES ||
+      PREDEFINED_XML_ENTITIES.has(name!) ||
+      entities.has(name!) ||
+      value.length > MAX_PLIST_ENTITY_VALUE_BYTES ||
+      value.includes("<")
+    ) {
+      return {
+        ok: false,
+        reason: "XML plist DOCTYPE internal entity declarations exceed safety limits or redefine an entity",
+      };
+    }
+    entities.set(name!, value);
+    at += decl[0].length;
+  }
+
+  const resolved = new Map<string, string>();
+  const resolving = new Set<string>();
+  const resolveEntity = (name: string, depth: number): string | undefined => {
+    const cached = resolved.get(name);
+    if (cached !== undefined) return cached;
+    if (resolving.has(name) || depth > MAX_PLIST_ENTITY_NESTING) return undefined;
+    const raw = entities.get(name);
+    if (raw === undefined) return undefined;
+    resolving.add(name);
+    let out = "";
+    let last = 0;
+    for (const match of raw.matchAll(ENTITY_REF)) {
+      out += raw.slice(last, match.index);
+      const ref = match[1]!;
+      if (ref.startsWith("#") || PREDEFINED_XML_ENTITIES.has(ref)) {
+        out += match[0];
+      } else {
+        const nested = resolveEntity(ref, depth + 1);
+        if (nested === undefined) {
+          resolving.delete(name);
+          return undefined;
+        }
+        out += nested;
+      }
+      if (out.length > MAX_PLIST_ENTITY_VALUE_BYTES) {
+        resolving.delete(name);
+        return undefined;
+      }
+      last = match.index + match[0].length;
+    }
+    out += raw.slice(last);
+    resolving.delete(name);
+    if (out.length > MAX_PLIST_ENTITY_VALUE_BYTES) return undefined;
+    resolved.set(name, out);
+    return out;
+  };
+  for (const name of entities.keys()) {
+    if (resolveEntity(name, 1) === undefined) {
+      return {
+        ok: false,
+        reason: "XML plist DOCTYPE internal entities are recursive, undefined, or exceed expansion limits",
+      };
+    }
+  }
+
+  let out = "";
+  let cursor = 0;
+  const appendText = (text: string): boolean => {
+    let last = 0;
+    for (const match of text.matchAll(ENTITY_REF)) {
+      out += text.slice(last, match.index);
+      const ref = match[1]!;
+      if (ref.startsWith("#") || PREDEFINED_XML_ENTITIES.has(ref)) {
+        out += match[0];
+      } else {
+        const value = resolved.get(ref);
+        if (value === undefined) return false;
+        out += value;
+      }
+      if (out.length > MAX_PLIST_EXPANDED_XML_BYTES) return false;
+      last = match.index + match[0].length;
+    }
+    out += text.slice(last);
+    return out.length <= MAX_PLIST_EXPANDED_XML_BYTES;
+  };
+
+  for (const match of xml.matchAll(XML_MARKUP)) {
+    if (!appendText(xml.slice(cursor, match.index))) {
+      return {
+        ok: false,
+        reason: "XML plist internal entity expansion is undefined or exceeds the expanded size limit",
+      };
+    }
+    const [tag] = match;
+    const isPassive =
+      tag.startsWith("<!--") ||
+      tag.startsWith("<![CDATA[") ||
+      tag.startsWith("<?") ||
+      tag.startsWith("<!DOCTYPE");
+    if (!isPassive) {
+      for (const refMatch of tag.matchAll(CUSTOM_ENTITY_IN_TAG)) {
+        if (!PREDEFINED_XML_ENTITIES.has(refMatch[1]!)) {
+          return {
+            ok: false,
+            reason: "XML plist references internal entities inside element markup or attributes",
+          };
+        }
+      }
+    }
+    out += tag;
+    if (out.length > MAX_PLIST_EXPANDED_XML_BYTES) {
+      return { ok: false, reason: "XML plist internal entity expansion exceeds the expanded size limit" };
+    }
+    cursor = match.index + tag.length;
+  }
+  if (!appendText(xml.slice(cursor))) {
+    return {
+      ok: false,
+      reason: "XML plist internal entity expansion is undefined or exceeds the expanded size limit",
+    };
+  }
+  return { ok: true, xml: out };
+}
+
 function decodePlistXmlKey(text: string): string {
   return text.replace(/<!\[CDATA\[([^]*?)\]\]>|<!--[^]*?-->|<\?[^]*?\?>|&(#x[\da-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g,
     (_match, cdata: string | undefined, entity: string | undefined) => {
@@ -113,11 +328,39 @@ function decodePlistXmlKey(text: string): string {
 
 export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {}): ApplePlistShieldResult {
   let xml = rawXml.replace(/^\uFEFF/, "").trim();
+  const subsets: string[] = [];
+  for (const match of xml.matchAll(XML_MARKUP)) {
+    if (!match[0].startsWith("<!DOCTYPE")) continue;
+    const subset = readDoctypeInternalSubset(match[0]);
+    if (subset !== undefined && subset.replace(/<!--[^]*?-->/g, "").trim() !== "") {
+      subsets.push(subset);
+    }
+  }
+  if (subsets.length > 0) {
+    if (subsets.length > 1) {
+      return {
+        xmlPlist: rawXml,
+        triggersInternalSubsetBudgetAbort: false,
+        ...EMPTY_STATS,
+        protectionSkipped: "XML plist declares multiple DOCTYPE internal subsets",
+      };
+    }
+    const expanded = expandPlistInternalSubset(xml, subsets[0]!);
+    if (!expanded.ok) {
+      return {
+        xmlPlist: rawXml,
+        triggersInternalSubsetBudgetAbort: false,
+        ...EMPTY_STATS,
+        protectionSkipped: expanded.reason,
+      };
+    }
+    xml = expanded.xml;
+  }
+
   const stack: string[] = [];
   const keys = new Set<string>();
   let sawPlist = false;
   let doctype: { start: number; end: number } | undefined;
-  let doctypeHasInternalSubset = false;
   let rootDict: { start: number; end: number } | undefined;
   let keyStart = 0;
   for (const match of xml.matchAll(XML_MARKUP)) {
@@ -126,7 +369,6 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
     const end = start + tag.length;
     if (tag.startsWith("<!DOCTYPE")) {
       doctype = { start, end };
-      doctypeHasInternalSubset = tag.includes("[");
       continue;
     }
     const element = /^<(\/?)([\w:.-]+)/.exec(tag);
@@ -163,20 +405,14 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
     xml = xml.slice(0, rootDict.start) + insert + xml.slice(rootDict.end);
   }
   if (doctype) {
-    // Keep an internal subset (entity declarations) intact: replacing it with
-    // the fixed DOCTYPE would leave entity references undefined and make the
-    // document unparseable. An internal subset also triggers REA's budget
-    // abort, which the report must say instead of hardcoding false.
-    if (!doctypeHasInternalSubset) {
-      xml = xml.slice(0, doctype.start) + PLIST_DOCTYPE + xml.slice(doctype.end);
-    }
+    xml = xml.slice(0, doctype.start) + PLIST_DOCTYPE + xml.slice(doctype.end);
   } else {
     const declarationEnd = xml.startsWith("<?xml") ? xml.indexOf("?>") + 2 : 0;
     xml = `${xml.slice(0, declarationEnd)}\n${PLIST_DOCTYPE}\n${xml.slice(declarationEnd)}`.trim();
   }
   return {
     xmlPlist: xml,
-    triggersInternalSubsetBudgetAbort: doctypeHasInternalSubset,
+    triggersInternalSubsetBudgetAbort: false,
     ...stats,
     ...(rootDict ? {} : { protectionSkipped: "XML plist root element is not a <dict>" }),
   };
@@ -271,27 +507,62 @@ function encodeBplistString(value: string): Buffer {
   return encodePlistSizedObject(0x60, value.length, Buffer.from(value, "utf16le").swap16());
 }
 
-function bplistMaxNestingDepth(
+/**
+ * Iterative DFS measuring object-graph nesting depth (root = 1, scalar leaf = 1).
+ * Memoizes completed depths so shared-subtree DAGs run in O(V + E), guards cycles
+ * with the active-stack `visiting` set, and exits as soon as any path exceeds
+ * {@link REA_MAX_BINARY_PLIST_NESTING_DEPTH} without using the JS call stack.
+ */
+function bplistExceedsNestingDepth(
   objects: readonly Buffer[],
   rootId: number,
   refWidth: number,
-): number {
+): boolean {
+  interface DepthFrame {
+    readonly id: number;
+    readonly refs: readonly number[];
+    index: number;
+    maxChild: number;
+  }
+  const memo = new Map<number, number>();
   const visiting = new Set<number>();
-  const walk = (id: number): number => {
-    if (visiting.has(id)) return 0;
+  const stack: DepthFrame[] = [];
+  const visit = (id: number): number | undefined => {
+    const cached = memo.get(id);
+    if (cached !== undefined) return cached;
     const object = objects[id];
     if (!object) return 0;
     const type = object[0]! & 0xf0;
-    if (type < 0xa0 || type > 0xd0) return 1;
-    visiting.add(id);
-    let maxChild = 0;
-    for (const ref of readBplistReferences(object, refWidth, objects.length, type === 0xd0)) {
-      maxChild = Math.max(maxChild, walk(ref));
+    if (type < 0xa0 || type > 0xd0) {
+      memo.set(id, 1);
+      return 1;
     }
-    visiting.delete(id);
-    return 1 + maxChild;
+    const refs = readBplistReferences(object, refWidth, objects.length, type === 0xd0);
+    visiting.add(id);
+    stack.push({ id, refs, index: 0, maxChild: 0 });
+    return undefined;
   };
-  return walk(rootId);
+  if (visit(rootId) !== undefined) return false;
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.index < frame.refs.length) {
+      const child = frame.refs[frame.index++]!;
+      if (visiting.has(child)) continue;
+      const childDepth = visit(child);
+      if (childDepth !== undefined) {
+        frame.maxChild = Math.max(frame.maxChild, childDepth);
+      }
+      continue;
+    }
+    const depth = 1 + frame.maxChild;
+    memo.set(frame.id, depth);
+    visiting.delete(frame.id);
+    stack.pop();
+    if (depth > REA_MAX_BINARY_PLIST_NESTING_DEPTH) return true;
+    const parent = stack[stack.length - 1];
+    if (parent) parent.maxChild = Math.max(parent.maxChild, depth);
+  }
+  return false;
 }
 
 function protectBinaryPlist(
@@ -328,11 +599,12 @@ function protectBinaryPlist(
     ends.set(offset, next);
   });
   const objects = offsets.map((offset) => input.subarray(offset, ends.get(offset)!));
+  const exceedsNestingDepth = bplistExceedsNestingDepth(objects, rootId, refWidth);
   const root = objects[rootId]!;
   if ((root[0]! & 0xf0) !== 0xd0) {
     return {
       buffer: input,
-      stats: EMPTY_STATS,
+      stats: { ...EMPTY_STATS, exceedsBinaryPlistNestingDepth: exceedsNestingDepth },
       protectionSkipped: "binary plist root object is not a dictionary",
     };
   }
@@ -379,10 +651,9 @@ function protectBinaryPlist(
   newTrailer.writeBigUInt64BE(BigInt(objects.length), 8);
   newTrailer.writeBigUInt64BE(BigInt(rootId), 16);
   newTrailer.writeBigUInt64BE(BigInt(tableStart), 24);
-  const depth = bplistMaxNestingDepth(objects, rootId, newRefWidth);
   return {
     buffer: Buffer.concat([BPLIST_HEADER, ...objects, table, newTrailer]),
-    stats: { ...stats, exceedsBinaryPlistNestingDepth: depth > REA_MAX_BINARY_PLIST_NESTING_DEPTH },
+    stats: { ...stats, exceedsBinaryPlistNestingDepth: exceedsNestingDepth },
   };
 }
 
@@ -410,6 +681,9 @@ export function protectApplePlistBuffer(rawBuffer: Buffer, options: PlistOptions
   }
   const xml = (utf16BE ? Buffer.from(rawBuffer).swap16() : rawBuffer).toString(encoding);
   const { xmlPlist, triggersInternalSubsetBudgetAbort, ...stats } = protectAppleXmlPlist(xml, options);
+  if (stats.protectionSkipped !== undefined && xmlPlist === xml) {
+    return { buffer: rawBuffer, triggersBudgetAbort: false, ...stats };
+  }
   const encoded = Buffer.from(encoding === "utf16le" ? `\uFEFF${xmlPlist}` : xmlPlist, encoding);
   return { buffer: utf16BE ? encoded.swap16() : encoded, triggersBudgetAbort: triggersInternalSubsetBudgetAbort, ...stats };
 }
