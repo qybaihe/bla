@@ -598,6 +598,20 @@ export function verifyTarget(
     }
   }
 
+  let asarSidecarRuntimeHookApplied = false;
+  if (afterAudit.detectedFormat === "electron-asar") {
+    try {
+      asarSidecarRuntimeHookApplied = unpackAsarBuffer(targetBytes ?? readFileSync(absTarget)).some(
+        (member) =>
+          member.link === undefined &&
+          /\.(?:[cm]?js)$/i.test(member.relativePath) &&
+          member.content.includes(ASAR_SIDECAR_MAIN_JS_MARKER),
+      );
+    } catch {
+      asarSidecarRuntimeHookApplied = false;
+    }
+  }
+
   // Auto-detect on-disk sidecar entanglement when `autoDetectBindings` is set
   // (CLI `bla verify <protected> <original>`) and caller did not override.
   let effectiveSidecarEntangleEnabled = options.sidecarEntangleEnabled === true;
@@ -780,6 +794,7 @@ export function verifyTarget(
     ...(ggufSidecarLoaderHookApplied ? { ggufSidecarLoaderHookApplied: true } : {}),
     ...(safetensorsSidecarLoaderHookApplied ? { safetensorsSidecarLoaderHookApplied: true } : {}),
     ...(sqliteSidecarLoaderHookApplied ? { sqliteSidecarLoaderHookApplied: true } : {}),
+    ...(asarSidecarRuntimeHookApplied ? { asarSidecarRuntimeHookApplied: true } : {}),
   });
 
   const agentActions: VerificationAgentAction[] = [];

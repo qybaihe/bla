@@ -212,6 +212,37 @@ describe("Issue #40.6: defenseScore honesty", () => {
     expect(hostOnly.cappedScore).toBe(93);
   });
 
+  it("keeps Bun companion and ASAR archive notes host-only until a runtime hook exists", () => {
+    const bun = applyDefenseScoreHonesty(99, {
+      detectedFormat: "native-elf",
+      sidecarEntangleEnabled: true,
+    });
+    expect(bun.gaps.map((g) => g.id)).toContain("bun-sidecar-host-verify-only");
+    expect(bun.cappedScore).toBeLessThan(99);
+    const bunHooked = applyDefenseScoreHonesty(99, {
+      detectedFormat: "native-elf",
+      sidecarEntangleEnabled: true,
+      bunSidecarLoaderHookApplied: true,
+    });
+    expect(bunHooked.gaps.map((g) => g.id)).not.toContain("bun-sidecar-host-verify-only");
+
+    const asar = applyDefenseScoreHonesty(99, {
+      detectedFormat: "electron-asar",
+      selfSealEnabled: true,
+      sidecarEntangleEnabled: true,
+    });
+    expect(asar.gaps.map((g) => g.id)).toContain("asar-sidecar-host-verify-only");
+    expect(asar.cappedScore).toBe(93);
+    const asarHooked = applyDefenseScoreHonesty(99, {
+      detectedFormat: "electron-asar",
+      selfSealEnabled: true,
+      sidecarEntangleEnabled: true,
+      asarSidecarRuntimeHookApplied: true,
+    });
+    expect(asarHooked.gaps.map((g) => g.id)).not.toContain("asar-sidecar-host-verify-only");
+    expect(asarHooked.cappedScore).toBe(99);
+  });
+
   it("does not raise a low raw score when gaps apply", () => {
     const honesty = applyDefenseScoreHonesty(40, {
       detectedFormat: "wasm",
