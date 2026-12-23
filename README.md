@@ -320,7 +320,7 @@ npx bla-agents benchmark
 | **Edge AI Safetensors (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Pass |
 | **Android Dalvik bytecode (`.dex`)** | 81 → 7 | 10 → 144 | 8,900 → 13,443,663 | **1,510.5×** | ✅ Pass |
 | **Apple binary plist (`.plist`)** | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Pass |
-| **.NET managed assembly (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ Pass |
+| **.NET managed assembly (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,650 | **226.4×** | ✅ Pass |
 | **Erlang BEAM module (`.beam`)** | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Pass |
 | **EVM Solidity metadata (`.bin`)** | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Pass |
 | **libpcap network capture (`.pcap`)** | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |

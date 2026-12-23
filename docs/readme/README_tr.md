@@ -151,7 +151,7 @@ npx bla-agents benchmark
 | **7. Tescilli uç yapay zeka modeli (.safetensors)** (`model-safetensors`) | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Geçti |
 | **8. Android Dalvik bayt kodu (classes.dex)** (`android-dex`) | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ Geçti |
 | **9. Apple paket PropertyList'i (Info.plist)** (`apple-plist`) | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Geçti |
-| **10. .NET yönetilen CLR derlemesi (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ Geçti |
+| **10. .NET yönetilen CLR derlemesi (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,650 | **226.4×** | ✅ Geçti |
 | **11. Erlang/OTP BEAM modülü (.beam)** (`erlang-beam`) | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Geçti |
 | **12. EVM sözleşme bayt kodu (Solidity meta verileri)** (`evm-bytecode`) | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Geçti |
 | **13. libpcap ağ yakalama (.pcap)** (`pcap-capture`) | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Geçti |

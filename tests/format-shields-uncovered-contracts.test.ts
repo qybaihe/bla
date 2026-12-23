@@ -111,19 +111,17 @@ describe("il2cpp metadata shield", () => {
 });
 
 describe("dotnet managed shield", () => {
-  it("keeps the exhaustion plan under the REA representation ceiling at every intensity", () => {
-    const totals = (["stealth", "balanced", "maximum", "bankrupt"] as const).map((intensity) => {
+  it("reports zero managed-metadata charge at every intensity for the text overlay", () => {
+    for (const intensity of ["stealth", "balanced", "maximum", "bankrupt"] as const) {
       const plan = planDotnetManagedBudgetExhaustion(
         new SeededPrng(`dotnet-${intensity}`),
         intensity,
       );
       expect(plan.decoyPInvokeImports).toHaveLength(16);
-      return plan.totalReaRepresentationChargeBytes;
-    });
-    for (const total of totals) expect(total).toBeLessThan(64 * 1024 * 1024);
-    // Higher intensity means a bigger flood, never a smaller one.
-    for (let i = 1; i < totals.length; i++) {
-      expect(totals[i]!).toBeGreaterThanOrEqual(totals[i - 1]!);
+      expect(plan.decoyNamespaceCount).toBe(0);
+      expect(plan.estimatedReaStringChargeBytes).toBe(0);
+      expect(plan.estimatedReaRowChargeBytes).toBe(0);
+      expect(plan.totalReaRepresentationChargeBytes).toBe(0);
     }
   });
 

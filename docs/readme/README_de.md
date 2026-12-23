@@ -148,7 +148,7 @@ BLA trennt modellierte Projektionen von realen Messungen. Im Folgenden finden Si
 | **7. Proprietäres Edge-KI-Modell (.safetensors)** (`model-safetensors`) | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Bestanden |
 | **8. Android-Dalvik-Bytecode (classes.dex)** (`android-dex`) | 81 → 7 | 10 → 144 | 8,900 → 13,443,668 | **1,510.5×** | ✅ Bestanden |
 | **9. Apple-Bundle-PropertyList (Info.plist)** (`apple-plist`) | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Bestanden |
-| **10. .NET-verwaltete CLR-Assembly (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,652 | **226.4×** | ✅ Bestanden |
+| **10. .NET-verwaltete CLR-Assembly (.dll)** (`dotnet-managed`) | 81 → 6 | 12 → 44 | 8,900 → 2,014,650 | **226.4×** | ✅ Bestanden |
 | **11. Erlang/OTP-BEAM-Modul (.beam)** (`erlang-beam`) | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Bestanden |
 | **12. EVM-Contract-Bytecode (Solidity-Metadaten)** (`evm-bytecode`) | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Bestanden |
 | **13. libpcap-Netzwerkaufzeichnung (.pcap)** (`pcap-capture`) | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Bestanden |
