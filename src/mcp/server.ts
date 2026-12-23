@@ -1,4 +1,4 @@
-import { BLA_IDENTITY } from "../identity.js";
+import { BLA_IDENTITY, BLA_REPORT_SCHEMA_VERSION } from "../identity.js";
 import { escapeNonAsciiForTerminal, stringifySanitizedJson } from "../core/terminal-text.js";
 import { initBlaConfig, loadBlaConfig, wouldInitBlaConfigWrite } from "../core/config.js";
 import { verifyManifestFile } from "../core/manifest-verify.js";
@@ -3523,6 +3523,10 @@ export async function handleMcpRequest(
           refused = result.status === "unverified" || result.status === "fail";
         }
 
+        const responsePayload =
+          typeof payload === "object" && payload !== null && !Array.isArray(payload)
+            ? { ...(payload as Record<string, unknown>), schemaVersion: BLA_REPORT_SCHEMA_VERSION }
+            : payload;
         return {
           jsonrpc: "2.0",
           id: req.id,
@@ -3533,10 +3537,10 @@ export async function handleMcpRequest(
                 // Same rule as the CLI: artifact-derived names must not carry
                 // C1 control bytes into host-rendered output. JSON.stringify
                 // leaves U+0080-U+009F intact; stringifySanitizedJson escapes them.
-                text: stringifySanitizedJson(payload, null, 2),
+                text: stringifySanitizedJson(responsePayload, null, 2),
               },
             ],
-            structuredContent: payload,
+            structuredContent: responsePayload,
             // A refused write is a tool-level error the agent must act on.
             isError: refused,
           },

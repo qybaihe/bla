@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
+import { handleMcpRequest } from "../src/mcp/server.js";
 
 /**
  * Agents and CI gates parse `--json` output. Without a versioned envelope they
@@ -119,6 +120,39 @@ describe("CLI JSON reports carry a schema version", () => {
 
     expect(code).toBe(0);
     expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
+  it("versions administrative and restore JSON outputs", async () => {
+    const dir = makeDir();
+    captureJson();
+    expect(await runCli(["init", dir, "--json"])).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+
+    captureJson();
+    expect(await runCli(["update", "--json"])).toBe(0);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+
+    captureJson();
+    await runCli(["harden", dir, "--restore", "--dry-run", "--json"]);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+
+    captureJson();
+    await runCli(["doctor", "--json"]);
+    expect(parseStdout().schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
+  it("versions MCP structured payloads", async () => {
+    const dir = makeDir();
+    writeFileSync(join(dir, "main.js"), "export const answer = 42;\n", "utf8");
+    const res = await handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "bla_lint", arguments: { directory: dir } },
+    });
+    const structured = (res?.result as { structuredContent?: Record<string, unknown> } | undefined)
+      ?.structuredContent;
+    expect(structured?.schemaVersion).toBe(SCHEMA_VERSION);
   });
 
   it("leaves SARIF output on its own SARIF 2.1.0 schema", async () => {
