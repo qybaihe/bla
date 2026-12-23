@@ -107,4 +107,34 @@ describe("bla lint exclude", () => {
     expect(excluded.structuredContent.excluded).toEqual(["license.cjs"]);
     expect(excluded.structuredContent.detailCounts.jsAes).toBe(1);
   });
+
+  it("flags the excluded list as truncated when more than 24 files are hidden", () => {
+    const makeFiles = (count: number): { dir: string; exclude: string[] } => {
+      const dir = scratch();
+      const exclude: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const name = `file-${String(i).padStart(2, "0")}.js`;
+        writeFileSync(join(dir, name), "export const value = 1;\n", "utf8");
+        exclude.push(name);
+      }
+      return { dir, exclude };
+    };
+    const big = makeFiles(25);
+    const truncated = scanPackagingGates({
+      directory: big.dir,
+      includeProtectTimeGates: false,
+      exclude: big.exclude,
+    });
+    expect(truncated.excluded).toHaveLength(24);
+    expect(truncated.excludedTruncated).toBe(true);
+
+    const small = makeFiles(24);
+    const complete = scanPackagingGates({
+      directory: small.dir,
+      includeProtectTimeGates: false,
+      exclude: small.exclude,
+    });
+    expect(complete.excluded).toHaveLength(24);
+    expect(complete.excludedTruncated).toBeUndefined();
+  });
 });
