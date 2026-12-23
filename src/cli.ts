@@ -124,7 +124,7 @@ Commands:
   mcp                         Start the BLA Model Context Protocol (MCP) server over stdio
 
 Options:
-  -o, --output <path>         Output file or directory path (protect, emit-headers, audit, inspect-release)
+  -o, --output <path>         Output file or directory path (protect, emit-headers, audit, inspect-release, lint)
   --base-dir <path>           Base directory for resolving relative sidecar paths (verify-sidecar)
   --in-place                  Overwrite input target in-place (for protect)
   --intensity <preset>        stealth | balanced | maximum | bankrupt
@@ -647,13 +647,19 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     (command === "defend" ||
       command === "protect" ||
       command === "init" ||
-      ((command === "emit-headers" || command === "audit" || command === "inspect-release") &&
+      ((command === "emit-headers" ||
+        command === "audit" ||
+        command === "inspect-release" ||
+        command === "lint") &&
         output !== undefined))
   ) {
     argErrors.push(
       command === "defend" || command === "protect"
         ? `--dry-run is not implemented for '${command}' and would still write its output; use 'bla harden --dry-run' for a zero-write preview`
-        : command === "emit-headers" || command === "audit" || command === "inspect-release"
+        : command === "emit-headers" ||
+            command === "audit" ||
+            command === "inspect-release" ||
+            command === "lint"
           ? `--dry-run is not implemented for '${command}' and would still write its output; omit -o/--output to preview it on stdout`
           : `--dry-run is not implemented for '${command}' and would still write its output`,
     );
@@ -1214,10 +1220,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           includeProtectTimeGates: true,
           ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
         });
+        let rendered: string;
         if (parsed.json) {
           // Strip heavy details.details raw blobs for CLI JSON by default — keep findings/blocking.
           const { details: _details, ...compact } = report;
-          console.log(stringifySanitizedJson({ ...compact, detailCounts: {
+          rendered = stringifySanitizedJson({ ...compact, detailCounts: {
             seals: report.details.seals.length,
             wasmParams: report.details.wasmParams.length,
             jsAes: report.details.jsAes.length,
@@ -1230,11 +1237,16 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             integrityCoverage: report.details.integrityCoverage.length,
             bindScope: report.details.bindScope.length,
             releaseHygiene: report.details.releaseHygiene.length,
-          } }, null, 2));
+          } }, null, 2) ?? "";
         } else if (parsed.sarif) {
-          console.log(stringifySanitizedJson(buildPackagingGatesSarif(report), null, 2));
+          rendered = stringifySanitizedJson(buildPackagingGatesSarif(report), null, 2) ?? "";
         } else {
-          console.log(formatPackagingGatesReport(report));
+          rendered = formatPackagingGatesReport(report);
+        }
+        if (parsed.output !== undefined) {
+          writeReportFile(parsed.output, `${rendered}\n`, resolve(target));
+        } else {
+          console.log(rendered);
         }
         return report.shouldRefuseBankrupt ? 2 : 0;
       }

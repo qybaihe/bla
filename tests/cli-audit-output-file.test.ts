@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -135,6 +135,39 @@ describe("report commands honour --output", () => {
 
     expect(await runCli(["inspect-release", input, "--output", input])).toBe(1);
     expect(readFileSync(input, "utf8")).toBe(source);
+  });
+
+  it("writes lint JSON, SARIF, and text reports to --output files", async () => {
+    const dir = makeDir();
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "dist", "main.js"), "export const answer = 42;\n", "utf8");
+    const jsonOut = join(dir, "reports", "lint.json");
+    const sarifOut = join(dir, "reports", "lint.sarif");
+    const textOut = join(dir, "reports", "lint.txt");
+    capture();
+
+    expect(await runCli(["lint", join(dir, "dist"), "--json", "--output", jsonOut])).toBe(0);
+    expect(await runCli(["lint", join(dir, "dist"), "--sarif", "--output", sarifOut])).toBe(0);
+    expect(await runCli(["lint", join(dir, "dist"), "--output", textOut])).toBe(0);
+
+    expect(stdout).toEqual([]);
+    const report = JSON.parse(readFileSync(jsonOut, "utf8")) as Record<string, unknown>;
+    expect(report.schema).toBe("bla-packaging-gates/v1");
+    const sarif = JSON.parse(readFileSync(sarifOut, "utf8")) as Record<string, unknown>;
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.schemaVersion).toBeUndefined();
+    expect(readFileSync(textOut, "utf8")).toContain("BLA packaging gates");
+  });
+
+  it("refuses writing a lint report inside .git", async () => {
+    const dir = makeDir();
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "dist", "main.js"), "export const answer = 42;\n", "utf8");
+    const output = join(dir, ".git", "lint.json");
+    capture();
+
+    expect(await runCli(["lint", join(dir, "dist"), "--json", "--output", output])).toBe(1);
+    expect(existsSync(output)).toBe(false);
   });
 
   it("refuses a report path that resolves through a symlink to the scanned input file", async () => {
