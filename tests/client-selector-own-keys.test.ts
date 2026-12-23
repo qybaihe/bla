@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -40,6 +40,23 @@ describe("client selectors", () => {
         JSON.stringify({ mcpServers: { bla: { command: "npx", args: ["bla-agents", "mcp"] } } }),
       );
       expect(readClientMcpConfig(okConfig, "json-mcpServers", "bla").status).toBe("valid");
+
+      const danglingLink = join(dir, "dangling.json");
+      const liveLink = join(dir, "linked.json");
+      const linkedParent = join(dir, "parent-link");
+      try {
+        symlinkSync(join(dir, "missing-target.json"), danglingLink);
+        symlinkSync(okConfig, liveLink);
+        symlinkSync(dir, linkedParent, process.platform === "win32" ? "junction" : "dir");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+        return;
+      }
+      expect(readClientMcpConfig(danglingLink, "json-mcpServers", "bla").status).toBe("malformed");
+      expect(readClientMcpConfig(liveLink, "json-mcpServers", "bla").status).toBe("malformed");
+      expect(
+        readClientMcpConfig(join(linkedParent, "ok.json"), "json-mcpServers", "bla").status,
+      ).toBe("valid");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

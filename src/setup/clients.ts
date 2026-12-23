@@ -1579,7 +1579,7 @@ export function getClientConfigAdapter(
 
 // `~/.claude.json` also carries project history, so the ceiling must fit real
 // client configs while still refusing unbounded reads from untrusted repos.
-const MAX_CLIENT_MCP_CONFIG_BYTES = 8 * 1024 * 1024;
+export const MAX_CLIENT_MCP_CONFIG_BYTES = 8 * 1024 * 1024;
 
 export function readClientMcpConfig(
   configPath: string,
