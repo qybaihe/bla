@@ -2300,6 +2300,52 @@ function runLintWasmSealXorKnownPlaintext(args: Record<string, unknown>): WasmSe
   return lintWasmSealXorKnownPlaintextFile(abs, seal);
 }
 
+function mcpNormalizeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
+function mcpEditDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = previous[0]!;
+    previous[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = previous[j]!;
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      previous[j] = Math.min(previous[j]! + 1, previous[j - 1]! + 1, diagonal + cost);
+      diagonal = above;
+    }
+  }
+  return previous[b.length]!;
+}
+
+const MAX_MCP_SUGGEST_INPUT_CHARS = 128;
+
+function suggestMcpName(input: string, candidates: readonly string[]): string | undefined {
+  // Unknown tool names and argument keys are not covered by MAX_STRING_ARG_CHARS:
+  // bound before normalizing or running O(N*M) edit distance on the stdio loop.
+  if (input.length > MAX_MCP_SUGGEST_INPUT_CHARS) return undefined;
+  const target = mcpNormalizeName(input);
+  let best: string | undefined;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const normalizedCandidate = mcpNormalizeName(candidate);
+    const longest = Math.max(target.length, normalizedCandidate.length);
+    const threshold = Math.max(1, Math.floor(longest * 0.34));
+    const lengthDiff = Math.abs(target.length - normalizedCandidate.length);
+    if (lengthDiff > threshold || lengthDiff >= bestDistance) continue;
+    const distance = mcpEditDistance(target, normalizedCandidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  if (best === undefined) return undefined;
+  const longest = Math.max(target.length, mcpNormalizeName(best).length);
+  return bestDistance <= Math.max(1, Math.floor(longest * 0.34)) ? best : undefined;
+}
+
 export function validateMcpToolCall(
   params: unknown,
 ):
@@ -2331,10 +2377,14 @@ export function validateMcpToolCall(
 
   const tool = BLA_MCP_TOOLS.find((t) => t.name === params.name);
   if (!tool) {
+    const suggestion = suggestMcpName(
+      params.name,
+      BLA_MCP_TOOLS.map((candidate) => candidate.name),
+    );
     return {
       ok: false,
       code: -32602,
-      message: `Invalid params: unknown BLA MCP tool '${params.name}'`,
+      message: `Invalid params: unknown BLA MCP tool '${params.name}'${suggestion !== undefined ? ` (did you mean '${suggestion}'?)` : ""}`,
     };
   }
 
@@ -2364,10 +2414,11 @@ export function validateMcpToolCall(
   const allowedProps = tool.inputSchema.properties;
   for (const key of Object.keys(rawArgs)) {
     if (!Object.hasOwn(allowedProps, key)) {
+      const suggestion = suggestMcpName(key, Object.keys(allowedProps));
       return {
         ok: false,
         code: -32602,
-        message: `Invalid params for '${tool.name}': unknown argument '${key}'`,
+        message: `Invalid params for '${tool.name}': unknown argument '${key}'${suggestion !== undefined ? ` (did you mean '${suggestion}'?)` : ""}`,
       };
     }
   }
