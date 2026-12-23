@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ const handleControl = {
   maxChunkBytes: Number.POSITIVE_INFINITY,
   readCalls: 0,
   closeCalls: 0,
+  swappedIdentity: false,
 };
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -30,7 +31,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const real = await actual.open(...args);
       return {
         ...real,
-        stat: () => real.stat(),
+        stat: async () => {
+          const stats = await real.stat();
+          if (!handleControl.swappedIdentity) return stats;
+          return { ...stats, ino: stats.ino + 1, isFile: stats.isFile.bind(stats) };
+        },
         read: async (
           buffer: Buffer,
           offset: number,
@@ -53,10 +58,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-interface EsbuildLoadResult {
-  readonly contents: string;
-  readonly loader: string;
-}
+type EsbuildLoadResult =
+  | { readonly contents: string; readonly loader: string }
+  | { readonly errors: readonly { readonly text: string; readonly location: { readonly file: string } }[] };
 
 interface FakeBuild {
   onLoad(
@@ -79,6 +83,7 @@ afterEach(() => {
   handleControl.maxChunkBytes = Number.POSITIVE_INFINITY;
   handleControl.readCalls = 0;
   handleControl.closeCalls = 0;
+  handleControl.swappedIdentity = false;
   vi.restoreAllMocks();
 });
 
@@ -150,10 +155,11 @@ describe("the esbuild plugin enforces its ceiling on the descriptor it reads", (
     const result = await esbuildLoad({ maxSourceBytes: 4096 })({ path: file });
 
     expect(result).not.toBeNull();
+    if (!result || !("contents" in result)) throw new Error("expected shielded contents");
     expect(handleControl.readCalls).toBeGreaterThan(10);
     expect(handleControl.closeCalls).toBe(1);
     const mod = { exports: {} as { answer: () => number } };
-    new Function("module", "exports", result!.contents)(mod, mod.exports);
+    new Function("module", "exports", result.contents)(mod, mod.exports);
     expect(mod.exports.answer()).toBe(82);
   });
 
@@ -169,7 +175,7 @@ describe("the esbuild plugin enforces its ceiling on the descriptor it reads", (
     expect(handleControl.closeCalls).toBe(1);
   });
 
-  it("skips non-regular sources before opening them", async () => {
+  it("refuses non-regular sources with a load error instead of falling back to esbuild's reader", async () => {
     const dir = createTempDir();
     const nonRegular = join(dir, "directory.js");
     mkdirSync(nonRegular);
@@ -177,10 +183,46 @@ describe("the esbuild plugin enforces its ceiling on the descriptor it reads", (
 
     const result = await esbuildLoad({ maxSourceBytes: 4096 })({ path: nonRegular });
 
-    expect(result).toBeNull();
+    expect(result).not.toBeNull();
+    if (!result || !("errors" in result)) throw new Error("expected structured load error");
+    expect(result.errors[0]!.text).toContain("not a regular file");
+    expect(result.errors[0]!.location.file).toBe(nonRegular);
     expect(handleControl.readCalls).toBe(0);
     expect(handleControl.closeCalls).toBe(0);
     expect(warnings().some((m) => m.includes("not a regular file"))).toBe(true);
+
+    await expect(
+      esbuildLoad({ failBuildOnError: true })({ path: nonRegular }),
+    ).rejects.toThrow(/not a regular file/);
+  });
+
+  it("refuses symlinked and mid-open swapped sources without reading target bytes", async () => {
+    const dir = createTempDir();
+    const target = join(dir, "target.js");
+    writeFileSync(target, 'export const secret = "DO_NOT_BUNDLE";\n', "utf8");
+    const link = join(dir, "linked.js");
+    try {
+      symlinkSync(target, link);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      return;
+    }
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const linkResult = await esbuildLoad()({ path: link });
+    expect(linkResult && "errors" in linkResult && linkResult.errors[0]!.text).toContain(
+      "not a regular file",
+    );
+    expect(handleControl.readCalls).toBe(0);
+    expect(handleControl.closeCalls).toBe(0);
+
+    handleControl.swappedIdentity = true;
+    const swappedResult = await esbuildLoad()({ path: target });
+    expect(
+      swappedResult && "errors" in swappedResult && swappedResult.errors[0]!.text,
+    ).toContain("source changed to a different or non-regular file");
+    expect(handleControl.readCalls).toBe(0);
+    expect(handleControl.closeCalls).toBe(1);
   });
 
   it("propagates open errors instead of silently skipping unreadable sources", async () => {

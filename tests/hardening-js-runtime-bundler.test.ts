@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { parse } from "@babel/parser";
 import { type PluginBuild, build as esbuild, transform as esbuildTransform } from "esbuild";
@@ -201,6 +201,80 @@ describe("bundler output and JavaScript transform metadata", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe("42");
   });
+
+  it("fails the esbuild load on a symlinked module instead of bundling its target unshielded", async () => {
+    const dir = tempDir();
+    const target = put(dir, "target.js", 'export const secret = "LEAKED_TARGET";\n');
+    const link = join(dir, "linked.js");
+    try {
+      symlinkSync(target, link);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      return;
+    }
+    const input = put(dir, "app.js", 'import { secret } from "./linked.js"; console.log(secret);\n');
+
+    await expect(
+      esbuild({
+        entryPoints: [input],
+        bundle: true,
+        platform: "node",
+        preserveSymlinks: true,
+        write: false,
+        logLevel: "silent",
+        plugins: [blaEsbuildPlugin({ seed: "esbuild-symlink-refusal" })],
+      }),
+    ).rejects.toThrow(/not a regular file/);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "fails promptly on a FIFO module instead of falling back to esbuild's blocking file reader",
+    async () => {
+      const dir = tempDir();
+      const fifo = join(dir, "pipe.js");
+      expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+      const input = put(dir, "app.js", 'import "./pipe.js";\n');
+
+      const esbuildPath = createRequire(resolve(process.cwd(), "package.json")).resolve("esbuild");
+      const bundlerPath = resolve(process.cwd(), "dist/bundler/index.js");
+      const script = [
+        `import { build } from ${JSON.stringify(esbuildPath)};`,
+        `import { blaEsbuildPlugin } from ${JSON.stringify(bundlerPath)};`,
+        `try {`,
+        `  await build({ entryPoints: [process.argv[1]], bundle: true, write: false, logLevel: "silent", plugins: [blaEsbuildPlugin({ seed: "fifo-refusal" })] });`,
+        `  process.stdout.write(JSON.stringify({ rejected: false }));`,
+        `} catch (err) {`,
+        `  process.stdout.write(JSON.stringify({ rejected: true, texts: (err.errors ?? []).map((e) => e.text) }));`,
+        `}`,
+      ].join("\n");
+
+      const outcome = await new Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean }>((done) => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script, input], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          child.kill("SIGKILL");
+        }, 5000);
+        child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+        child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        child.on("close", (status) => {
+          clearTimeout(timer);
+          done({ status, stdout, stderr, timedOut });
+        });
+      });
+
+      expect(outcome.timedOut, "esbuild must not block reading the FIFO").toBe(false);
+      expect(outcome.stderr).toContain("[bla-shield] skipped protection for");
+      expect(outcome.status).toBe(0);
+      const parsed = JSON.parse(outcome.stdout) as { rejected: boolean; texts?: string[] };
+      expect(parsed.rejected).toBe(true);
+      expect(parsed.texts?.some((t) => t.includes("not a regular file"))).toBe(true);
+    },
+  );
 
   it("drops map and debugger directives on attached Babel comments", () => {
     const source = `/*# sourceMappingURL=${sourceMapDataUrl} */\nconst n = 42 /*@ sourceURL=private.js */;\nn;\n//# sourceMappingURL=private.js.map`;

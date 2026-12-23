@@ -29,6 +29,9 @@ export interface BlaBundlerPluginOptions {
    * When `true`, a transform failure throws and fails the build. When `false`
    * (the default), a transform failure logs a warning and passes the chunk
    * through unshielded so one bad module does not break the whole build.
+   * Non-regular or mid-open swapped sources always fail the esbuild module
+   * load: passing them through would make esbuild's default loader open the
+   * refused link, FIFO, or device itself.
    */
   readonly failBuildOnError?: boolean;
   /**
@@ -128,6 +131,32 @@ function noteSkip(
   );
   ctx.onSkip?.(ctx.fileName, reason);
   return null;
+}
+
+/**
+ * Refuse a non-regular or mid-open swapped source without letting esbuild fall
+ * back to its built-in loader (`return null`), which would block on a FIFO or
+ * device or read a symlink target unshielded. Records the skip summary and
+ * stops the load with a structured plugin error (or throws when
+ * `failBuildOnError` is true).
+ */
+function refuseUnsafeSource(
+  reason: string,
+  ctx: {
+    readonly fileName: string;
+    readonly failBuildOnError: boolean;
+    readonly onSkip?: (fileName: string, reason: string) => void;
+  },
+): { readonly errors: readonly { readonly text: string; readonly location: { readonly file: string } }[] } {
+  noteSkip(reason, ctx);
+  return {
+    errors: [
+      {
+        text: `[bla-shield] ${sanitizeTerminalText(reason)}`,
+        location: { file: sanitizeTerminalText(ctx.fileName) },
+      },
+    ],
+  };
 }
 
 function summarizeSkipReason(reason: string): string {
@@ -551,7 +580,11 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         cb: (args: {
           path: string;
           namespace?: string;
-        }) => Promise<{ contents: string; loader: JsLoaderType } | null>,
+        }) => Promise<
+          | { contents: string; loader: JsLoaderType }
+          | { errors: readonly { text: string; location: { file: string } }[] }
+          | null
+        >,
       ) => void;
       onEnd?: (
         cb: (result: {
@@ -596,10 +629,11 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         // bytes come from: a `stat` taken before the open could understate a
         // source that grew in between, and the whole file was then buffered
         // past the advertised limit. The same descriptor checks reject links,
-        // FIFOs, devices and directories before any read can block.
+        // FIFOs, devices and directories before any read can block, and fail
+        // the module load instead of falling back to esbuild's own file read.
         const linkStats = await fs.lstat(args.path);
         if (!linkStats.isFile()) {
-          return noteSkip(
+          return refuseUnsafeSource(
             "source is not a regular file; refusing to read a link, FIFO, device, or directory",
             {
               fileName: args.path,
@@ -614,7 +648,7 @@ export function blaEsbuildPlugin(options: BlaBundlerPluginOptions = {}) {
         try {
           const stats = await handle.stat();
           if (!stats.isFile() || stats.dev !== linkStats.dev || stats.ino !== linkStats.ino) {
-            return noteSkip(
+            return refuseUnsafeSource(
               "source changed to a different or non-regular file while it was being opened",
               {
                 fileName: args.path,
