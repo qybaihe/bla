@@ -1178,6 +1178,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       case "lint": {
         const loaded = loadBlaConfig(process.cwd(), parsed.configPath);
         const target = parsed.positionals[0] ?? loaded.config.input ?? ".";
+        const exclude = [
+          ...new Set([...(loaded.config.exclude ?? []), ...parsed.exclude]),
+        ];
         const report = scanPackagingGates({
           directory: resolve(target),
           intensity: argv.some((a) => a === "--intensity" || a.startsWith("--intensity="))
@@ -1212,7 +1215,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowStablePanelDeriveAbi ||
             loaded.config.allowStablePanelDeriveAbi === true,
           includeProtectTimeGates: true,
-          ...(parsed.exclude.length > 0 ? { exclude: parsed.exclude } : {}),
+          ...(exclude.length > 0 ? { exclude } : {}),
         });
         if (parsed.json) {
           // Strip heavy details.details raw blobs for CLI JSON by default — keep findings/blocking.

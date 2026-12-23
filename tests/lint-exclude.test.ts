@@ -6,6 +6,7 @@ import { buildTestJsAesUnwrapFootgun } from "../src/engine/js-aes-unwrap-lint.js
 import { hardenProject } from "../src/engine/harden.js";
 import { scanPackagingGates } from "../src/engine/packaging-gates.js";
 import { BLA_MCP_TOOLS, handleMcpRequest } from "../src/mcp/server.js";
+import { runCli } from "../src/cli.js";
 
 const tempDirs: string[] = [];
 
@@ -106,5 +107,45 @@ describe("bla lint exclude", () => {
     expect(excluded.structuredContent.findings).toEqual([]);
     expect(excluded.structuredContent.excluded).toEqual(["license.cjs"]);
     expect(excluded.structuredContent.detailCounts.jsAes).toBe(1);
+  });
+
+  it("merges project config exclude into CLI lint", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "license.cjs"), buildTestJsAesUnwrapFootgun({}), "utf8");
+    writeFileSync(
+      join(dir, "bla.config.json"),
+      JSON.stringify({ exclude: ["license.cjs"] }),
+      "utf8",
+    );
+    expect(await runCli(["lint", dir, "--config", join(dir, "bla.config.json")])).toBe(0);
+  });
+
+  it("loads project config exclude and allow flags for MCP bla_lint", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, "license.cjs"), buildTestJsAesUnwrapFootgun({}), "utf8");
+    writeFileSync(
+      join(dir, "bla.config.json"),
+      JSON.stringify({ exclude: ["license.cjs"] }),
+      "utf8",
+    );
+    const excluded = await callTool("bla_lint", { directory: dir });
+    expect(excluded.isError).toBeFalsy();
+    expect(excluded.structuredContent.findings).toEqual([]);
+    expect(excluded.structuredContent.excluded).toEqual(["license.cjs"]);
+
+    const allowedDir = scratch();
+    writeFileSync(
+      join(allowedDir, "seal.json"),
+      JSON.stringify({ schema: "bla-seal/v1", certificateCipherHex: "aabbccdd" }),
+      "utf8",
+    );
+    writeFileSync(
+      join(allowedDir, "bla.config.json"),
+      JSON.stringify({ allowPlaintextSeal: true }),
+      "utf8",
+    );
+    const allowed = await callTool("bla_lint", { directory: allowedDir });
+    expect(allowed.isError).toBeFalsy();
+    expect(allowed.structuredContent.shouldRefuseBankrupt).toBe(false);
   });
 });
