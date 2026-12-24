@@ -31,9 +31,38 @@ function readPcapHeader(bytes: Buffer): PcapHeader | null {
 
 /** The decoys are Ethernet frames; tshark dissects them as such only here. */
 const LINKTYPE_ETHERNET = 1;
-const PCAP_SHIELD_MARKER = Buffer.from("[BLA-PCAP-SHIELD]", "utf8");
-/** Marked decoy packets inspection requires before it calls a capture protected. */
+/** Structurally recognized decoy packets inspection requires before it calls a capture protected. */
 const MIN_MARKED_DECOY_PACKETS = 8;
+
+/**
+ * Mundane seed-derived HTTP/DNS vocabulary for the decoy frames. Segment and
+ * header-name lengths are deliberately bounded so the structural HTTP signature
+ * always fits inside a 200-byte snaplen (146 payload bytes) and never fits
+ * inside a 160-byte snaplen (106 payload bytes).
+ */
+const PCAP_HTTP_PATH_SEGMENTS: readonly string[] = [
+  "api", "sync", "batch", "event", "stat", "node", "edge", "ping",
+  "cfg", "job", "msg", "log", "rpc", "hub", "shard", "probe", "quota", "lease",
+];
+const PCAP_HTTP_HOSTS: readonly string[] = [
+  "metrics.internal", "telemetry.local", "config.corp.lan", "ingest.svc.local",
+  "collector.internal", "gateway.corp.lan", "sync-node.internal", "events.svc.local",
+];
+const PCAP_HTTP_USER_AGENTS: readonly string[] = [
+  "MetricsAgent/2", "ConfigSync/3.1", "TelemetryCli/1", "NodeExporter/4",
+  "EventRelay/2.0", "HealthProbe/1.2", "QueueWorker/3", "CacheWarmer/2",
+];
+const PCAP_HTTP_ID_HEADERS: readonly string[] = [
+  "Request-Id", "Correlation", "Trace-Token", "Session-Key", "Client-Epoch", "Route-Lease",
+];
+const PCAP_HTTP_NESTED_STEMS: readonly string[] = [
+  "Trace", "Span", "Tenant", "Region", "Shard", "Route", "Bucket", "Epoch", "Lease", "Quota",
+];
+const PCAP_DNS_BAIT_KEYS: readonly string[] = [
+  "note", "trace", "diag", "telemetry", "status", "revision",
+];
+const PCAP_HTTP_DECOY_RE =
+  /^GET \/[a-z0-9]{3,5}\/[a-z0-9]{3,5}\/[0-9a-f]{6} HTTP\/1\.1\r\nHost: [a-z0-9.-]{14,18}\r\nUser-Agent: [A-Za-z0-9./]{12,16}\r\nX-[A-Za-z-]{10,12}: [0-9a-f]{24}\r\n/;
 
 /** Record-count ceiling shared by inspection and protection admission. */
 const MAX_PCAP_RECORDS = 100_000;
@@ -62,7 +91,12 @@ const REA_FIELD_PASS_BYTES_PER_PACKET = 1_536;
  * allowance while adding 655 KB to the capture.
  */
 const FLOOD_PACKETS = 10;
-const FLOOD_LABEL_PREFIXES = ["enclave", "license", "attest", "sync"] as const;
+/** Mundane DNS owner-label prefixes; four are seed-picked per flood packet. */
+const FLOOD_LABEL_PREFIX_POOL: readonly string[] = [
+  "cdn", "edge", "api", "static", "assets", "metrics",
+  "sync", "auth", "relay", "cache", "node", "shard",
+];
+const FLOOD_LABEL_PREFIX_COUNT = 4;
 const FLOOD_LABEL_LENGTH = 62;
 /** Each flood frame fits a 65,535-byte snapshot length, Ethernet header included. */
 const FLOOD_MAX_FRAME_BYTES = 65_535;
@@ -117,6 +151,68 @@ function isAnswerFloodFrame(frame: Buffer): boolean {
   }
   at += 1 + 4; // root label, type, class
   return at + 2 <= frame.length && frame.readUInt16BE(at) === DNS_QUESTION_NAME_POINTER;
+}
+
+/** True when an Ethernet frame is IPv4 with the given protocol from 10.0.0.1 to 10.0.0.2. */
+function isClientToServerIpv4(frame: Buffer, protocol: number): boolean {
+  return (
+    frame.length >= ETHERNET_IPV4_UDP_HEADER_BYTES &&
+    frame.readUInt16BE(12) === 0x0800 &&
+    frame[23] === protocol &&
+    frame.readUInt32BE(26) === 0x0a000001 &&
+    frame.readUInt32BE(30) === 0x0a000002
+  );
+}
+
+/**
+ * Structural HTTP decoy frame: IPv4/TCP to port 80 (PSH+ACK) whose payload opens
+ * with BLA's bounded four-line request head (request line, Host, User-Agent, and
+ * a 24-hex `X-*` correlation header). No fixed banner literal is required.
+ */
+function isBlaHttpDecoyFrame(frame: Buffer): boolean {
+  const tcp = 14 + 20;
+  if (!isClientToServerIpv4(frame, 6) || frame.length <= tcp + 20) return false;
+  if (frame.readUInt16BE(tcp + 2) !== 80 || frame[tcp + 13] !== 0x18) return false;
+  const headLen = Math.min(frame.length - (tcp + 20), 160);
+  const head = frame.toString("latin1", tcp + 20, tcp + 20 + headLen);
+  return PCAP_HTTP_DECOY_RE.test(head);
+}
+
+/**
+ * Structural DNS decoy frame: IPv4/UDP to port 53, a standard query whose single
+ * question has >= 5 labels of the form `l<base36(i)><same 4-hex>` with sequential
+ * indices from 0, terminated by root + A/IN and a trailing `\n` bait record.
+ */
+function isBlaDnsDecoyFrame(frame: Buffer): boolean {
+  const dns = ETHERNET_IPV4_UDP_HEADER_BYTES;
+  if (!isClientToServerIpv4(frame, 17) || frame.length < dns + DNS_HEADER_BYTES) return false;
+  if (frame.readUInt16BE(36) !== 53) return false;
+  if (frame.readUInt16BE(dns + 2) !== 0x0100 || frame.readUInt16BE(dns + 4) !== 1) return false;
+  let at = dns + DNS_HEADER_BYTES;
+  let suffix: string | null = null;
+  let labels = 0;
+  while (at < frame.length && frame[at] !== 0) {
+    const len = frame[at]!;
+    if ((len & 0xc0) !== 0 || at + 1 + len > frame.length || len < 6) return false;
+    const label = frame.toString("ascii", at + 1, at + 1 + len);
+    const match = /^l([0-9a-z]+)([0-9a-f]{4})$/.exec(label);
+    if (!match) return false;
+    if (Number.parseInt(match[1]!, 36) !== labels) return false;
+    if (suffix === null) suffix = match[2]!;
+    else if (suffix !== match[2]) return false;
+    labels += 1;
+    at += 1 + len;
+  }
+  if (labels < 5) return false;
+  at += 1; // root label
+  if (at + 5 > frame.length) return false;
+  if (frame.readUInt16BE(at) !== 1 || frame.readUInt16BE(at + 2) !== 1) return false;
+  return frame[at + 4] === 0x0a;
+}
+
+function isBlaDecoyFrame(frame: Buffer, linkType: number): boolean {
+  if (linkType !== LINKTYPE_ETHERNET) return false;
+  return isBlaHttpDecoyFrame(frame) || isBlaDnsDecoyFrame(frame);
 }
 
 function ipv4Checksum(ipHeader: Buffer): number {
@@ -233,7 +329,8 @@ function buildDnsAnswerFloodPayload(
   prng: SeededPrng,
   packetIndex: number,
 ): { readonly payload: Buffer; readonly answers: number; readonly nameLength: number } {
-  const labels = FLOOD_LABEL_PREFIXES.map(
+  const prefixes = prng.shuffle(FLOOD_LABEL_PREFIX_POOL).slice(0, FLOOD_LABEL_PREFIX_COUNT);
+  const labels = prefixes.map(
     (prefix) => `${prefix}-${prng.hex(FLOOD_LABEL_LENGTH - prefix.length - 1)}`,
   );
   const name = Buffer.concat([
@@ -294,15 +391,49 @@ function buildDnsQueryPayload(depth: number, canary: string): Buffer {
   return Buffer.concat([hdr, ...labels, qtype]);
 }
 
-function buildHttpLikePayload(prng: SeededPrng, headerCount: number): Buffer {
+interface PcapDecoyVocabulary {
+  readonly pathSeg1: string;
+  readonly pathSeg2: string;
+  readonly host: string;
+  readonly userAgent: string;
+  readonly idHeader: string;
+  readonly nestedStem: string;
+  readonly dnsBaitKey: string;
+}
+
+function derivePcapDecoyVocabulary(prng: SeededPrng): PcapDecoyVocabulary {
+  const v = prng.derive("pcap.decoy.vocab");
+  const pathSeg1 = v.pick(PCAP_HTTP_PATH_SEGMENTS);
+  let pathSeg2 = v.pick(PCAP_HTTP_PATH_SEGMENTS);
+  if (pathSeg2 === pathSeg1) {
+    pathSeg2 = PCAP_HTTP_PATH_SEGMENTS[
+      (PCAP_HTTP_PATH_SEGMENTS.indexOf(pathSeg1) + 1) % PCAP_HTTP_PATH_SEGMENTS.length
+    ]!;
+  }
+  return {
+    pathSeg1,
+    pathSeg2,
+    host: v.pick(PCAP_HTTP_HOSTS),
+    userAgent: v.pick(PCAP_HTTP_USER_AGENTS),
+    idHeader: v.pick(PCAP_HTTP_ID_HEADERS),
+    nestedStem: v.pick(PCAP_HTTP_NESTED_STEMS),
+    dnsBaitKey: v.pick(PCAP_DNS_BAIT_KEYS),
+  };
+}
+
+function buildHttpLikePayload(
+  prng: SeededPrng,
+  headerCount: number,
+  vocab: PcapDecoyVocabulary,
+): Buffer {
   const lines: string[] = [
-    "GET /bla/tarpit/exhaust HTTP/1.1",
-    "Host: enclave.internal",
-    "User-Agent: BLA-PCAP-Shield/1.0",
-    `[BLA-PCAP-SHIELD] canary=${prng.hex(16)}`,
+    `GET /${vocab.pathSeg1}/${vocab.pathSeg2}/${prng.hex(6)} HTTP/1.1`,
+    `Host: ${vocab.host}`,
+    `User-Agent: ${vocab.userAgent}`,
+    `X-${vocab.idHeader}: ${prng.hex(24)}`,
   ];
   for (let i = 0; i < headerCount; i++) {
-    lines.push(`X-BLA-Nested-${i}: ${prng.hex(48)}`);
+    lines.push(`X-${vocab.nestedStem}-${i}: ${prng.hex(48)}`);
   }
   lines.push("Connection: keep-alive", "", "");
   return Buffer.from(lines.join("\r\n"), "utf8");
@@ -316,7 +447,6 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
   let decoyPacketCount = 0;
   let answerFloodPackets = 0;
   let exactFraming = false;
-  const marker = PCAP_SHIELD_MARKER;
   if (header) {
     const le = header.littleEndian;
     versionMajor = le ? bytes.readUInt16LE(4) : bytes.readUInt16BE(4);
@@ -332,7 +462,7 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
         break;
       }
       const frame = bytes.subarray(dataStart, nextAt);
-      if (frame.includes(marker)) {
+      if (isBlaDecoyFrame(frame, header.linkType)) {
         decoyPacketCount++;
       }
       if (header.linkType === LINKTYPE_ETHERNET && isAnswerFloodFrame(frame)) {
@@ -376,9 +506,9 @@ export function inspectPcapCapture(bytes: Buffer): PcapInspection {
  * upper bound for the ordinary decoys (measured against REA `05be423`: 116 KiB
  * for the 160 bankrupt ones), the claim is false, and REA reads the decoys. A
  * small snapshot length can truncate ordinary frames. Non-Ethernet captures,
- * captures whose snaplen cuts off the decoy marker, and captures that would
- * exceed the inspection record ceiling once decoys are appended are returned
- * unchanged.
+ * captures whose snaplen cuts off the structural decoy signature, and captures
+ * that would exceed the inspection record ceiling once decoys are appended are
+ * returned unchanged.
  */
 /**
  * Refuse a capture whose record table does not tile the file: a record whose
@@ -461,6 +591,7 @@ export function protectPcapCaptureBuffer(
   const intensity = options.intensity ?? "balanced";
   const prng = new SeededPrng(options.seed ?? "bla-pcap-shield");
   const deception = buildCanaryAndDiagnosticPayloads(prng, intensity);
+  const vocab = derivePcapDecoyVocabulary(prng);
 
   const httpPackets =
     intensity === "bankrupt" ? 96 : intensity === "maximum" ? 24 : 4;
@@ -473,7 +604,7 @@ export function protectPcapCaptureBuffer(
   const injected: Buffer[] = [];
 
   for (let i = 0; i < httpPackets; i++) {
-    const payload = buildHttpLikePayload(prng, headerCount);
+    const payload = buildHttpLikePayload(prng, headerCount, vocab);
     injected.push(
       buildTcpHttpPacket(
         payload,
@@ -488,7 +619,7 @@ export function protectPcapCaptureBuffer(
     const payload = buildDnsQueryPayload(dnsDepth, prng.hex(8));
     // Append diagnostic bait as additional TXT-like trailing bytes (still UDP).
     const bait = Buffer.from(
-      `\n[BLA-PCAP-SHIELD]\n${deception.textRecords[i % Math.max(1, deception.textRecords.length)] ?? ""}\n`,
+      `\n${vocab.dnsBaitKey}=${prng.hex(8)}\n${deception.textRecords[i % Math.max(1, deception.textRecords.length)] ?? ""}\n`,
       "utf8",
     );
     const full = Buffer.concat([payload, bait]);
@@ -525,11 +656,11 @@ export function protectPcapCaptureBuffer(
     };
   }
 
-  // A small snapshot length truncates the injected frames before the marker,
-  // so the caller would be told `applied: true` while inspect counts zero
-  // decoys. Refuse instead of shipping markers that were cut off.
+  // A small snapshot length truncates the injected frames before the structural
+  // decoy signature completes, so the caller would be told `applied: true` while
+  // inspect counts zero decoys. Refuse instead of shipping truncated decoys.
   const markedPackets = injected.filter((packet) =>
-    packet.includes(PCAP_SHIELD_MARKER),
+    isBlaDecoyFrame(packet.subarray(16), header.linkType),
   ).length;
   if (markedPackets < MIN_MARKED_DECOY_PACKETS) {
     return {
@@ -541,7 +672,7 @@ export function protectPcapCaptureBuffer(
       exceedsTsharkJsonBudget: false,
       answerFloodPackets: 0,
       applied: false,
-      skipReason: `capture snaplen is ${header.snaplen}, too small to keep the decoy marker in at least ${MIN_MARKED_DECOY_PACKETS} injected packets; the file was left byte-exact`,
+      skipReason: `capture snaplen is ${header.snaplen}, too small to retain the decoy packet structure in at least ${MIN_MARKED_DECOY_PACKETS} injected packets; the file was left byte-exact`,
     };
   }
 

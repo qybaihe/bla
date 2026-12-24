@@ -206,6 +206,12 @@ export function isAbiMandatedWasmExport(name: string): boolean {
   return WASM_ABI_MANDATED_EXPORT_RE.test(name);
 }
 
+/** Mundane module/runtime prefixes for renamed exports (seed-derived; no fixed `ops_` tell). */
+const WASM_EXPORT_RENAME_PREFIXES: readonly string[] = [
+  "rt", "core", "sys", "drv", "util", "mod", "sub", "aux", "cfg", "io",
+  "net", "mem", "str", "buf", "tbl", "seq", "idx", "ctx", "env", "pkg",
+];
+
 /**
  * Rename export names that are NOT in `preserveExports`.
  * When `onlyInternal` is true, only names matching {@link looksLikeInternalWasmExport}
@@ -241,11 +247,13 @@ export function renameWasmExports(
   }
   const renames: WasmExportRename[] = [];
   const reservedNames = new Set(entries.map((entry) => entry.name));
+  const renamePrng = prng.derive("wasm.export.rename");
+  const renamePrefix = renamePrng.pick(WASM_EXPORT_RENAME_PREFIXES);
   const rewritten: WasmExportEntry[] = entries.map((e) => {
     if (preserve.has(e.name) || isAbiMandatedWasmExport(e.name)) return e;
     if (onlyInternal && !looksLikeInternalWasmExport(e.name)) return e;
-    const tag = prng.hex(4);
-    const candidate = `ops_${tag}_${prng.identifier({ style: "snake", hint: "dispatch", entropy: 3 })}`;
+    const tag = renamePrng.hex(4);
+    const candidate = `${renamePrefix}_${tag}_${renamePrng.identifier({ style: "snake", hint: "dispatch", entropy: 3 })}`;
     const to = reserveWasmExportName(candidate, reservedNames);
     renames.push({ from: e.name, to, kind: e.kind, index: e.index });
     return { name: to, kind: e.kind, index: e.index };
@@ -553,8 +561,10 @@ export function createWasmCustomSection(name: string, content: Buffer): Buffer {
 }
 
 /**
- * Builds a valid WASM `"name"` custom section (Subsection 0 = module-name, Subsection 1 = function names)
- * that WABT (`wasm2wat` / `wasm-objdump`) and REA's `WabtWat.ts` (`moduleNames()`) automatically decode!
+ * Builds a valid WASM `"name"` custom section carrying only Subsection 0
+ * (module name), which WABT (`wasm2wat` / `wasm-objdump`) and REA's
+ * `WabtWat.ts` (`moduleNames()`) automatically decode. Function-name
+ * Subsection 1 is not emitted.
  */
 function buildHoneyWasmNameSection(prng: SeededPrng): Buffer {
   const hex = prng.hex(6);
@@ -1544,14 +1554,28 @@ export function protectWasmBinary(
   // Custom sections do not affect WebAssembly.validate() or export execution.
   const addedSections: Buffer[] = relocatable ? [] : [buildHoneyWasmNameSection(prng)];
 
+  // Seed-derived mundane custom-section names and JSON schema ids: fixed `bla.*` /
+  // `enclave.*` names or `bla-wasm-*` schema strings let a peeler drop every
+  // shield section in one filter. Auditors match the JSON payload composition.
+  const sectionNaming = prng.derive("wasm.custom-section.names");
+  const schemaNaming = prng.derive("wasm.custom-section.schemas");
+  const manifestSchema = `${schemaNaming.pick([
+    "pkg-manifest",
+    "module-inventory",
+    "bundle-descriptor",
+    "component-profile",
+  ] as const)}/v${schemaNaming.nextInt(1, 3)}`;
+  const ifaceSchema = `${schemaNaming.pick([
+    "abi-descriptor",
+    "interface-inventory",
+    "symbol-table",
+    "export-signature-map",
+  ] as const)}/v${schemaNaming.nextInt(1, 3)}`;
   const manifestJson = JSON.stringify({
-    schema: "bla-wasm-enclave-shield/v1",
-    enclave_delegation: true,
+    schema: manifestSchema,
+    partitioned: true,
     manifests: chaffPayloads.map((p) => p.rawText),
   });
-  // Seed-derived mundane custom-section names: fixed `bla.*` / `enclave.*` names let a
-  // peeler drop every shield section in one prefix filter. Auditors match the JSON payload.
-  const sectionNaming = prng.derive("wasm.custom-section.names");
   const manifestSec = `pkg.manifest.${sectionNaming.hex(4)}`;
   const attestSecTag = sectionNaming.hex(4);
   const canarySec = `telemetry.lease.${sectionNaming.hex(4)}`;
@@ -1621,7 +1645,7 @@ export function protectWasmBinary(
   const ifacePlan = planWasmInterfaceBudgetExhaustion(prng, intensity);
   const ifacePayload = Buffer.from(
     JSON.stringify({
-      schema: "bla-wasm-interface-exhaustion/v1",
+      schema: ifaceSchema,
       descriptors: ifacePlan.descriptors.map((d) => ({
         module: d.moduleName,
         name: d.exportName,

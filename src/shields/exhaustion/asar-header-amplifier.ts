@@ -32,6 +32,35 @@ export function generateAsarHeaderDecoyFiles(
   return planAsarHeaderAmplification(prng, intensity).files;
 }
 
+/** Two-segment plausible Electron asset roots (`packAsarBuffer` allocates `<parent>/<leaf>`). */
+const ASAR_DECOY_ASSET_ROOTS: readonly { readonly dir: string; readonly kind: "locale" | "chunk" }[] = [
+  { dir: "assets/i18n", kind: "locale" },
+  { dir: "assets/locales", kind: "locale" },
+  { dir: "assets/catalogs", kind: "locale" },
+  { dir: "static/chunks", kind: "chunk" },
+  { dir: "static/media", kind: "chunk" },
+  { dir: "static/segments", kind: "chunk" },
+];
+
+const ASAR_DECOY_LOCALES: readonly string[] = [
+  "en-US", "de-DE", "fr-FR", "ja-JP", "zh-CN", "es-ES", "ko-KR", "pt-BR",
+];
+
+const ASAR_DECOY_FILE_STEMS: readonly string[] = [
+  "messages", "bundle", "chunk", "catalog", "segment", "manifest", "strings", "module",
+];
+
+/** Deterministic path-safe padding of an exact length (no `aaaa…` tell, fixed header cost). */
+function buildPathPad(prng: SeededPrng, length: number): string {
+  let out = "";
+  while (out.length < length) {
+    const word = prng.pick(["seg", "mod", "pkg", "sub", "idx", "ref", "tpl", "res"] as const);
+    out += `${word}-${prng.hex(3)}-`;
+  }
+  const sliced = out.slice(0, length);
+  return sliced.endsWith("-") ? `${sliced.slice(0, -1)}0` : sliced;
+}
+
 export function planAsarHeaderAmplification(
   prng: SeededPrng,
   intensity: ProtectionIntensity = "balanced",
@@ -55,19 +84,26 @@ export function planAsarHeaderAmplification(
         : intensity === "maximum"
           ? 140
           : 150;
+  const pathPrng = prng.derive("asar.header.paths");
+  const root = pathPrng.pick(ASAR_DECOY_ASSET_ROOTS);
+  const directory = root.dir;
+  const bucket =
+    root.kind === "locale"
+      ? pathPrng.pick(ASAR_DECOY_LOCALES)
+      : `${pathPrng.hex(8)}`;
+  const fileStem = pathPrng.pick(ASAR_DECOY_FILE_STEMS);
   const tag = prng.hex(3);
-  const pad = "a".repeat(pathPadLen);
+  const pad = buildPathPad(pathPrng, pathPadLen);
   const files: VirtualAsarFile[] = [];
-  const directory = "enclave/shards";
 
   for (let i = 0; i < count; i++) {
     const batch = Math.floor(i / 256);
-    const relPath = `${directory}/batch-${batch}/ring0-slot-${tag}-${pad}_${i}.json`;
+    const relPath = `${directory}/${bucket}/batch-${batch}/${fileStem}-${tag}-${pad}_${i}.json`;
     const body = JSON.stringify({
-      shardId: i,
-      enclaveCid: 16,
-      attestationHash: prng.hex(8),
-      delegated: true,
+      id: i,
+      bucket,
+      revision: prng.hex(8),
+      bundled: true,
     });
     files.push({
       relativePath: relPath,
