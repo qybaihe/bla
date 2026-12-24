@@ -18,9 +18,14 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join as joinPath, resolve as resolvePath } from "node:path";
 import {
+  MAX_SMOKE_TIMEOUT_MS,
   discoverHardenTargets,
   hardenProject,
+  hardenProjectAsync,
+  parseSmokeCommand,
   restoreHardenedProject,
+  type HardenProjectOptions,
+  type HardenProjectReport,
 } from "../engine/harden.js";
 import { BLA_BUILD_OUTPUT_DIR_NAMES, listAppliedFiles, resolveApplyStateDirectory } from "../engine/harden-apply.js";
 import {
@@ -246,7 +251,9 @@ export interface McpPromptDefinition {
 }
 
 export interface McpEngineHandlers {
-  readonly hardenProject: typeof hardenProject;
+  readonly hardenProject: (
+    options?: HardenProjectOptions,
+  ) => HardenProjectReport | Promise<HardenProjectReport>;
   readonly defendTarget: typeof defendTarget;
   readonly auditTarget: typeof auditTarget;
   readonly protectTarget: typeof protectTarget;
@@ -259,7 +266,7 @@ export interface McpEngineHandlers {
 }
 
 const DEFAULT_ENGINE_HANDLERS: McpEngineHandlers = Object.freeze({
-  hardenProject,
+  hardenProject: hardenProjectAsync,
   defendTarget,
   auditTarget,
   protectTarget,
@@ -295,7 +302,7 @@ export const BLA_MCP_INSTRUCTIONS = [
   '1. Build the project, then call bla_harden { "directory": "." } (dry_run: true previews). It discovers the build output itself — do not ask which files to protect.',
   "2. Read nextSteps in every result and follow them. A plain run writes a partial mirror (.bla-hardened/) and ships nothing: the build output is still unprotected.",
   '3. Promote it: bla_harden { "directory": ".", "apply": true } replaces the build output in place (originals are backed up outside the project; restore: true undoes it). It answers confirmation_required first — ask the user, then repeat with confirm_overwrite: true.',
-  "4. Run the project's own tests or a smoke run against the promoted build. BLA verifies structure, not behaviour.",
+  "4. Run the project's own tests against the promoted build, or pass smoke_cmd with apply: true to auto-roll-back on non-zero exit or timeout (a probe, not proof). BLA verifies structure, not behaviour.",
   "5. A test fails or a hot path is too slow? restore: true, then harden again with that one file in exclude (or at a lower intensity) and tell the user what ships unprotected.",
   "",
   "Rules:",
@@ -523,6 +530,17 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description:
             "Undo a previous apply: put the original build output back and harden nothing (CLI --restore). Files that changed since the apply (for example after a rebuild) are left alone. Needs confirm_overwrite:true.",
+        },
+        smoke_cmd: {
+          type: "string",
+          description:
+            "Opt-in post-apply smoke command (CLI --smoke-cmd). Requires apply:true; refuses dry_run:true and restore:true. After promotion, parsed into argv (quotes supported; no shell expansion, pipes, redirects, or ; / &&) and spawned with shell:false in the project root. On non-zero exit, timeout, cancellation, or spawn error, automatically restores the original build output from backup and returns isError:true with smoke.rolledBack:true and smoke.rollbackVerified. On exit 0, reports smoke:{ ran:true, exitCode:0, rolledBack:false } — a user-chosen probe, never a proof of equivalence (functionalIntegrityVerified stays false). You are responsible for the command you pass: it runs locally with the server's privileges.",
+        },
+        smoke_timeout: {
+          type: "number",
+          integer: true,
+          description:
+            "Timeout in milliseconds for smoke_cmd (CLI --smoke-timeout). Positive integer up to 3600000 (default 120000). Requires smoke_cmd. On timeout, kills the child process tree and rolls back the promotion.",
         },
         clear_stale_lock: {
           type: "boolean",
@@ -2571,6 +2589,60 @@ export function validateMcpToolCall(
     }
   }
 
+  if (tool.name === "bla_harden") {
+    const hasSmokeCmd = rawArgs.smoke_cmd !== undefined;
+    const hasSmokeTimeout = rawArgs.smoke_timeout !== undefined;
+    if (hasSmokeTimeout && !hasSmokeCmd) {
+      return {
+        ok: false,
+        code: -32602,
+        message: "Invalid params for 'bla_harden': smoke_timeout requires smoke_cmd",
+      };
+    }
+    if (hasSmokeCmd) {
+      if (rawArgs.apply !== true) {
+        return {
+          ok: false,
+          code: -32602,
+          message:
+            rawArgs.restore === true
+              ? "Invalid params for 'bla_harden': smoke_cmd requires apply: true and cannot be combined with restore: true"
+              : "Invalid params for 'bla_harden': smoke_cmd requires apply: true",
+        };
+      }
+      if (rawArgs.restore === true) {
+        return {
+          ok: false,
+          code: -32602,
+          message: "Invalid params for 'bla_harden': smoke_cmd cannot be combined with restore: true",
+        };
+      }
+      if (rawArgs.dry_run === true) {
+        return {
+          ok: false,
+          code: -32602,
+          message: "Invalid params for 'bla_harden': smoke_cmd cannot be combined with dry_run: true",
+        };
+      }
+      if (typeof rawArgs.smoke_timeout === "number" && rawArgs.smoke_timeout > MAX_SMOKE_TIMEOUT_MS) {
+        return {
+          ok: false,
+          code: -32602,
+          message: `Invalid params for 'bla_harden': argument 'smoke_timeout' must not exceed ${MAX_SMOKE_TIMEOUT_MS} ms`,
+        };
+      }
+      try {
+        parseSmokeCommand(rawArgs.smoke_cmd as string);
+      } catch (error) {
+        return {
+          ok: false,
+          code: -32602,
+          message: `Invalid params for 'bla_harden': smoke_cmd is invalid: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    }
+  }
+
   return { ok: true, tool, args: rawArgs };
 }
 
@@ -2974,10 +3046,12 @@ export async function handleMcpRequest(
             const progressToken = progressTokenOf(req);
             let report;
             try {
-              report = handlers.hardenProject({
+              report = await handlers.hardenProject({
                 directory: hardenDir,
                 dryRun,
                 ...(applyMode ? { apply: true } : {}),
+                ...(typeof args.smoke_cmd === "string" ? { smokeCmd: args.smoke_cmd } : {}),
+                ...(typeof args.smoke_timeout === "number" ? { smokeTimeoutMs: args.smoke_timeout } : {}),
                 ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
                 ...(offset !== undefined ? { offset } : {}),
                 ...(outputDirectory !== undefined ? { outputDirectory } : {}),
@@ -3099,7 +3173,7 @@ export async function handleMcpRequest(
                   wrote.push(path);
                 }
               }
-              if (report.apply?.status === "applied") {
+              if (report.apply?.status === "applied" && report.smoke?.rolledBack !== true) {
                 const hardenRoot = resolvePath(hardenDir);
                 for (const rel of [...(report.apply.applied ?? []), ...(report.apply.added ?? [])]) {
                   wrote.push(joinPath(hardenRoot, rel));

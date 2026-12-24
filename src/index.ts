@@ -256,8 +256,13 @@ export {
   discoverHardenableArtifacts,
   discoverHardenTargets,
   hardenProject,
+  hardenProjectAsync,
   formatHardenProjectReport,
   BLA_BUILD_OUTPUT_DIR_NAMES,
+  DEFAULT_SMOKE_TIMEOUT_MS,
+  MAX_SMOKE_TIMEOUT_MS,
+  parseSmokeCommand,
+  type HardenProjectOptions,
   type HardenProjectReport,
   type HardenProgressEvent,
   type HardenProgressPhase,
@@ -266,6 +271,11 @@ export {
   type HardenDiscoveryResult,
   type AgentWeaveAssessment,
 } from "./engine/harden.js";
+export {
+  runSmokeCommand,
+  runSmokeGateWithRollback,
+  resolveSmokeTimeoutMs,
+} from "./engine/harden-apply.js";
 export {
   computeHardenRunId,
   computeArtifactRunId,

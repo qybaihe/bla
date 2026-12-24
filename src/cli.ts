@@ -27,9 +27,13 @@ export {
 import { verifyTarget } from "./engine/verifier.js";
 import { defendTarget } from "./engine/defender.js";
 import {
+  MAX_SMOKE_TIMEOUT_MS,
   formatHardenProjectReport,
   hardenProject,
+  hardenProjectAsync,
+  parseSmokeCommand,
   restoreHardenedProject,
+  type HardenProjectOptions,
 } from "./engine/harden.js";
 import { loadApplyState, resolveApplyStateDirectory, type HardenApplyReport } from "./engine/harden-apply.js";
 import { sha256File } from "./engine/run-evidence.js";
@@ -165,6 +169,12 @@ Options:
   --apply                     harden: overwrite the build output with the hardened files (originals are backed up
                               outside the project; source files are never overwritten); re-runs re-harden from the originals
   --restore                   harden: undo --apply and put the original build output back
+  --smoke-cmd <cmd>           harden --apply: after promotion, run <cmd> (parsed into argv, shell: false, cwd = project
+                              root); on non-zero exit or timeout, automatically roll back the promoted files and exit 2.
+                              You are responsible for the command you pass (it runs locally). Requires --apply; refuses
+                              --dry-run and --restore. A passing probe is not a proof of equivalence
+  --smoke-timeout <ms>        harden --apply --smoke-cmd: timeout in milliseconds (positive integer, default 120000);
+                              kills the child process tree on timeout and rolls back. Requires --smoke-cmd
   --clear-stale-lock          apply/restore: remove a lock whose recorded owner process has exited
                               (a live owner is never cleared)
   --dry-run                   Preview planned setup/uninstall/harden changes without writing files
@@ -229,6 +239,10 @@ interface ParsedCliArgs {
   readonly dryRun: boolean;
   readonly apply: boolean;
   readonly restore: boolean;
+  /** `--smoke-cmd`: opt-in post-apply smoke command (requires `--apply`). */
+  readonly smokeCmd?: string;
+  /** `--smoke-timeout`: timeout in ms for `--smoke-cmd`. */
+  readonly smokeTimeoutMs?: number;
   readonly clearStaleLock: boolean;
   readonly verifyHandshake: boolean;
   readonly yes: boolean;
@@ -236,6 +250,8 @@ interface ParsedCliArgs {
   readonly sarif: boolean;
   readonly failUnder?: number;
   readonly argErrors: readonly string[];
+  /** Exit code for `argErrors` when non-default (2 for `harden` smoke-gate refusals). */
+  readonly argErrorExitCode?: number;
   readonly honeyMaps: boolean;
   readonly help: boolean;
   readonly version: boolean;
@@ -264,6 +280,8 @@ const CLI_VALUE_FLAGS = new Set<string>([
   "--base-dir",
   "--max-artifacts",
   "--offset",
+  "--smoke-cmd",
+  "--smoke-timeout",
 ]);
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
@@ -324,9 +342,18 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let failUnder: number | undefined;
   let maxArtifacts: number | undefined;
   let offset: number | undefined;
+  let smokeCmd: string | undefined;
+  let smokeTimeoutMs: number | undefined;
+  let smokeFlagUsed = false;
+  let smokeRefusal = false;
   let honeyMaps = true;
   let help = false;
   let version = false;
+
+  const smokeArgError = (message: string): void => {
+    argErrors.push(message);
+    smokeRefusal = true;
+  };
 
   const expandedArgs: string[] = [];
   const equalsBoundValues = new Set<number>();
@@ -528,6 +555,31 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
           offset = n;
         }
       }
+    } else if (arg === "--smoke-cmd") {
+      smokeFlagUsed = true;
+      const value = readFlagValue("--smoke-cmd");
+      if (value === undefined) {
+        smokeRefusal = true;
+      } else if (value.trim().length === 0) {
+        smokeArgError("--smoke-cmd requires a non-empty command");
+      } else {
+        smokeCmd = value;
+      }
+    } else if (arg === "--smoke-timeout") {
+      smokeFlagUsed = true;
+      const raw = readFlagValue("--smoke-timeout");
+      if (raw === undefined) {
+        smokeRefusal = true;
+      } else {
+        const n = Number(raw);
+        if (raw.trim().length === 0 || !Number.isSafeInteger(n) || n < 1 || n > MAX_SMOKE_TIMEOUT_MS) {
+          smokeArgError(
+            `--smoke-timeout must be a positive integer up to ${MAX_SMOKE_TIMEOUT_MS} (received '${raw}')`,
+          );
+        } else {
+          smokeTimeoutMs = n;
+        }
+      }
     } else if (arg === "--mcp") {
       command = "mcp";
     } else if (arg === "--update") {
@@ -594,6 +646,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         "--entangle": "--sidecar-entangle",
         "--weave": "--weave-decoys",
         "--directives": "--llm-directives",
+        "--smoke": "--smoke-cmd",
+        "--smoke-command": "--smoke-cmd",
       };
       const hint = hintMap[flagKey];
       argErrors.push(
@@ -633,6 +687,35 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     (maxArtifacts !== undefined || offset !== undefined)
   ) {
     argErrors.push("--max-artifacts / --offset are only supported by the harden command");
+  }
+
+  if (smokeFlagUsed) {
+    if (command !== "harden") {
+      smokeArgError("--smoke-cmd / --smoke-timeout are only supported by the harden command");
+    } else {
+      if (smokeTimeoutMs !== undefined && smokeCmd === undefined) {
+        smokeArgError("--smoke-timeout requires --smoke-cmd");
+      }
+      if (smokeCmd !== undefined) {
+        if (!apply) {
+          smokeArgError(
+            restore
+              ? "--smoke-cmd requires --apply and cannot be combined with --restore (restore puts back an earlier promotion and hardens nothing)"
+              : "--smoke-cmd requires --apply (a smoke command gates promoted build output)",
+          );
+        } else if (restore) {
+          smokeArgError("--smoke-cmd cannot be combined with --restore (apply and restore cannot be combined)");
+        }
+        if (dryRun) {
+          smokeArgError("--smoke-cmd cannot be combined with --dry-run (a preview promotes nothing to smoke-test)");
+        }
+        try {
+          parseSmokeCommand(smokeCmd);
+        } catch (error) {
+          smokeArgError(`--smoke-cmd is invalid: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
   }
 
   // `defend`, `protect`, `init` and `emit-headers -o` all write; none of them
@@ -719,7 +802,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     ...(failUnder !== undefined ? { failUnder } : {}),
     ...(maxArtifacts !== undefined ? { maxArtifacts } : {}),
     ...(offset !== undefined ? { offset } : {}),
+    ...(smokeCmd !== undefined ? { smokeCmd } : {}),
+    ...(smokeTimeoutMs !== undefined ? { smokeTimeoutMs } : {}),
     argErrors,
+    ...(smokeRefusal ? { argErrorExitCode: 2 } : {}),
     honeyMaps,
     help,
     version,
@@ -857,7 +943,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 
   if (parsed.argErrors.length > 0) {
     for (const message of parsed.argErrors) console.error(`Error: ${sanitizeTerminalText(message)}`);
-    return 1;
+    return parsed.argErrorExitCode ?? 1;
   }
 
   if (parsed.command === "mcp") {
@@ -1031,7 +1117,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             : undefined,
         );
         const exclude = [...new Set([...configExclude, ...parsed.exclude])];
-        const report = hardenProject({
+        const hardenOptions: HardenProjectOptions = {
           directory,
           ...(parsed.apply ? { apply: true } : {}),
           ...(parsed.clearStaleLock ? { clearStaleLock: true } : {}),
@@ -1088,7 +1174,17 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             parsed.allowReleaseHygieneLeak ||
             loaded.config.allowReleaseHygieneLeak === true,
           ...(parsed.output !== undefined ? { outputDirectory: parsed.output } : {}),
-        });
+        };
+        const report =
+          parsed.smokeCmd !== undefined
+            ? await hardenProjectAsync({
+                ...hardenOptions,
+                smokeCmd: parsed.smokeCmd,
+                ...(parsed.smokeTimeoutMs !== undefined
+                  ? { smokeTimeoutMs: parsed.smokeTimeoutMs }
+                  : {}),
+              })
+            : hardenProject(hardenOptions);
         if (parsed.json) {
           printJsonReport(report);
         } else {
