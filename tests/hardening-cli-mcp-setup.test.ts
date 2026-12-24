@@ -4,7 +4,7 @@ import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
   symlinkSync, truncateSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -501,6 +501,21 @@ describe("restore and setup writes", () => {
     expect(formatSetupReport(result)).toContain("DISABLED (preserved)");
     expect(readFileSync(join(home, ".claude.json"), "utf8")).toContain('"disabled": true');
     expect(readFileSync(join(home, ".codex", "config.toml"), "utf8")).toContain("enabled = false");
+  });
+
+  it("treats Windows home paths case-insensitively when inheriting host env", () => {
+    const actual = homedir();
+    const appdata = join(actual, "custom-appdata");
+    const previous = process.env.APPDATA;
+    process.env.APPDATA = appdata;
+    try {
+      const clients = resolveSupportedAgentClients(actual.toUpperCase(), "win32");
+      expect(clients.find(({ id }) => id === "vscode")?.configPath)
+        .toBe(join(appdata, "Code", "User", "mcp.json"));
+    } finally {
+      if (previous === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = previous;
+    }
   });
 
   it("uses configured client homes, renders partial errors, and exits nonzero from CLI setup", () => {

@@ -1627,9 +1627,14 @@ export function resolveSupportedAgentClients(
   // Only inherit host XDG/APPDATA/CODEX_HOME defaults when targeting the real
   // home directory (or when the caller explicitly passes `env`). Isolated
   // `homeDir` overrides stay confined under `home` instead of leaking into the
-  // runner's real config tree.
-  const effectiveEnv =
-    env ?? (resolve(home) === resolve(homedir()) ? process.env : {});
+  // runner's real config tree. Windows paths are case-insensitive.
+  const resolvedHome = resolve(home);
+  const resolvedRealHome = resolve(homedir());
+  const isRealHome =
+    platform === "win32"
+      ? resolvedHome.toLowerCase() === resolvedRealHome.toLowerCase()
+      : resolvedHome === resolvedRealHome;
+  const effectiveEnv = env ?? (isRealHome ? process.env : {});
   const winAppData = effectiveEnv.APPDATA?.trim() ? effectiveEnv.APPDATA : join(home, "AppData", "Roaming");
   const xdgConfigHome = effectiveEnv.XDG_CONFIG_HOME?.trim() ? effectiveEnv.XDG_CONFIG_HOME : join(home, ".config");
 
