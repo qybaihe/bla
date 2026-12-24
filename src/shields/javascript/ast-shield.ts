@@ -25,6 +25,12 @@ import {
   generateSelfSealSnippet,
   type SelfSealOptions,
 } from "../runtime/self-seal.js";
+import {
+  DEFAULT_BROWSER_SELF_SEAL_MODE,
+  generateBrowserSelfSealSnippet,
+  type BrowserSelfSealMode,
+  type BrowserSelfSealOptions,
+} from "../runtime/browser-self-seal.js";
 import { generateCounterReaExhaustionSuite } from "../exhaustion/index.js";
 import { generateCounterReaDeceptionSuite } from "../deception/index.js";
 import { isShippedSecretLiteral, regexPatternSecretRuns } from "../../engine/plaintext-secret-lint.js";
@@ -67,6 +73,13 @@ export interface JsTransformOptions {
    * entangles the opaque-predicate seed with the measured digest.
    */
   readonly selfSeal?: boolean | SelfSealOptions;
+  /**
+   * Opt-in browser-safe self-seal (Wave 4b). Uses `Function.prototype.toString`
+   * (`sync-tostring`) or `fetch(import.meta.url)` + `crypto.subtle`
+   * (`async-module`) — never Node built-ins — and folds the measurement into the
+   * opaque-predicate seed. `true` means `{ mode: "sync-tostring", isBrowserTarget: true }`.
+   */
+  readonly browserSelfSeal?: boolean | BrowserSelfSealOptions;
 }
 
 export interface JsShieldTransformResult {
@@ -102,6 +115,13 @@ export interface JsShieldTransformResult {
   /** True when self-seal preamble was injected (issue #40.5). */
   readonly selfSealEnabled?: boolean;
   readonly selfSealBindingName?: string;
+  /** True when the browser-safe self-seal was installed (Wave 4b). */
+  readonly browserSelfSealEnabled?: boolean;
+  readonly browserSelfSealMode?: BrowserSelfSealMode;
+  /** Why a requested browser self-seal was not installed (non-browser target, classic script with async-module, …). */
+  readonly browserSelfSealSkipped?: string;
+  /** Customer top-level functions folded into the `sync-tostring` digest. */
+  readonly browserSelfSealSealedFunctions?: readonly string[];
 }
 
 const DECOY_ROUTES: readonly string[] = [
@@ -2068,6 +2088,11 @@ function transformJavaScriptWithBlaShieldInner(
   // Declared early so every return path can report self-seal status (issue #40.5).
   let selfSealEnabled = false;
   let selfSealBindingName: string | undefined;
+  let browserSelfSealEnabled = false;
+  let browserSelfSealBindingName: string | undefined;
+  let browserSelfSealMode: BrowserSelfSealMode | undefined;
+  let browserSelfSealSkipped: string | undefined;
+  let browserSelfSealSealedFunctions: readonly string[] = [];
   // Bindings the renamer refused; collected at both catch sites below and
   // surfaced on the result so a silent skip never reads as a full rename.
   const renameSkippedBindings: string[] = [];
@@ -2107,6 +2132,22 @@ function transformJavaScriptWithBlaShieldInner(
       t.isExportDefaultDeclaration(stmt) ||
       t.isExportAllDeclaration(stmt),
   );
+
+  // Customer top-level function declarations, snapshotted before any pass runs
+  // so the browser self-seal (`sync-tostring`) seals the customer's own crown
+  // jewels — never BLA's injected decoys — under their final (post-rename) names.
+  const customerTopLevelFnNodes = new Set<t.Node>();
+  for (const stmt of ast.program.body) {
+    if (t.isFunctionDeclaration(stmt)) {
+      customerTopLevelFnNodes.add(stmt);
+    } else if (
+      (t.isExportNamedDeclaration(stmt) || t.isExportDefaultDeclaration(stmt)) &&
+      stmt.declaration &&
+      t.isFunctionDeclaration(stmt.declaration)
+    ) {
+      customerTopLevelFnNodes.add(stmt.declaration);
+    }
+  }
 
   if (
     (requestedCarrier === "script" || requestedCarrier === "commonjs") &&
@@ -3700,6 +3741,47 @@ function transformJavaScriptWithBlaShieldInner(
     selfSealEnabled = true;
     selfSealBindingName = seal.bindingName;
   }
+  // Opt-in browser self-seal (Wave 4b): browser-safe measurement folded into the
+  // same opaque seed so tampering flips predicates AND corrupts masked strings,
+  // with no single `throw` to delete.
+  const browserSelfSealOpt = options.browserSelfSeal;
+  if (browserSelfSealOpt) {
+    const baseBrowserOpts: BrowserSelfSealOptions =
+      browserSelfSealOpt === true ? {} : browserSelfSealOpt;
+    const sealableFunctionNames: string[] = [];
+    for (const stmt of ast.program.body) {
+      const fn = t.isFunctionDeclaration(stmt)
+        ? stmt
+        : (t.isExportNamedDeclaration(stmt) || t.isExportDefaultDeclaration(stmt)) &&
+            stmt.declaration &&
+            t.isFunctionDeclaration(stmt.declaration)
+          ? stmt.declaration
+          : null;
+      if (fn !== null && fn.id && customerTopLevelFnNodes.has(fn)) {
+        sealableFunctionNames.push(fn.id.name);
+      }
+    }
+    const browserSeal = generateBrowserSelfSealSnippet(prng, {
+      mode: baseBrowserOpts.mode ?? DEFAULT_BROWSER_SELF_SEAL_MODE,
+      isBrowserTarget: baseBrowserOpts.isBrowserTarget ?? true,
+      carrier: effectiveCarrier,
+      sealableFunctionNames,
+      isNameTaken: seedNameTaken,
+      ...(baseBrowserOpts.bindingName !== undefined
+        ? { bindingName: baseBrowserOpts.bindingName }
+        : {}),
+    });
+    browserSelfSealMode = browserSeal.mode;
+    if (browserSeal.applied && browserSeal.bindingName) {
+      mirageLines.push(browserSeal.code);
+      browserSelfSealEnabled = true;
+      browserSelfSealBindingName = browserSeal.bindingName;
+      browserSelfSealSealedFunctions = browserSeal.sealedFunctionNames;
+    } else {
+      browserSelfSealSkipped =
+        browserSeal.skipReason ?? "browser self-seal could not be installed";
+    }
+  }
   // Initialize the rolling shadow heap ahead of `seedVarName` so `seedVarName`
   // performs a genuine live read of the heap's rolling `Uint32Array` latch
   // (preventing static private-state stripping and top-level known-bits folding).
@@ -3709,7 +3791,24 @@ function transformJavaScriptWithBlaShieldInner(
   );
   const latchDeltaExpr = `(((${memoryDiffShield.heapObjectName}.${memoryDiffShield.latchPropertyName}[0] ^ ${memoryDiffShield.heapObjectName}.${memoryDiffShield.latchPropertyName}[1]) ^ ${memoryDiffShield.latchInvariantByte}) & 255)`;
   const digestDeltaExpr = `((${corpusDigestVarName} ^ ${deceptionSuite.cognitiveArmor.expectedDigest}) & -2)`;
-  if (selfSealEnabled && selfSealBindingName) {
+  const bName = browserSelfSealEnabled ? browserSelfSealBindingName : undefined;
+  if (bName) {
+    // Intact (or soft-skipped: non-zero word with low byte 0x00) contributes 0
+    // and keeps the parity gate open; a mismatch (low byte 0xa5) XORs in a word
+    // whose low byte differs and whose bit 0 is 0, AND closes the parity gate so
+    // `seed` turns even — flipping every opaque predicate AND corrupting every
+    // masked string at once. A stripped binding (`0`) folds the golden-ratio
+    // constant so masked strings corrupt too.
+    const nodeSealTerm =
+      selfSealEnabled && selfSealBindingName
+        ? ` ^ ((${selfSealBindingName} >>> 0) !== 0 ? 0 : 0x9e3779b9)`
+        : "";
+    const browserDeltaExpr = `((((${bName} & 255) !== 0) || ((${bName} >>> 0) === 0)) ? ((${bName} ^ 0x9e3779b9) >>> 0) : 0)`;
+    const browserIntactExpr = `(((${bName} & 255) === 0) && ((${bName} >>> 0) !== 0))`;
+    mirageLines.push(
+      `const ${seedVarName} = ((${opaqueSeedBase}${nodeSealTerm} ^ ${browserDeltaExpr} ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) | ((${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest}) && ${browserIntactExpr} ? 1 : 0));`,
+    );
+  } else if (selfSealEnabled && selfSealBindingName) {
     mirageLines.push(
       `const ${seedVarName} = ((${opaqueSeedBase} ^ ((${selfSealBindingName} >>> 0) !== 0 ? 0 : 0x9e3779b9) ^ ${digestDeltaExpr} ^ ${latchDeltaExpr}) | (${corpusDigestVarName} === ${deceptionSuite.cognitiveArmor.expectedDigest} ? 1 : 0));`,
     );
@@ -3845,7 +3944,10 @@ function transformJavaScriptWithBlaShieldInner(
   ];
 
   const combinedInjectedAst = parse(injectedBlocks.join("\n\n"), {
-    sourceType: "script",
+    // `async-module` browser self-seal emits a top-level `await`; every other
+    // path stays on `"script"` so default output is byte-identical.
+    sourceType:
+      browserSelfSealEnabled && browserSelfSealMode === "async-module" ? "module" : "script",
     plugins: ["typescript"],
   });
 
@@ -3911,10 +4013,18 @@ function transformJavaScriptWithBlaShieldInner(
       // before any customer statement runs. The customer's binding is left
       // alone, which is also right for exports, direct `eval` and classic
       // scripts, where it is a global other scripts use.
+      // The browser self-seal (`sync-tostring`) deliberately references customer
+      // top-level functions by name so it can hash `Function.prototype.toString`
+      // of the live binding; aliasing those to `globalThis.<name>` would break
+      // ESM/CommonJS (where top-level functions are not globals) and desync the
+      // digest from the emitted declaration.
+      const sealedCustomerFnNames = new Set(browserSelfSealSealedFunctions);
       const shadowed = Object.keys(progPath.scope.globals)
         .filter(
           (name) =>
-            customerProgramLevelNames.has(name) && !UNALIASABLE_FREE_VARIABLES.has(name),
+            customerProgramLevelNames.has(name) &&
+            !UNALIASABLE_FREE_VARIABLES.has(name) &&
+            !sealedCustomerFnNames.has(name),
         )
         .sort();
       if (shadowed.length > 0) {
@@ -4453,5 +4563,20 @@ function transformJavaScriptWithBlaShieldInner(
       : {}),
     memoryDiffShield,
     ...(selfSealEnabled ? { selfSealEnabled: true as const, selfSealBindingName: selfSealBindingName! } : {}),
+    ...(browserSelfSealEnabled
+      ? {
+          browserSelfSealEnabled: true as const,
+          browserSelfSealMode: browserSelfSealMode ?? DEFAULT_BROWSER_SELF_SEAL_MODE,
+          ...(browserSelfSealSealedFunctions.length > 0
+            ? { browserSelfSealSealedFunctions }
+            : {}),
+        }
+      : {}),
+    ...(!browserSelfSealEnabled && browserSelfSealSkipped !== undefined
+      ? {
+          browserSelfSealMode: browserSelfSealMode ?? DEFAULT_BROWSER_SELF_SEAL_MODE,
+          browserSelfSealSkipped,
+        }
+      : {}),
   };
 }

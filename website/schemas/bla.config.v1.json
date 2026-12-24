@@ -52,6 +52,17 @@
       "default": false,
       "description": "Opt-in self-seal / sibling-module integrity binding for JS/Node targets (issue #40.5). Parity with CLI --self-seal / MCP self_seal. For multi-artifact trees, bankrupt harden recommends this (selfSealRecommended) but never auto-enables for single-file projects."
     },
+    "browserSelfSeal": {
+      "type": "boolean",
+      "default": false,
+      "description": "Opt-in browser-safe self-seal for browser bundles and Electron renderer scripts (Wave 4b). Folds a web-primitive measurement (Function.prototype.toString or fetch + crypto.subtle) into the opaque seed; never injects Node built-ins. Parity with CLI --browser-self-seal / MCP browser_self_seal. Raises tamper cost; not white-box secrecy."
+    },
+    "browserSelfSealMode": {
+      "type": "string",
+      "enum": ["sync-tostring", "async-module"],
+      "default": "sync-tostring",
+      "description": "Browser self-seal measurement mode: sync-tostring (default, synchronous, classic scripts / IIFE / CJS / ESM) or async-module (top-level await + fetch(import.meta.url) + crypto.subtle; TLA-capable ESM only). Parity with CLI --browser-self-seal-mode / MCP browser_self_seal_mode."
+    },
     "sidecarEntangle": {
       "type": "boolean",
       "default": false,

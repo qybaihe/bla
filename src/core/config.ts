@@ -25,6 +25,10 @@ export interface BlaProjectConfig {
   readonly weaveDecoys?: boolean;
   /** Opt-in self-seal / sibling-module integrity binding for JS/Node (issue #40.5). Parity with CLI `--self-seal` / MCP `self_seal`. */
   readonly selfSeal?: boolean;
+  /** Opt-in browser-safe self-seal for browser bundles / renderer scripts (Wave 4b). Parity with CLI `--browser-self-seal` / MCP `browser_self_seal`. */
+  readonly browserSelfSeal?: boolean;
+  /** Browser self-seal mode (`"sync-tostring"` default, `"async-module"` for TLA-capable ESM). Parity with CLI `--browser-self-seal-mode` / MCP `browser_self_seal_mode`. */
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
   /** Opt-in sidecar/entry entanglement strip⇒fail for JS/Python (issue #40). Parity with CLI `--sidecar-entangle` / MCP `sidecar_entangle`. */
   readonly sidecarEntangle?: boolean;
   /** Enforce Agent-First Closed-Loop: refuse hardening if source files lack verified Stage 2 surgical weave. */
@@ -78,6 +82,7 @@ export const DEFAULT_BLA_CONFIG: BlaProjectConfig = Object.freeze({
   minDefenseScore: 90,
   weaveDecoys: false,
   selfSeal: false,
+  browserSelfSeal: false,
   sidecarEntangle: false,
 });
 
@@ -102,6 +107,7 @@ const BOOLEAN_CONFIG_KEYS = [
   "honeySourceMaps",
   "weaveDecoys",
   "selfSeal",
+  "browserSelfSeal",
   "sidecarEntangle",
   "requireAgentWeave",
   "sqliteEvalTrap",
@@ -141,6 +147,15 @@ export function validateBlaConfigShape(value: unknown, source: string): BlaProje
     if (obj[key] !== undefined && typeof obj[key] !== "boolean") {
       throw new Error(`Invalid BLA config at ${source}: '${key}' must be a boolean`);
     }
+  }
+  if (
+    obj.browserSelfSealMode !== undefined &&
+    obj.browserSelfSealMode !== "sync-tostring" &&
+    obj.browserSelfSealMode !== "async-module"
+  ) {
+    throw new Error(
+      `Invalid BLA config at ${source}: 'browserSelfSealMode' must be one of sync-tostring, async-module`,
+    );
   }
   if (
     obj.minDefenseScore !== undefined &&

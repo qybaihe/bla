@@ -7,7 +7,10 @@
  * `import … from "node:module"` makes the browser refuse the whole module, and
  * a `require("node:crypto")` preamble throws "integrity binding mismatch" on
  * an untouched build. So a browser bundle is hardened without them, and the
- * report says so.
+ * report says so. A browser bundle can instead opt into the browser-safe
+ * self-seal (`browserSelfSeal`, `src/shields/runtime/browser-self-seal.ts`),
+ * which measures with web primitives only (`Function.prototype.toString`,
+ * `fetch`, `crypto.subtle`) and is gated on this same classification.
  *
  * Evidence, strongest first:
  *  1. an HTML page loads the file (`<script src>`, `<link rel="modulepreload">`);

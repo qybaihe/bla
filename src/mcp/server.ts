@@ -413,6 +413,17 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Development escape hatch for self_seal: skip the inspector / NODE_OPTIONS / Function#toString fingerprint so a debugger can attach. Sibling and self-digest checks stay active. Default false.",
         },
+        browser_self_seal: {
+          type: "boolean",
+          description:
+            "Opt-in browser-safe self-seal for browser bundles and Electron renderer scripts (Wave 4b). Measures with web primitives only (Function.prototype.toString, or fetch + crypto.subtle — never Node built-ins) and folds the result into the opaque-predicate seed so tampering flips opaque predicates and corrupts masked strings. Reports browserSelfSealEnabled / browserSelfSealMode / browserSelfSealSkipped. Raises tamper cost; cannot provide white-box secrecy. Default false.",
+        },
+        browser_self_seal_mode: {
+          type: "string",
+          enum: ["sync-tostring", "async-module"],
+          description:
+            "Browser self-seal mode: 'sync-tostring' (default; synchronous; classic scripts, IIFE, CJS and ESM) or 'async-module' (top-level await + fetch(import.meta.url) + crypto.subtle over the whole module; TLA-capable ESM only, refused on classic scripts/CommonJS). Requires browser_self_seal: true.",
+        },
         sqlite_eval_trap: {
           type: "boolean",
           description:
@@ -639,6 +650,17 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Development escape hatch for self_seal: skip the inspector / NODE_OPTIONS / Function#toString fingerprint so a debugger can attach. Sibling and self-digest checks stay active. Default false.",
         },
+        browser_self_seal: {
+          type: "boolean",
+          description:
+            "Opt-in browser-safe self-seal for browser bundles and Electron renderer scripts (Wave 4b). Measures with web primitives only (Function.prototype.toString, or fetch + crypto.subtle — never Node built-ins) and folds the result into the opaque-predicate seed so tampering flips opaque predicates and corrupts masked strings. Reports browserSelfSealEnabled / browserSelfSealMode / browserSelfSealSkipped. Raises tamper cost; cannot provide white-box secrecy. Default false.",
+        },
+        browser_self_seal_mode: {
+          type: "string",
+          enum: ["sync-tostring", "async-module"],
+          description:
+            "Browser self-seal mode: 'sync-tostring' (default; synchronous; classic scripts, IIFE, CJS and ESM) or 'async-module' (top-level await + fetch(import.meta.url) + crypto.subtle over the whole module; TLA-capable ESM only, refused on classic scripts/CommonJS). Requires browser_self_seal: true.",
+        },
         sqlite_eval_trap: {
           type: "boolean",
           description:
@@ -780,6 +802,17 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description:
             "Development escape hatch for self_seal: skip the inspector / NODE_OPTIONS / Function#toString fingerprint so a debugger can attach. Sibling and self-digest checks stay active. Default false.",
+        },
+        browser_self_seal: {
+          type: "boolean",
+          description:
+            "Opt-in browser-safe self-seal for browser bundles and Electron renderer scripts (Wave 4b). Measures with web primitives only (Function.prototype.toString, or fetch + crypto.subtle — never Node built-ins) and folds the result into the opaque-predicate seed so tampering flips opaque predicates and corrupts masked strings. Reports browserSelfSealEnabled / browserSelfSealMode / browserSelfSealSkipped. Raises tamper cost; cannot provide white-box secrecy. Default false.",
+        },
+        browser_self_seal_mode: {
+          type: "string",
+          enum: ["sync-tostring", "async-module"],
+          description:
+            "Browser self-seal mode: 'sync-tostring' (default; synchronous; classic scripts, IIFE, CJS and ESM) or 'async-module' (top-level await + fetch(import.meta.url) + crypto.subtle over the whole module; TLA-capable ESM only, refused on classic scripts/CommonJS). Requires browser_self_seal: true.",
         },
         sqlite_eval_trap: {
           type: "boolean",
@@ -2058,6 +2091,15 @@ function runDefend(
     llmDirectives: Boolean(args.llm_directives),
     weaveDecoys: Boolean(args.weave_decoys),
     selfSeal: Boolean(args.self_seal),
+    ...(args.browser_self_seal === true
+      ? {
+          browserSelfSeal: true,
+          ...(args.browser_self_seal_mode === "sync-tostring" ||
+          args.browser_self_seal_mode === "async-module"
+            ? { browserSelfSealMode: args.browser_self_seal_mode }
+            : {}),
+        }
+      : {}),
     selfSealAllowInspector: args.self_seal_allow_inspector === true,
     sidecarEntangle: Boolean(args.sidecar_entangle),
     ...(args.sqlite_eval_trap === true ? { sqliteEvalTrap: true } : {}),
@@ -2121,6 +2163,15 @@ function runProtect(
     llmDirectives: Boolean(args.llm_directives),
     weaveDecoys: Boolean(args.weave_decoys),
     selfSeal: Boolean(args.self_seal),
+    ...(args.browser_self_seal === true
+      ? {
+          browserSelfSeal: true,
+          ...(args.browser_self_seal_mode === "sync-tostring" ||
+          args.browser_self_seal_mode === "async-module"
+            ? { browserSelfSealMode: args.browser_self_seal_mode }
+            : {}),
+        }
+      : {}),
     selfSealAllowInspector: args.self_seal_allow_inspector === true,
     ...(siblingGlobStatus !== undefined && siblingGlobStatus.paths.length > 0
       ? { selfSealSiblingPaths: siblingGlobStatus.paths }
@@ -2585,6 +2636,27 @@ export function validateMcpToolCall(
         ok: false,
         code: -32602,
         message: "Invalid params for 'bla_protect': self_seal_sibling_globs requires self_seal: true",
+      };
+    }
+  }
+
+  if (
+    (tool.name === "bla_harden" || tool.name === "bla_defend" || tool.name === "bla_protect") &&
+    rawArgs.browser_self_seal_mode !== undefined
+  ) {
+    const mode = rawArgs.browser_self_seal_mode;
+    if (mode !== "sync-tostring" && mode !== "async-module") {
+      return {
+        ok: false,
+        code: -32602,
+        message: `Invalid params for '${tool.name}': argument 'browser_self_seal_mode' must be one of [sync-tostring, async-module]`,
+      };
+    }
+    if (rawArgs.browser_self_seal !== true) {
+      return {
+        ok: false,
+        code: -32602,
+        message: `Invalid params for '${tool.name}': browser_self_seal_mode requires browser_self_seal: true`,
       };
     }
   }
@@ -3077,6 +3149,15 @@ export async function handleMcpRequest(
                   : {}),
                 ...(typeof args.self_seal === "boolean"
                   ? { selfSeal: args.self_seal }
+                  : {}),
+                ...(args.browser_self_seal === true
+                  ? {
+                      browserSelfSeal: true,
+                      ...(args.browser_self_seal_mode === "sync-tostring" ||
+                      args.browser_self_seal_mode === "async-module"
+                        ? { browserSelfSealMode: args.browser_self_seal_mode }
+                        : {}),
+                    }
                   : {}),
                 ...(args.clear_stale_lock === true ? { clearStaleLock: true } : {}),
                 ...(args.self_seal_allow_inspector === true

@@ -151,6 +151,7 @@ import {
   finalizeSelfSealSelfDigest,
   verifySelfSealSelfDigest,
 } from "../shields/runtime/self-seal.js";
+import type { BrowserSelfSealMode } from "../shields/runtime/browser-self-seal.js";
 import {
   buildInterleavedCoverageMatrix,
   sha256Hex,
@@ -318,6 +319,12 @@ export interface HardenArtifactSummary {
    * inside a macOS `.app` bundle).
    */
   readonly protectionWarnings?: readonly string[];
+  /** True when the browser-safe self-seal was installed and finalized on this artifact (Wave 4b). */
+  readonly browserSelfSealEnabled?: boolean;
+  /** Mode of the installed (or requested, when skipped) browser self-seal. */
+  readonly browserSelfSealMode?: BrowserSelfSealMode;
+  /** Exact reason a requested browser self-seal was not installed on this artifact. */
+  readonly browserSelfSealSkipped?: string;
   /**
    * WASM only: exports this run renamed (`from` → `to`). Anything that calls
    * one by its old name is now broken until it is updated from this map.
@@ -384,6 +391,10 @@ export interface HardenProjectOptions {
   readonly weaveDecoys?: boolean;
   /** Opt-in self-seal / sibling-module integrity binding for JS/Node (issue #40.5). */
   readonly selfSeal?: boolean;
+  /** Opt-in browser-safe self-seal for browser bundles / renderer scripts (Wave 4b). Default false. */
+  readonly browserSelfSeal?: boolean;
+  /** Browser self-seal mode (`"sync-tostring"` default; `"async-module"` requires TLA-capable ESM). */
+  readonly browserSelfSealMode?: BrowserSelfSealMode;
   /** Apply/restore: clear a lock whose recorded owner process has exited. */
   readonly clearStaleLock?: boolean;
   /** Development-only self-seal variant that lets a debugger attach. */
@@ -534,6 +545,21 @@ export interface HardenProjectReport {
   readonly oneSentenceUsage: string;
   readonly weaveDecoys: boolean;
   readonly selfSeal: boolean;
+  /** True when the caller opted into the browser-safe self-seal (`browser_self_seal`). */
+  readonly browserSelfSeal?: boolean;
+  /** True when at least one artifact received a finalized browser self-seal. Absent when none did. */
+  readonly browserSelfSealEnabled?: boolean;
+  /** Effective browser self-seal mode when `browserSelfSeal` was requested. */
+  readonly browserSelfSealMode?: BrowserSelfSealMode;
+  /**
+   * Artifacts for which a requested browser self-seal could not be installed
+   * (non-browser target, classic script / CommonJS with `async-module`, …), each
+   * with the exact reason. A skipped binding receives no defense-score credit.
+   */
+  readonly browserSelfSealSkipped?: readonly {
+    readonly relativePath: string;
+    readonly reason: string;
+  }[];
   /** True when caller opted into sidecar entry entanglement. */
   readonly sidecarEntangle: boolean;
   /**
@@ -2328,8 +2354,33 @@ function withNextSteps(
   }
   if (report.integrityBindingSkipped !== undefined && report.integrityBindingSkipped.length > 0) {
     const skipped = report.integrityBindingSkipped;
+    const browserHint =
+      report.browserSelfSeal !== true && skipped.some((b) => /browser bundle/i.test(b.reason))
+        ? ' For browser bundles, "browser_self_seal": true (CLI --browser-self-seal) installs a browser-safe tamper binding instead — it raises tamper cost but cannot provide white-box secrecy.'
+        : "";
     steps.push(
-      `The integrity binding (self_seal / sidecar_entangle) does not cover ${skipped.length} artifact(s) — ${skipped.slice(0, 3).map((b) => b.relativePath).join(", ")}${skipped.length > 3 ? ", …" : ""}; integrityBindingSkipped gives the reason for each. They are still hardened, but tampering with them is not detected at load time (for a web build use server-side checks and Subresource Integrity).`,
+      `The integrity binding (self_seal / sidecar_entangle) does not cover ${skipped.length} artifact(s) — ${skipped.slice(0, 3).map((b) => b.relativePath).join(", ")}${skipped.length > 3 ? ", …" : ""}; integrityBindingSkipped gives the reason for each. They are still hardened, but tampering with them is not detected at load time (for a web build use server-side checks and Subresource Integrity).${browserHint}`,
+    );
+  }
+  if (report.browserSelfSealEnabled === true && report.dryRun !== true) {
+    const sealed = report.artifacts.filter((a) => a.browserSelfSealEnabled === true);
+    const mode = report.browserSelfSealMode ?? "sync-tostring";
+    const coverage =
+      mode === "async-module"
+        ? "every byte of the ES module (fetched via import.meta.url and hashed with crypto.subtle at top-level await — requires a TLA-capable ESM host and same-origin fetch; if fetch or crypto.subtle is unavailable it soft-skips)"
+        : "the shield's own bootstrap plus top-level customer function declarations via Function.prototype.toString (functions nested inside an IIFE or top-level statements outside those functions are not covered — use \"async-module\" on ESM for whole-file coverage)";
+    steps.push(
+      `browser_self_seal (${mode}) is active on ${sealed.length} browser artifact(s) (${sealed.slice(0, 3).map((a) => a.relativePath).join(", ")}${sealed.length > 3 ? ", …" : ""}), covering ${coverage}. Finish bundling and minifying BEFORE hardening and do not edit or reformat the hardened files afterwards: any covered byte change flips the opaque-predicate seed and corrupts masked strings. Client-side self-checks raise tamper cost only — they cannot provide white-box secrecy against an attacker who controls the JS engine, so keep real secrets and entitlement decisions on the server.`,
+    );
+  }
+  if (report.browserSelfSealSkipped !== undefined && report.browserSelfSealSkipped.length > 0) {
+    const skipped = report.browserSelfSealSkipped;
+    const detail = skipped
+      .slice(0, 3)
+      .map((b) => `${b.relativePath} (${b.reason})`)
+      .join("; ");
+    steps.push(
+      `browser_self_seal was NOT installed on ${skipped.length} artifact(s): ${detail}${skipped.length > 3 ? `; … (${skipped.length - 3} more in browserSelfSealSkipped)` : ""}. Those artifacts received no defense-score credit for the binding.`,
     );
   }
   if (report.browserBundleHtmlScanTruncated === true) {
@@ -2617,6 +2668,13 @@ function hardenProjectCore(
       : {}),
     ...(rawOptions.selfSeal !== undefined || projectCfg?.selfSeal !== undefined
       ? { selfSeal: rawOptions.selfSeal ?? projectCfg?.selfSeal }
+      : {}),
+    ...(rawOptions.browserSelfSeal !== undefined || projectCfg?.browserSelfSeal !== undefined
+      ? { browserSelfSeal: rawOptions.browserSelfSeal ?? projectCfg?.browserSelfSeal }
+      : {}),
+    ...(rawOptions.browserSelfSealMode !== undefined ||
+    projectCfg?.browserSelfSealMode !== undefined
+      ? { browserSelfSealMode: rawOptions.browserSelfSealMode ?? projectCfg?.browserSelfSealMode }
       : {}),
     ...(rawOptions.sidecarEntangle !== undefined || projectCfg?.sidecarEntangle !== undefined
       ? { sidecarEntangle: rawOptions.sidecarEntangle ?? projectCfg?.sidecarEntangle }
@@ -3004,6 +3062,12 @@ function hardenProjectCore(
       'Harden my software against REA — call bla_harden with { "directory": "." } (or `bla harden .`).',
     weaveDecoys: options.weaveDecoys === true,
     selfSeal: options.selfSeal === true,
+    ...(options.browserSelfSeal === true
+      ? {
+          browserSelfSeal: true as const,
+          browserSelfSealMode: options.browserSelfSealMode ?? ("sync-tostring" as const),
+        }
+      : {}),
     sidecarEntangle: options.sidecarEntangle === true,
     selfSealRecommended,
     ...(selfSealRecommendation !== undefined
@@ -3390,6 +3454,20 @@ function hardenProjectCore(
         ...(options.selfSeal !== undefined
           ? { selfSeal: options.selfSeal && !browserBundles.has(artifact.path) }
           : {}),
+        ...(options.browserSelfSeal === true &&
+        (artifact.format === "javascript" ||
+          artifact.format === "typescript" ||
+          artifact.format === "html-bundle")
+          ? {
+              browserSelfSeal: true,
+              ...(options.browserSelfSealMode !== undefined
+                ? { browserSelfSealMode: options.browserSelfSealMode }
+                : {}),
+              // `hardenProject` classified the whole tree (including code-split
+              // chunks a single-file scan cannot reach from HTML).
+              browserBundleHint: browserBundles.has(artifact.path),
+            }
+          : {}),
         ...(options.selfSealAllowInspector === true
           ? { selfSealAllowInspector: true }
           : {}),
@@ -3473,6 +3551,15 @@ function hardenProjectCore(
         ...(report.protection.protectionWarnings !== undefined &&
         report.protection.protectionWarnings.length > 0
           ? { protectionWarnings: report.protection.protectionWarnings }
+          : {}),
+        ...(report.protection.browserSelfSealEnabled === true
+          ? { browserSelfSealEnabled: true as const }
+          : {}),
+        ...(report.protection.browserSelfSealMode !== undefined
+          ? { browserSelfSealMode: report.protection.browserSelfSealMode }
+          : {}),
+        ...(report.protection.browserSelfSealSkipped !== undefined
+          ? { browserSelfSealSkipped: report.protection.browserSelfSealSkipped }
           : {}),
         ...(report.protection.wasmExportRenames !== undefined &&
         report.protection.wasmExportRenames.length > 0
@@ -4921,6 +5008,20 @@ function hardenProjectCore(
       ? { integrityCoverageSelfVerified }
       : {}),
     ...(integrityBindingSkipped.length > 0 ? { integrityBindingSkipped } : {}),
+    ...(() => {
+      if (options.browserSelfSeal !== true) return {};
+      const enabled = !dryRun && summaries.some((s) => s.browserSelfSealEnabled === true);
+      const skipped = summaries
+        .filter((s) => s.browserSelfSealSkipped !== undefined)
+        .map((s) => ({
+          relativePath: s.relativePath.split(sep).join("/"),
+          reason: s.browserSelfSealSkipped!,
+        }));
+      return {
+        ...(enabled ? { browserSelfSealEnabled: true as const } : {}),
+        ...(skipped.length > 0 ? { browserSelfSealSkipped: skipped } : {}),
+      };
+    })(),
     ...(pythonSidecarEntry !== undefined ? { pythonSidecarEntry } : {}),
     ...(pythonSidecarUncoveredEntries.length > 0
       ? { pythonSidecarUncoveredEntries: pythonSidecarUncoveredEntries.slice() }
