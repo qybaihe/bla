@@ -168,8 +168,10 @@ describe("gguf-layout alignment-safe rewrite", () => {
     });
     const after = readTensorDigests(protected_.buffer);
     expect(after.tensors).toEqual(before.tensors);
-    expect(after.keys).toContain("enclave.delegation.manifest");
-    expect(after.keys).toContain("enclave.topology.slots");
+    const afterKeys = after.keys as unknown as string[];
+    const beforeKeys = before.keys as unknown as string[];
+    expect(afterKeys.some((k) => k.startsWith("enclave.") || k === "[BLA-MODEL-SHIELD]")).toBe(false);
+    expect(afterKeys.length).toBeGreaterThan(beforeKeys.length);
   });
 
   it("rejects non-GGUF / truncated input without throwing", () => {

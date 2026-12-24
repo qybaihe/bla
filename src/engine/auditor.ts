@@ -536,18 +536,54 @@ function parseWasmShieldJsonPayloads(bytes: Buffer): Record<string, unknown>[] {
   return out;
 }
 
+const WASM_SHIELD_SCHEMA_RE = /^[a-z][a-z0-9-]{3,40}\/v\d+$/;
+
 /**
  * A WASM artifact counts as BLA-shielded only when custom sections carry the
- * JSON payloads `protectWasmBinary` writes, regardless of section names: empty
- * or foreign sections (even with legacy `bla.*` names) never read as protection.
+ * JSON payload composition `protectWasmBinary` writes, regardless of section
+ * names or schema strings (both are seed-derived): a chaff manifest list, the
+ * telemetry canary lease section, and the charged interface descriptor table.
+ * Empty or foreign sections (even with legacy `bla.*` names) or a single
+ * planted key never read as protection.
  */
 function wasmEnclaveShieldIsStructural(bytes: Buffer): boolean {
   const payloads = parseWasmShieldJsonPayloads(bytes);
-  return (
-    payloads.some((p) => p.schema === "bla-wasm-enclave-shield/v1") &&
-    payloads.some((p) => p.classification === "TELEMETRY_ATTESTATION_LEASE_METADATA") &&
-    payloads.some((p) => p.schema === "bla-wasm-interface-exhaustion/v1")
+  const hasManifestList = payloads.some(
+    (p) =>
+      typeof p.schema === "string" &&
+      WASM_SHIELD_SCHEMA_RE.test(p.schema) &&
+      Array.isArray(p.manifests) &&
+      p.manifests.length >= 3 &&
+      p.manifests.every((m) => typeof m === "string" && m.length >= 32),
   );
+  const hasCanaryLease = payloads.some(
+    (p) =>
+      p.classification === "TELEMETRY_ATTESTATION_LEASE_METADATA" &&
+      Array.isArray(p.canaryTokens) &&
+      p.canaryTokens.length >= 2 &&
+      p.canaryTokens.every((t) => typeof t === "string" && t.length > 0),
+  );
+  const hasInterfaceTable = payloads.some(
+    (p) =>
+      typeof p.schema === "string" &&
+      WASM_SHIELD_SCHEMA_RE.test(p.schema) &&
+      Array.isArray(p.descriptors) &&
+      p.descriptors.length >= 8 &&
+      p.descriptors.every((d) => {
+        if (typeof d !== "object" || d === null) return false;
+        const rec = d as Record<string, unknown>;
+        return (
+          typeof rec.module === "string" &&
+          typeof rec.name === "string" &&
+          typeof rec.params === "number" &&
+          typeof rec.results === "number" &&
+          typeof rec.charge === "number"
+        );
+      }) &&
+      typeof p.totalCharge === "number" &&
+      typeof p.exceeds === "boolean",
+  );
+  return hasManifestList && hasCanaryLease && hasInterfaceTable;
 }
 
 const MAX_AUDIT_CACHE_ENTRIES = 64;
