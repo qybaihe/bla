@@ -12,7 +12,7 @@
 
 **The open-source Counter-REA Blue Defense MCP & CLI that protects your own software releases against AI reverse-engineering agents (`morluto/rea`, autonomous decompilers, and LLM recon pipelines) — benchmarked across 16 showcase benchmark targets.**
 
-[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.10.22-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents) [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569) [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md) [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage) [![Counter-REA](https://img.shields.io/badge/Counter--REA-Empirically_Verified-1d4ed8?style=for-the-badge)](#empirical-results-vs-real-rea) [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
+[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.12.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents) [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569) [![MCP Server](https://img.shields.io/badge/MCP-31_Defense_Tools-0ea5e9?style=for-the-badge)](docs/cli-and-mcp.md) [![Formats](https://img.shields.io/badge/Formats-26_Artifacts-0284c7?style=for-the-badge)](#format-coverage) [![Counter-REA](https://img.shields.io/badge/Counter--REA-Empirically_Verified-1d4ed8?style=for-the-badge)](#empirical-results-vs-real-rea) [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](LICENSE)
 
 <p align="center">
   <a href="https://trendshift.io/repositories/323569" target="_blank" rel="noopener noreferrer">
@@ -74,16 +74,16 @@ Point BLA at any project or release directory. It auto-discovers build outputs (
 
 ```bash
 # 1. Preview the files BLA would process (writes nothing)
-npx -y bla-agents@3.10.22 harden . --dry-run
+npx -y bla-agents@3.12.0 harden . --dry-run
 
 # 2. Write hardened files to a partial mirror in .bla-hardened/ — nothing ships yet
-npx -y bla-agents@3.10.22 harden .
+npx -y bla-agents@3.12.0 harden .
 
 # 3. Ship it: replace recognized build output with the hardened files
-npx -y bla-agents@3.10.22 harden . --apply
+npx -y bla-agents@3.12.0 harden . --apply
 
 # Undo: put the original build output back
-npx -y bla-agents@3.10.22 harden . --restore
+npx -y bla-agents@3.12.0 harden . --restore
 ```
 
 The default profile is `bankrupt`. `harden` targets what your build produced and leaves the toolchain alone. `--apply` only overwrites recognized build-output files (never source) and keeps the originals outside the project. Review `overallSuccess`, failed artifacts, `outputSize`, exclusions, plaintext survivors, integrity coverage, and `nextSteps`, then run your project's own tests against the promoted build before releasing.
@@ -92,8 +92,8 @@ The default profile is `bankrupt`. `harden` targets what your build produced and
 Register BLA once with your coding agent, then verify the MCP handshake:
 
 ```bash
-npx -y bla-agents@3.10.22 setup
-npx -y bla-agents@3.10.22 doctor --verify-handshake
+npx -y bla-agents@3.12.0 setup
+npx -y bla-agents@3.12.0 doctor --verify-handshake
 ```
 
 Then simply prompt your coding agent:
@@ -131,6 +131,8 @@ The bundler plugins process JavaScript chunks and source maps. Use `harden` or `
 Use BLA when valuable business logic must ship to a user-controlled device, you can test the hardened release, and you can accept larger artifacts plus some build or startup overhead.
 
 BLA raises analysis cost. It does not encrypt an application or guarantee secrecy from a determined analyst. Keep private API keys, signing keys, and master secrets on a server. Use code signing, authorization, and server-side validation where they belong.
+
+Harden native binaries **before** signing or packing them. A code-signed Mach-O (`LC_CODE_SIGNATURE`) or Authenticode PE, an EOF-relative archive (PyInstaller, `deno compile`, ZIP-SFX, Nuitka onefile), and a pre-packed image (UPX, VMProtect, Themida/WinLicense, Enigma, MPRESS) are kept byte-exact and reported through `protectionSkipped` — never as protected. Repacking an `.asar` inside a macOS `.app` whose `Info.plist` pins `ElectronAsarIntegrity` emits a `protectionWarnings` entry naming the stale header hash and the required `codesign` re-sign step, and leaves that `Info.plist` byte-exact.
 
 ## Evidence and limits
 
@@ -317,16 +319,16 @@ npx bla-agents benchmark
 | **WASM crypto kernel (`.wasm`)** | 81 → 6 | 2 → 38 | 4,800 → 1,831,000 | **381.5×** | ✅ Pass |
 | **Native ELF64 (Rust/Go/Fuse/Dart)** | 81 → 2 | 8 → 56 | 35,222 → 3,718,600 | **105.6×** | ✅ Pass |
 | **SQLite entitlement DB (`.sqlite`)** | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ Pass |
-| **Edge AI Safetensors (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ Pass |
+| **Edge AI Safetensors (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,643 | **376.8×** | ✅ Pass |
 | **Android Dalvik bytecode (`.dex`)** | 81 → 7 | 10 → 144 | 8,900 → 13,443,663 | **1,510.5×** | ✅ Pass |
 | **Apple binary plist (`.plist`)** | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ Pass |
 | **.NET managed assembly (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,650 | **226.4×** | ✅ Pass |
 | **Erlang BEAM module (`.beam`)** | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ Pass |
 | **EVM Solidity metadata (`.bin`)** | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ Pass |
 | **libpcap network capture (`.pcap`)** | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ Pass |
-| **NVIDIA PTX compute kernel (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ Pass |
+| **NVIDIA PTX compute kernel (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,880 | **4,813.9×** | ✅ Pass |
 | **JavaScript entitlement string table (`.js`)** | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ Pass |
-| **GGUF model metadata (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ Pass |
+| **GGUF model metadata (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,009 | **344.4×** | ✅ Pass |
 
 ### Engineering overhead (measured)
 
@@ -408,6 +410,7 @@ No. BLA is strictly a **Blue Team defensive tool** that hardens **your own** bui
 - [Installation and agent setup](docs/installation.md)
 - [CLI and 31-Tool MCP Catalog](docs/cli-and-mcp.md)
 - [One-click agent defense](docs/one-click-agent-defense.md)
+- [Packed, protected, and signed native binaries](docs/packed-and-protected-binaries.md)
 - [Weave-decoy and source surgery](docs/weave-decoy-mcp.md)
 - [Empirical REA validation report](docs/redteam/empirical-rea-validation.md)
 - [Counter-REA budget matrix](.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)

@@ -426,6 +426,82 @@ export interface VerificationReport {
   readonly coverageContract?: DefenseCoverageContract;
 }
 
+/**
+ * Raw outcome of spawning the user's post-apply smoke command with
+ * `shell: false` in the project root.
+ */
+export interface SmokeCommandResult {
+  /** Parsed argv that was spawned (`argv[0]` is the executable). */
+  readonly argv: readonly string[];
+  /** Effective timeout in milliseconds. */
+  readonly timeoutMs: number;
+  /** Wall-clock duration of the child process in milliseconds. */
+  readonly durationMs: number;
+  /**
+   * Exit code when the child exited normally; `null` when it was killed
+   * (timeout / abort) or could not be spawned.
+   */
+  readonly exitCode: number | null;
+  /** Signal that terminated the child, when applicable. */
+  readonly signal?: string;
+  /** True when the command exceeded `timeoutMs` and its process tree was killed. */
+  readonly timedOut: boolean;
+  /** True when an `AbortSignal` cancelled the smoke command. */
+  readonly aborted?: boolean;
+  /** Spawn or cancellation error message. */
+  readonly error?: string;
+  /** Bounded, terminal-sanitized tail of combined stdout + stderr. */
+  readonly outputTail?: string;
+  /** True when combined stdout + stderr exceeded the capture tail budget. */
+  readonly outputTruncated?: boolean;
+}
+
+/**
+ * Outcome of the opt-in post-apply smoke-test gate (`bla harden --apply --smoke-cmd`).
+ * A passing smoke command is a user-chosen probe, never a proof of equivalence:
+ * it never sets `functionalIntegrityVerified: true`.
+ */
+export interface HardenSmokeReport {
+  /** Always true when the smoke gate ran. */
+  readonly ran: true;
+  /** Parsed argv spawned with `shell: false` in the project root. */
+  readonly argv: readonly string[];
+  /** Effective timeout in milliseconds. */
+  readonly timeoutMs: number;
+  /** Wall-clock duration of the smoke command in milliseconds. */
+  readonly durationMs: number;
+  /** Child exit code (`0` on pass), or `null` when killed or not spawned. */
+  readonly exitCode: number | null;
+  /** Signal that terminated the child, when applicable. */
+  readonly signal?: string;
+  /** True when the child exceeded `timeoutMs` and its process tree was killed. */
+  readonly timedOut: boolean;
+  /** True when a non-zero exit, timeout, abort, or spawn error triggered rollback. */
+  readonly rolledBack: boolean;
+  /**
+   * Present when `rolledBack` is true: true only when `restoreAppliedOriginals`
+   * restored every original (and removed every apply-created file) without
+   * error or skipped-modified files.
+   */
+  readonly rollbackVerified?: boolean;
+  /** Underlying restore outcome when `rolledBack` is true. */
+  readonly rollback?: {
+    readonly status: "applied" | "planned" | "refused" | "failed" | "restored" | "nothing-to-restore";
+    readonly reason?: string;
+    readonly restored?: readonly string[];
+    readonly removed?: readonly string[];
+    readonly skippedModified?: readonly string[];
+    readonly backupsKept?: boolean;
+    readonly backupDirectory?: string;
+  };
+  /** Spawn or cancellation error message, when applicable. */
+  readonly error?: string;
+  /** Bounded, terminal-sanitized tail of combined stdout + stderr. */
+  readonly outputTail?: string;
+  /** True when combined stdout + stderr exceeded the capture tail budget. */
+  readonly outputTruncated?: boolean;
+}
+
 export interface ShowcaseCaseResult {
   readonly id: string;
   readonly title: string;

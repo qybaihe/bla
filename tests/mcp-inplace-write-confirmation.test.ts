@@ -225,7 +225,11 @@ describe("MCP in-place writes require confirm_overwrite", () => {
       confirm_overwrite: true,
     });
 
-    expect(ok.isError).toBe(false);
+    // The Authenticode-signed PE is written byte-exact with a decoy sidecar,
+    // so the receipt covers both writes while `isError: true` reports that no
+    // in-binary shield was applied (`protectionSkipped`).
+    expect(ok.isError).toBe(true);
+    expect(ok.structuredContent.protectionSkipped).toMatch(/Authenticode/i);
     expect(readFileSync(snapshot, "utf8")).not.toBe("SENTINEL");
     expect(ok.structuredContent.writeReceipt).toEqual({
       status: "written",

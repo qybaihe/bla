@@ -9,7 +9,7 @@ import type { BenchmarkReport, ShowcaseCaseResult } from "../core/types.js";
 import { getDatabaseSyncClass, isNodeSqliteAvailable } from "../core/sqlite-runtime.js";
 import { packAsarBuffer, unpackAsarBuffer } from "../shields/formats/asar.js";
 import { buildSampleSqliteDatabase } from "../shields/formats/sqlite.js";
-import { buildSafetensorsBuffer, validateSafetensorsBuffer } from "../shields/formats/model.js";
+import { buildSafetensorsBuffer, inspectModelBuffer, validateSafetensorsBuffer } from "../shields/formats/model.js";
 import { buildMappedGoFlutterElfFixture } from "../shields/formats/go-flutter-exhaustion.js";
 import { inspectAndroidDex } from "../shields/formats/mobile-game.js";
 import { inspectErlangBeam } from "../shields/formats/erlang-beam.js";
@@ -833,12 +833,17 @@ export async function runShowcaseBenchmark(
       const protectedGguf = readFileSync(outGgufPath);
       const layout = parseGgufLayout(protectedGguf);
       const description = layout ? readGgufStringKv(protectedGguf, layout, "general.description") : null;
+      const ggufInfo = inspectModelBuffer(protectedGguf);
+      const afterAudit = auditTarget(outGgufPath);
       const functionalOk =
         layout !== null &&
         layout.tensorCount === 0n &&
         layout.kvCount > 0n &&
         typeof description === "string" &&
-        description.startsWith("[BLA-MODEL-SHIELD]");
+        description.length > 0 &&
+        ggufInfo.validModel &&
+        ggufInfo.blaProtected &&
+        afterAudit.protectionStatus === "BLA_PROTECTED";
       cases.push(buildCaseResult("gguf-model", "GGUF Model Metadata (.gguf)", "REA inspect_model_artifact (GGUF)", res, functionalOk));
     }
 

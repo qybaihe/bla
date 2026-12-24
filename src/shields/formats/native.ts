@@ -2379,6 +2379,603 @@ export function detectNativeEofAppendHazardInFile(filePath: string): NativeEofAp
 }
 
 /**
+ * Pre-packed / virtualized native inputs BLA must not mutate (Issue #169 class).
+ * Adding a mapped `.enclave` section or an EOF trailer to an image whose own
+ * unpacker validates its layout or reads an appended payload risks breaking the
+ * program at startup, and any added decoy section sits outside the protected
+ * region anyway. Detection is structural and precision-first: every rule below
+ * comes from the public PE/ELF/Mach-O container specs and the published header
+ * layouts of the packers themselves, never from a bare substring scan.
+ */
+export type NativePackerSignature =
+  | "none"
+  | "upx"
+  | "vmprotect"
+  | "themida-winlicense"
+  | "enigma"
+  | "mpress"
+  | "nuitka-onefile";
+
+/** Exact section / segment names emitted by well-known packers (NUL-trimmed). */
+const PACKER_SECTION_NAMES: ReadonlyMap<string, Exclude<NativePackerSignature, "none">> =
+  new Map([
+    ["UPX0", "upx"],
+    ["UPX1", "upx"],
+    ["UPX2", "upx"],
+    // UPX 3.92+ Mach-O segment `UPX_DATA` and its section `upx_data`.
+    ["UPX_DATA", "upx"],
+    ["upx_data", "upx"],
+    [".vmp0", "vmprotect"],
+    [".vmp1", "vmprotect"],
+    [".vmp2", "vmprotect"],
+    [".themida", "themida-winlicense"],
+    [".winlice", "themida-winlicense"],
+    [".enigma1", "enigma"],
+    [".enigma2", "enigma"],
+    [".mpress1", "mpress"],
+    [".mpress2", "mpress"],
+  ]);
+
+function matchPackerSectionName(rawName: string): NativePackerSignature {
+  const nul = rawName.indexOf("\0");
+  const name = nul >= 0 ? rawName.slice(0, nul) : rawName;
+  if (name.length === 0) return "none";
+  const exact = PACKER_SECTION_NAMES.get(name);
+  if (exact !== undefined) return exact;
+  if (/^\.vmp\d$/.test(name)) return "vmprotect";
+  return "none";
+}
+
+// UPX PackHeader constants (public UPX format: `UPX_MAGIC_LE32` followed by
+// version, format, method, level, length fields, and — since version 10 — a
+// trailing mod-251 checksum over bytes [4, size - 1)).
+const UPX_MAGIC_LE32 = 0x21585055; // "UPX!"
+const UPX_VALID_FORMATS: ReadonlySet<number> = new Set([
+  1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+  25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39, 40, 42, 43, 44, 45, 46,
+  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142,
+]);
+const UPX_VALID_METHODS: ReadonlySet<number> = new Set([
+  2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15, 16, 17, 18,
+]);
+
+function upxPackHeaderSize(version: number, format: number): number {
+  if (version <= 3) return 24;
+  if (version <= 9) {
+    if (format === 1 || format === 2) return 20;
+    if (format === 3 || format === 7) return 25;
+    return 28;
+  }
+  if (format === 1 || format === 2) return 22;
+  if (format === 3 || format === 7) return 27;
+  return 32;
+}
+
+/**
+ * Validates a candidate UPX PackHeader at `offset`. Requiring a known format,
+ * a known compression method, plausible uncompressed/compressed lengths, and
+ * the mod-251 header checksum makes an accidental match on ordinary code or
+ * data effectively impossible (unlike a bare 4-byte `UPX!` substring search,
+ * which has ~2% odds of a chance hit inside a 100 MiB binary).
+ */
+function isUpxPackHeaderAt(buf: Buffer, offset: number): boolean {
+  if (offset < 0 || offset + 20 > buf.length) return false;
+  if (buf.readUInt32LE(offset) !== UPX_MAGIC_LE32) return false;
+  const version = buf[offset + 4]!;
+  const format = buf[offset + 5]!;
+  const method = buf[offset + 6]!;
+  const level = buf[offset + 7]!;
+  // Version >= 10 carries the header checksum; modern UPX (3.x–5.x) writes 12–14.
+  if (version < 10 || version > 40) return false;
+  if (!UPX_VALID_FORMATS.has(format)) return false;
+  if (!UPX_VALID_METHODS.has(method)) return false;
+  if ((level & 0x0f) > 10) return false;
+  const size = upxPackHeaderSize(version, format);
+  if (offset + size > buf.length) return false;
+  let sum = 0;
+  for (let i = 4; i < size - 1; i++) sum += buf[offset + i]!;
+  if (buf[offset + size - 1] !== sum % 251) return false;
+  if (format < 128) {
+    if (format === 1 || format === 2) {
+      return buf.readUInt16LE(offset + 16) >= 2 && buf.readUInt16LE(offset + 18) >= 2;
+    }
+    if (format === 3 || format === 7) {
+      const uLen = buf.readUIntLE(offset + 16, 3);
+      const cLen = buf.readUIntLE(offset + 19, 3);
+      return uLen >= 2 && cLen >= 2;
+    }
+    return (
+      buf.readUInt32LE(offset + 16) >= 2 &&
+      buf.readUInt32LE(offset + 20) >= 2 &&
+      buf.readUInt32LE(offset + 24) >= 1
+    );
+  }
+  return (
+    buf.readUInt32BE(offset + 8) >= 2 &&
+    buf.readUInt32BE(offset + 12) >= 2 &&
+    buf.readUInt32BE(offset + 24) >= 1
+  );
+}
+
+const UPX_SCAN_WINDOW_BYTES = 65_536;
+
+function windowHasUpxPackHeader(window: Buffer): boolean {
+  let from = 0;
+  while (from + 20 <= window.length) {
+    const idx = window.indexOf(UPX_MAGIC_BUFFER, from);
+    if (idx < 0) return false;
+    if (isUpxPackHeaderAt(window, idx)) return true;
+    from = idx + 4;
+  }
+  return false;
+}
+
+const UPX_MAGIC_BUFFER = Buffer.from([0x55, 0x50, 0x58, 0x21]); // "UPX!"
+
+/** Validates UPX's 12-byte `l_info` loader trailer (`l_checksum, l_magic, l_lsize, l_version, l_format`). */
+function isUpxLoaderInfo(buf: Buffer): boolean {
+  if (buf.length < 12) return false;
+  if (buf.readUInt32LE(4) !== UPX_MAGIC_LE32) return false;
+  const lsize = buf.readUInt16LE(8);
+  const version = buf[10]!;
+  const format = buf[11]!;
+  return lsize >= 16 && version >= 1 && version <= 40 && UPX_VALID_FORMATS.has(format);
+}
+
+type BoundedReader = (offset: number, length: number) => Buffer;
+
+function readU16(buf: Buffer, off: number, littleEndian: boolean): number {
+  return littleEndian ? buf.readUInt16LE(off) : buf.readUInt16BE(off);
+}
+
+function readU32(buf: Buffer, off: number, littleEndian: boolean): number {
+  return littleEndian ? buf.readUInt32LE(off) : buf.readUInt32BE(off);
+}
+
+function readU64(buf: Buffer, off: number, littleEndian: boolean): bigint {
+  return littleEndian ? buf.readBigUInt64LE(off) : buf.readBigUInt64BE(off);
+}
+
+function toSafeNumber(value: bigint, max: number): number | undefined {
+  if (value < 0n || value > BigInt(max)) return undefined;
+  return Number(value);
+}
+
+function detectElfPacker(readAt: BoundedReader, size: number, head: Buffer): NativePackerSignature {
+  if (head.length < 52) return "none";
+  const eiClass = head[4];
+  const eiData = head[5];
+  if ((eiClass !== 1 && eiClass !== 2) || (eiData !== 1 && eiData !== 2)) return "none";
+  const is64 = eiClass === 2;
+  const le = eiData === 1;
+  const headerSize = is64 ? 64 : 52;
+  if (head.length < headerSize) return "none";
+
+  const phoff = is64
+    ? toSafeNumber(readU64(head, 32, le), size)
+    : readU32(head, 28, le);
+  const shoff = is64
+    ? toSafeNumber(readU64(head, 40, le), size)
+    : readU32(head, 32, le);
+  const phentsize = readU16(head, is64 ? 54 : 42, le);
+  const phnum = readU16(head, is64 ? 56 : 44, le);
+  const shentsize = readU16(head, is64 ? 58 : 46, le);
+  const shnum = readU16(head, is64 ? 60 : 48, le);
+  const shstrndx = readU16(head, is64 ? 62 : 50, le);
+
+  // 1. Section names from `.shstrtab` (bounded: at most 4096 headers, 1 MiB string table).
+  if (
+    shoff !== undefined &&
+    shoff > 0 &&
+    shnum >= 2 &&
+    shnum <= 4096 &&
+    shstrndx > 0 &&
+    shstrndx < shnum &&
+    shentsize >= (is64 ? 64 : 40) &&
+    shoff + shnum * shentsize <= size
+  ) {
+    const shTable = readAt(shoff, shnum * shentsize);
+    if (shTable.length === shnum * shentsize) {
+      const strHdrOff = shstrndx * shentsize;
+      const strType = readU32(shTable, strHdrOff + 4, le);
+      const strOffset = is64
+        ? toSafeNumber(readU64(shTable, strHdrOff + 24, le), size)
+        : readU32(shTable, strHdrOff + 16, le);
+      const strSize = is64
+        ? toSafeNumber(readU64(shTable, strHdrOff + 32, le), 1024 * 1024)
+        : readU32(shTable, strHdrOff + 20, le);
+      if (
+        strType === 3 && // SHT_STRTAB
+        strOffset !== undefined &&
+        strSize !== undefined &&
+        strSize > 0 &&
+        strOffset + strSize <= size
+      ) {
+        const strtab = readAt(strOffset, strSize);
+        for (let i = 1; i < shnum; i++) {
+          const nameOff = readU32(shTable, i * shentsize, le);
+          if (nameOff >= strtab.length) continue;
+          let end = nameOff;
+          while (end < strtab.length && strtab[end] !== 0) end++;
+          const packer = matchPackerSectionName(strtab.subarray(nameOff, end).toString("latin1"));
+          if (packer !== "none") return packer;
+        }
+      }
+    }
+  }
+
+  // 2. UPX `l_info` sits immediately after the program-header table (works on
+  //    UPX-packed ELFs whose section header table was stripped).
+  const minPhEnt = is64 ? 56 : 32;
+  if (
+    phoff !== undefined &&
+    phoff > 0 &&
+    phnum >= 1 &&
+    phnum <= 128 &&
+    phentsize >= minPhEnt &&
+    phoff + phnum * phentsize + 12 <= size
+  ) {
+    if (isUpxLoaderInfo(readAt(phoff + phnum * phentsize, 12))) {
+      return "upx";
+    }
+  }
+  return "none";
+}
+
+function machoSlicePacker(
+  readAt: BoundedReader,
+  sliceOff: number,
+  sliceLen: number,
+): NativePackerSignature {
+  if (sliceOff < 0 || sliceLen < 28) return "none";
+  const header = readAt(sliceOff, 32);
+  if (header.length < 28) return "none";
+  const magicBE = header.readUInt32BE(0);
+  const is64LE = magicBE === 0xcffaedfe;
+  const is64BE = magicBE === 0xfeedfacf;
+  const is32LE = magicBE === 0xcefaedfe;
+  const is32BE = magicBE === 0xfeedface;
+  if (!is64LE && !is64BE && !is32LE && !is32BE) return "none";
+  const is64 = is64LE || is64BE;
+  const le = is64LE || is32LE;
+  const headerSize = is64 ? 32 : 28;
+  const ncmds = readU32(header, 16, le);
+  const sizeofcmds = readU32(header, 20, le);
+  if (ncmds === 0 || ncmds > 4096 || sizeofcmds > 4 * 1024 * 1024 || headerSize + sizeofcmds > sliceLen) {
+    return "none";
+  }
+  const cmds = readAt(sliceOff + headerSize, sizeofcmds);
+  const segCmdSize = is64 ? 72 : 56;
+  const secSize = is64 ? 80 : 68;
+  const nsectsOff = is64 ? 64 : 48;
+  for (let i = 0, cur = 0; i < ncmds && cur + 8 <= cmds.length; i++) {
+    const cmd = readU32(cmds, cur, le);
+    const cmdsize = readU32(cmds, cur + 4, le);
+    if (cmdsize < 8 || cur + cmdsize > cmds.length) break;
+    // LC_SEGMENT (0x1) / LC_SEGMENT_64 (0x19): segment name + each section's name.
+    if ((cmd === 0x1 && !is64) || (cmd === 0x19 && is64)) {
+      if (cmdsize >= segCmdSize) {
+        const segName = cmds.subarray(cur + 8, cur + 24).toString("latin1");
+        const segPacker = matchPackerSectionName(segName);
+        if (segPacker !== "none") return segPacker;
+        const nsects = readU32(cmds, cur + nsectsOff, le);
+        if (nsects <= 4096 && segCmdSize + nsects * secSize <= cmdsize) {
+          for (let s = 0; s < nsects; s++) {
+            const secOff = cur + segCmdSize + s * secSize;
+            const sectName = cmds.subarray(secOff, secOff + 16).toString("latin1");
+            const secPacker = matchPackerSectionName(sectName);
+            if (secPacker !== "none") return secPacker;
+          }
+        }
+      }
+    }
+    cur += cmdsize;
+  }
+  return "none";
+}
+
+function detectMachOPacker(readAt: BoundedReader, size: number, head: Buffer): NativePackerSignature {
+  const magicBE = head.readUInt32BE(0);
+  if (
+    magicBE === 0xcffaedfe ||
+    magicBE === 0xfeedfacf ||
+    magicBE === 0xcefaedfe ||
+    magicBE === 0xfeedface
+  ) {
+    return machoSlicePacker(readAt, 0, size);
+  }
+  // Universal (fat) binary: FAT_MAGIC 0xcafebabe / FAT_CIGAM 0xbebafeca (32-bit
+  // fat_arch) and FAT_MAGIC_64 0xcafebabf / FAT_CIGAM_64 0xbfbafeca (64-bit).
+  if (
+    (magicBE === 0xcafebabe || magicBE === 0xbebafeca ||
+      magicBE === 0xcafebabf || magicBE === 0xbfbafeca) &&
+    head.length >= 8
+  ) {
+    const le = magicBE === 0xbebafeca || magicBE === 0xbfbafeca;
+    const is64 = magicBE === 0xcafebabf || magicBE === 0xbfbafeca;
+    const archSize = is64 ? 32 : 20;
+    const nfat = readU32(head, 4, le);
+    if (nfat >= 1 && nfat <= 30 && 8 + nfat * archSize <= size) {
+      const table = readAt(0, 8 + nfat * archSize);
+      for (let i = 0; i < nfat; i++) {
+        const entryOff = 8 + i * archSize;
+        const sliceOff = is64
+          ? toSafeNumber(readU64(table, entryOff + 8, le), size)
+          : readU32(table, entryOff + 8, le);
+        const sliceSize = is64
+          ? toSafeNumber(readU64(table, entryOff + 16, le), size)
+          : readU32(table, entryOff + 12, le);
+        if (sliceOff === undefined || sliceSize === undefined || sliceOff + sliceSize > size) continue;
+        const packer = machoSlicePacker(readAt, sliceOff, sliceSize);
+        if (packer !== "none") return packer;
+      }
+    }
+  }
+  return "none";
+}
+
+interface PePackerProbe {
+  readonly packer: NativePackerSignature;
+  /** File offset of the Authenticode WIN_CERTIFICATE table, when present and in bounds. */
+  readonly certificateOffset?: number;
+}
+
+function probePeForPacker(readAt: BoundedReader, size: number, head: Buffer): PePackerProbe {
+  if (head.length < 0x40 || head[0] !== 0x4d || head[1] !== 0x5a) return { packer: "none" };
+  const lfanew = head.readUInt32LE(0x3c);
+  if (lfanew < 0x40 || lfanew + 24 > size) return { packer: "none" };
+  const coff = readAt(lfanew, 24);
+  if (coff.length < 24 || coff.readUInt32LE(0) !== 0x00004550) return { packer: "none" };
+  const numSections = coff.readUInt16LE(6);
+  const sizeOfOptionalHeader = coff.readUInt16LE(20);
+  const optOff = lfanew + 24;
+  const secTableOff = optOff + sizeOfOptionalHeader;
+
+  let packer: NativePackerSignature = "none";
+  if (numSections >= 1 && numSections <= 96 && secTableOff + numSections * 40 <= size) {
+    const table = readAt(secTableOff, numSections * 40);
+    for (let i = 0; i < numSections && i * 40 + 8 <= table.length; i++) {
+      const hit = matchPackerSectionName(table.subarray(i * 40, i * 40 + 8).toString("latin1"));
+      if (hit !== "none") {
+        packer = hit;
+        break;
+      }
+    }
+  }
+
+  let certificateOffset: number | undefined;
+  if (sizeOfOptionalHeader >= 2 && optOff + 2 <= size) {
+    const optHead = readAt(optOff, Math.min(sizeOfOptionalHeader, 176));
+    const optMagic = optHead.length >= 2 ? optHead.readUInt16LE(0) : 0;
+    const rvaCountOff = optMagic === 0x10b ? 92 : optMagic === 0x20b ? 108 : -1;
+    const dd4Off = optMagic === 0x10b ? 128 : optMagic === 0x20b ? 144 : -1;
+    if (rvaCountOff > 0 && dd4Off + 8 <= optHead.length) {
+      const numRva = optHead.readUInt32LE(rvaCountOff);
+      if (numRva >= 5) {
+        const certOffset = optHead.readUInt32LE(dd4Off);
+        const certSize = optHead.readUInt32LE(dd4Off + 4);
+        if (certOffset >= 8 && certSize > 0 && certOffset <= size) {
+          certificateOffset = certOffset;
+        }
+      }
+    }
+  }
+  return { packer, ...(certificateOffset !== undefined ? { certificateOffset } : {}) };
+}
+
+// Nuitka onefile overlay payload (`_NUITKA_ONEFILE_PAYLOAD_OVERLAY_BOOL`, used
+// on Windows for payloads near the PE image limit or when requested). Per
+// Nuitka's public bootstrap/compressor format, release builds carry NO ASCII
+// magic (`"KAYKAY!"` is a `_NUITKA_DEBUG`-only aid); the release trailer is an
+// 8-byte little-endian `payload_size` at `attached_end - 8` (where
+// `attached_end` is EOF, or the PE certificate-table offset when signed)
+// pointing back to `{ toc_size: u64, body_size: u64 }`, followed by the TOC,
+// the body, and 0–7 zero alignment bytes.
+const NUITKA_DEBUG_PAYLOAD_MAGIC = Buffer.from("KAYKAY!", "ascii");
+const NUITKA_MAX_TOC_READ_BYTES = 16 * 1024 * 1024;
+const NUITKA_ENTRY_FLAG_EXECUTABLE = 1;
+const NUITKA_ENTRY_FLAG_SYMLINK = 2;
+const NUITKA_ENTRY_FLAG_LAST = 4;
+const NUITKA_ENTRY_FLAGS_MASK =
+  NUITKA_ENTRY_FLAG_EXECUTABLE | NUITKA_ENTRY_FLAG_SYMLINK | NUITKA_ENTRY_FLAG_LAST;
+
+function readNuitkaName(
+  toc: Buffer,
+  start: number,
+  utf16: boolean,
+): { readonly end: number } | undefined {
+  const unit = utf16 ? 2 : 1;
+  let cursor = start;
+  let units = 0;
+  while (cursor + unit <= toc.length && units < 4096) {
+    if (utf16) {
+      const code = toc.readUInt16LE(cursor);
+      if (code === 0) {
+        return units > 0 ? { end: cursor + 2 } : undefined;
+      }
+      if (code < 0x20 || code === 0x7f) return undefined;
+    } else {
+      const byte = toc[cursor]!;
+      if (byte === 0) {
+        return units > 0 ? { end: cursor + 1 } : undefined;
+      }
+      if (byte < 0x20 || byte === 0x7f) return undefined;
+    }
+    cursor += unit;
+    units++;
+  }
+  return undefined;
+}
+
+function parseNuitkaToc(
+  toc: Buffer,
+  entryFixedSize: 12 | 16,
+  utf16: boolean,
+): { readonly entries: number; readonly totalSize: bigint } | undefined {
+  let cursor = 0;
+  let entries = 0;
+  let totalSize = 0n;
+  while (cursor < toc.length) {
+    if (toc.length - cursor < entryFixedSize) return undefined;
+    const flags = toc.readUInt32LE(cursor);
+    if ((flags & ~NUITKA_ENTRY_FLAGS_MASK) !== 0) return undefined;
+    const size =
+      entryFixedSize === 16
+        ? toc.readBigUInt64LE(cursor + 8)
+        : toc.readBigUInt64LE(cursor + 4);
+    const name = readNuitkaName(toc, cursor + entryFixedSize, utf16);
+    if (!name) return undefined;
+    cursor = name.end;
+    if ((flags & NUITKA_ENTRY_FLAG_SYMLINK) !== 0) {
+      const link = readNuitkaName(toc, cursor, utf16);
+      if (!link) return undefined;
+      cursor = link.end;
+    } else {
+      totalSize += size;
+    }
+    entries++;
+    if ((flags & NUITKA_ENTRY_FLAG_LAST) !== 0) {
+      return cursor === toc.length ? { entries, totalSize } : undefined;
+    }
+  }
+  return undefined;
+}
+
+function hasNuitkaOnefileOverlay(readAt: BoundedReader, attachedEnd: number): boolean {
+  if (attachedEnd < 8 + 16 + 13) return false;
+  const trailer = readAt(attachedEnd - 8, 8);
+  if (trailer.length < 8) return false;
+  const payloadSize = toSafeNumber(trailer.readBigUInt64LE(0), attachedEnd - 8);
+  if (payloadSize === undefined || payloadSize < 16 + 13) return false;
+  const start = attachedEnd - 8 - payloadSize;
+
+  const head = readAt(start, 23);
+  if (head.length < 16) return false;
+  const hasDebugMagic =
+    head.length >= 23 && head.subarray(0, 7).equals(NUITKA_DEBUG_PAYLOAD_MAGIC);
+  const headerSize = hasDebugMagic ? 23 : 16;
+  if (payloadSize < headerSize + 13) return false;
+  const tocSize = toSafeNumber(
+    head.readBigUInt64LE(hasDebugMagic ? 7 : 0),
+    NUITKA_MAX_TOC_READ_BYTES,
+  );
+  const bodySize = toSafeNumber(
+    head.readBigUInt64LE(hasDebugMagic ? 15 : 8),
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (tocSize === undefined || bodySize === undefined) return false;
+  if (tocSize < 13 || tocSize > 256 * 1024 * 1024) return false;
+  const accounted = headerSize + tocSize + bodySize;
+  if (accounted > payloadSize) return false;
+  const slack = payloadSize - accounted;
+  // Windows pads the payload to an 8-byte boundary so an Authenticode
+  // certificate table that follows is double-word aligned.
+  if (slack > 7) return false;
+  if (slack > 0) {
+    const pad = readAt(start + accounted, slack);
+    if (pad.length !== slack || pad.some((b) => b !== 0)) return false;
+  }
+
+  const toc = readAt(start + headerSize, tocSize);
+  if (toc.length !== tocSize) return false;
+  for (const entryFixedSize of [16, 12] as const) {
+    for (const utf16 of [false, true]) {
+      const parsed = parseNuitkaToc(toc, entryFixedSize, utf16);
+      if (parsed && parsed.entries >= 1 && (parsed.totalSize > 0n || bodySize === 0)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function detectNativePackerFromReader(readAt: BoundedReader, size: number): NativePackerSignature {
+  if (size < 32) return "none";
+  const head = readAt(0, Math.min(size, 4096));
+  if (head.length < 16) return "none";
+
+  let certificateOffset: number | undefined;
+  if (
+    head[0] === 0x7f &&
+    head[1] === 0x45 &&
+    head[2] === 0x4c &&
+    head[3] === 0x46
+  ) {
+    const elf = detectElfPacker(readAt, size, head);
+    if (elf !== "none") return elf;
+  } else if (head[0] === 0x4d && head[1] === 0x5a) {
+    const pe = probePeForPacker(readAt, size, head);
+    if (pe.packer !== "none") return pe.packer;
+    certificateOffset = pe.certificateOffset;
+  } else {
+    const macho = detectMachOPacker(readAt, size, head);
+    if (macho !== "none") return macho;
+  }
+
+  // Checksum-validated UPX PackHeader in bounded head/tail windows.
+  if (windowHasUpxPackHeader(head)) return "upx";
+  if (size > head.length) {
+    const tailLen = Math.min(size, UPX_SCAN_WINDOW_BYTES);
+    if (windowHasUpxPackHeader(readAt(size - tailLen, tailLen))) return "upx";
+  }
+
+  // Nuitka onefile overlay trailer (self-describing TOC + payload size).
+  const attachedEnd = certificateOffset ?? size;
+  if (hasNuitkaOnefileOverlay(readAt, attachedEnd)) return "nuitka-onefile";
+
+  return "none";
+}
+
+/**
+ * Detects whether a native ELF / Mach-O / PE binary is already packed or
+ * virtualized (UPX, VMProtect, Themida/WinLicense, Enigma, MPRESS) or carries a
+ * Nuitka onefile overlay payload. Callers must preserve such inputs byte-exact
+ * and report an honest skip: the user has to harden the unpacked build output
+ * before running their packer.
+ */
+export function detectNativePacker(bytes: Buffer): NativePackerSignature {
+  const readAt: BoundedReader = (offset, length) => {
+    if (offset < 0 || length <= 0 || offset >= bytes.length) return Buffer.alloc(0);
+    return bytes.subarray(offset, Math.min(bytes.length, offset + length));
+  };
+  return detectNativePackerFromReader(readAt, bytes.length);
+}
+
+/**
+ * File-backed twin of {@link detectNativePacker} with identical results: reads
+ * only container headers, bounded string/TOC tables, and 64 KiB head/tail
+ * windows so the MCP write planner can classify a multi-hundred-MiB binary
+ * without materialising it.
+ */
+export function detectNativePackerInFile(filePath: string): NativePackerSignature {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return "none";
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size < 32) return "none";
+    const readAt: BoundedReader = (offset, length) => {
+      if (offset < 0 || length <= 0 || offset >= size) return Buffer.alloc(0);
+      const want = Math.min(length, size - offset);
+      const buf = Buffer.allocUnsafe(want);
+      let read = 0;
+      while (read < want) {
+        const n = readSync(fd, buf, read, want - read, offset + read);
+        if (n <= 0) break;
+        read += n;
+      }
+      return buf.subarray(0, read);
+    };
+    return detectNativePackerFromReader(readAt, size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Protects a Native Binary (ELF / Mach-O / PE) against REA's native & desktop analyzers
  * while strictly preserving ELF64 `PT_LOAD` (`p_offset`, `p_filesz`, `p_memsz` / BSS) and
  * section header boundaries. Real Electron fuses are only mutated when an explicit
@@ -2414,6 +3011,12 @@ export function protectNativeBinary(
   readonly bunStandaloneCarrier: BunCarrierDetection["kind"];
   readonly bunStandaloneGraphPreserved: boolean;
   readonly nativeAppendHazard: NativeEofAppendHazard;
+  /**
+   * Pre-packed / virtualized input signature observed before mutation. When not
+   * `"none"`, the binary is returned byte-exact: mutating a packed image risks
+   * breaking its unpacker and adds nothing inside the protected region.
+   */
+  readonly nativePacker: NativePackerSignature;
   readonly nativeBinaryPreserved: boolean;
 } {
   const bunCarrier = detectBunStandaloneGraph(bytes);
@@ -2438,11 +3041,13 @@ export function protectNativeBinary(
       bunStandaloneCarrier: bunCarrier.kind,
       bunStandaloneGraphPreserved: true,
       nativeAppendHazard: "none",
+      nativePacker: "none",
       nativeBinaryPreserved: true,
     };
   }
   const appendHazard = detectNativeEofAppendHazard(bytes);
-  if (appendHazard !== "none") {
+  const packer = detectNativePacker(bytes);
+  if (appendHazard !== "none" || packer !== "none") {
     return {
       buffer: Buffer.from(bytes),
       rustcHashesInjected: 0,
@@ -2460,6 +3065,7 @@ export function protectNativeBinary(
       bunStandaloneCarrier: bunCarrier.kind,
       bunStandaloneGraphPreserved: false,
       nativeAppendHazard: appendHazard,
+      nativePacker: packer,
       nativeBinaryPreserved: true,
     };
   }
@@ -2793,6 +3399,7 @@ export function protectNativeBinary(
     bunStandaloneCarrier: bunCarrier.kind,
     bunStandaloneGraphPreserved: bunCarrier.kind !== "none",
     nativeAppendHazard: "none",
+    nativePacker: "none",
     nativeBinaryPreserved: false,
   };
 }

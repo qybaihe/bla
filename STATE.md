@@ -1,6 +1,6 @@
 # BLA state of the project
 
-**Version:** 3.10.22 (`package.json` ↔ `src/identity.ts`, verified by build; see `CHANGELOG.md`)  
+**Version:** 3.12.0 (`package.json` ↔ `src/identity.ts`, verified by build; see `CHANGELOG.md`)  
 **Status:** CI matrix runs typecheck, build, tests and the benchmark on ubuntu / macos / windows with Node 24, plus ubuntu on the pinned engines floor Node 22.23.4. Windows checkouts keep `challenge/**` LF via `.gitattributes` so the CrackMe seals verify.  
 **Publishing:** tagged releases (`git tag bla-agents-<version>`) plus GitHub Releases. The release workflow can also publish the packed tarball to npm with provenance when `NPM_TOKEN`/OIDC is configured; a release cut may intentionally skip the npm step (see `CHANGELOG.md`).
 
@@ -55,8 +55,14 @@ Commodity hardware, sibling REA, Node 24.22.1 + Wabt 1.0.42 + tshark:
 | JavaScript | 761 → 116 210 B | `alias-selections`+`getter-expansion`+`primitive-bytes`+`primitive-candidates` |
 | GPU PTX | 91 → 26 424 B | still soft (`after=ok`) |
 
-`npm run verify:rea` — catalog **drift harness only** (42 checks). Not protection proof.
+`npm run verify:rea` — catalog **drift harness only** (80 checks). Not protection proof.
 `npm run redteam:rea` — **only** authoritative evidence (real in-process REA exceptions).
+
+### REA 7.x upstream watch-items (honesty note, verified 2026-12-24 against tip `dc5ba7664`)
+
+- **Declined upstream:** `morluto/rea#9317` ("[Design] Add bypass for BLA") was closed as `not_planned` (2026-11-15) and `#9484` (inspect tensor facts past opaque metadata nesting) was closed unmerged (2026-12-14). REA core does not ship a BLA bypass; static de-blinding pressure comes from third-party tools, so BLA's defense is seed-derived, non-greppable output rather than fixed markers.
+- **Shipped in REA 7.0.0–7.2.0 (catalogued as honesty-only, non-plantable):** `#14153` gives each JS member-mutation query its own budget (`alias_selections × 8` = 4,096 by default) and answers over-budget queries with a site-less whole-object escape (`partial` coverage) instead of refusing the source; `#14650` adds the session-settable `artifact.member_count` archive member budget (default 100,000); `#17010` (7.2.0) adds a generic printable-strings lister that makes any fixed `[BLA-*]` marker trivially greppable inside REA itself.
+- **Open watch-items (unmerged as of 2026-12-24):** `#9337` (deterministic primitive-candidate sampling past the candidate budget), `#9307` (reviewed retire disposition / `obligation-overgeneration` limitation), and `#10558` (`antidote` / `canonicalize_artifact`). If merged, each would narrow a specific size- or candidate-budget plant; track them and keep reporting modeled vs. metered results separately.
 
 ## Benchmark (internal estimates)
 

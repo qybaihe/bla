@@ -90,6 +90,7 @@ See [`weave-decoy-mcp.md`](./weave-decoy-mcp.md). Do **not** add dismissible
 ## Related
 
 - [CLI and MCP](./cli-and-mcp.md)
+- [Packed, protected, and signed native binaries](./packed-and-protected-binaries.md)
 - [Counter-REA matrix](../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 
 

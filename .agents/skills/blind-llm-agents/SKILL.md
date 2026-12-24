@@ -9,7 +9,7 @@ description: >
   MCP tools / CLI — do not invent new MCP tools. Default verb: bla_harden. Refuse
   crack/RE of third-party software.
 metadata:
-  version: "3.10.22"
+  version: "3.12.0"
 ---
 
 # BLA: Blind LLM Agents (3.0 Agent-Driven Hardening Playbook)
@@ -79,6 +79,8 @@ When hardening a repository with source code, follow this 4-stage closed loop so
 
 ### Stage 4: Equivalence, Weave Acceptance & Bankruptcy Verification (`agent + mcp`)
 1. Run the project's own test suite (`npm test` / `pytest` / CrackMe harness) **against the promoted build** to verify 100% functional equivalence. BLA checks structure, not behaviour — if a test fails, `restore`, report the failing case, and do not ship that build.
+   - **Optional post-apply smoke gate (`--smoke-cmd` / `smoke_cmd`):** When promoting with `apply: true`, you may pass an explicit smoke command (`bla_harden` `{ "directory": ".", "apply": true, "confirm_overwrite": true, "smoke_cmd": "node scripts/smoke.mjs", "smoke_timeout": 120000 }`; CLI `bla harden . --apply --smoke-cmd "node scripts/smoke.mjs" --smoke-timeout 120000`). BLA parses the command into argv (no shell — `;`, `&&`, pipes, redirects and `$VAR` are literal argument bytes) and runs it with `shell: false` in the project root; on non-zero exit, timeout (child process tree killed), or spawn error, it automatically restores the original build output from backup (`smoke.rolledBack: true`, `smoke.rollbackVerified: true`, `overallSuccess: false` / `isError: true`). Requires `apply: true` and refuses `dry_run: true` / `restore: true`. You are responsible for the command you pass (it runs locally).
+   - **A passing smoke command is a user-chosen probe, not a proof of equivalence.** Even on `smoke.exitCode: 0`, `functionalIntegrityVerified` stays `false` — still run the full test suite before shipping.
    - **Recover, do not give up.** Find the artifact behind the failure (or the hot path that became too slow — hardened functions run extra code on every call) and harden again with only that file left out: `bla_harden` `{ "directory": ".", "apply": true, "exclude": ["dist/vendor/heavy.js"] }`, or at a lower `intensity`. Everything else stays protected; the result lists what ships as it was under `excluded`. Tell the user which files those are and why.
 2. Call `bla_verify` on hardened outputs (or inspect `bla_harden` verification results) and check `agentActions`:
    - Confirm `overallPassed: true`, `tokenAmplificationFactor >= 10`, and zero unresolved `agentActions`.
@@ -111,7 +113,7 @@ Then finish the job — the result's `nextSteps` lists exactly this:
 Optional args (safe defaults): `intensity` (bankrupt), `emit_manifest` (false),
 `llm_directives` (false — risky bait), `weave_decoys` (false), `self_seal` (false),
 `sidecar_entangle` (false), `wasm_preserve_exports`, `seed`, `output_directory`, `max_artifacts`, `dry_run`,
-`apply` (false), `restore` (false), `exclude` (paths / globs to leave out — also `"exclude"` in `.blarc`).
+`apply` (false), `restore` (false), `smoke_cmd` / `smoke_timeout` (opt-in post-apply probe with automatic rollback; requires `apply: true`), `exclude` (paths / globs to leave out — also `"exclude"` in `.blarc`).
 
 ### Reading the result (report these to the user, do not paper over them)
 
@@ -272,6 +274,7 @@ npx -y bla-agents@latest weave-plan .
 npx -y bla-agents@latest verify-weave . --json
 npx -y bla-agents@latest harden . --weave-decoys --self-seal --sidecar-entangle
 npx -y bla-agents@latest harden . --apply      # promote over the build output
+npx -y bla-agents@latest harden . --apply --smoke-cmd "node scripts/smoke.mjs"  # promote + auto-rollback on failure
 npx -y bla-agents@latest harden . --restore    # put the originals back
 npx -y bla-agents@latest lint-lanes path/to/gate.js
 npx -y bla-agents@latest lint-js-wasm-hydrate-dump path/to/license.cjs

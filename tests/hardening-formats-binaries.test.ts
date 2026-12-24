@@ -505,14 +505,17 @@ it("avoids PTX symbol collisions with existing globals, functions, entries and p
 describe("generated concurrent anchors", () => {
   it("uses per-call volatile scratch for C and atomic RMW for Go", () => {
     const c = emitCompileTimeNativeHeader("c", options).content;
-    expect(c).toMatch(/static const uint32_t shadow_heap_slots\[32\]/);
-    expect(c).toMatch(/volatile uint32_t scratch = shadow_heap_slots\[/);
-    expect(c).not.toMatch(/shadow_heap_slots\[[^\]]+\]\s*\^=/);
+    const cSlots = /static const uint32_t ([a-z_][a-z0-9_]*)\[32\]/.exec(c)?.[1];
+    expect(cSlots).toBeTruthy();
+    expect(c).toContain(`volatile uint32_t scratch = ${cSlots}[`);
+    expect(c).not.toMatch(new RegExp(`${cSlots}\\[[^\\]]+\\]\\s*\\^=`));
 
     const go = emitCompileTimeNativeHeader("go", options).content;
+    const goSlots = /var ([A-Za-z_]\w*) = \[16\]uint32/.exec(go)?.[1];
+    expect(goSlots).toBeTruthy();
     expect(go).toContain("atomic.LoadUint32(slot)");
     expect(go).toContain("atomic.CompareAndSwapUint32(slot, previous, previous^acc)");
-    expect(go).not.toMatch(/ShadowHeapSlots\[[^\]]+\]\s*\^=/);
+    expect(go).not.toMatch(new RegExp(`${goSlots}\\[[^\\]]+\\]\\s*\\^=`));
   });
 
   it.skipIf(spawnSync("cc", ["--version"]).status !== 0)("compiles and runs the C anchor", () => {
@@ -533,6 +536,8 @@ describe("generated concurrent anchors", () => {
   it.skipIf(!goRaceAvailable)("runs concurrent Go anchor calls under the Go race detector", () => {
     withScratch((dir) => {
       const header = emitCompileTimeNativeHeader("go", options);
+      const goEntry = /^func ([A-Za-z_]\w*)0\(seed uint32, depth int\) uint32 \{/m.exec(header.content)?.[1];
+      expect(goEntry).toBeTruthy();
       writeFileSync(join(dir, header.filename), header.content);
       writeFileSync(join(dir, "main.go"), `
 package main
@@ -544,7 +549,7 @@ func main() {
         go func() {
             defer workers.Done()
             for i := 0; i < 500; i++ {
-                EnclaveTarpit0(uint32(i), 0)
+                ${goEntry}0(uint32(i), 0)
             }
         }()
     }
