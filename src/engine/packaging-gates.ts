@@ -576,7 +576,11 @@ function loadPackagingGatesTargetConfig(
   return loaded;
 }
 
-function rebasePackagingExcludePatterns(
+/**
+ * Rebases `exclude` globs anchored at the config's directory onto the directory
+ * that is actually scanned. The raw patterns are kept alongside the rebased ones.
+ */
+export function rebasePackagingExcludePatterns(
   patterns: readonly string[] | undefined,
   configDir: string,
   scanDir: string,

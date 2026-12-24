@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { parseCliArgs } from "../src/cli.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseCliArgs, runCli } from "../src/cli.js";
 import { validateBlaConfigShape } from "../src/core/config.js";
 import {
   compileExcludeMatcher,
@@ -47,6 +47,21 @@ function project(extraConfig?: Record<string, unknown>): string {
   put(dir, "dist/vendor/lib.min.js", "var a=1;\n");
   if (extraConfig) put(dir, ".blarc", JSON.stringify(extraConfig));
   return dir;
+}
+
+async function hardenCli(
+  cwd: string,
+  argv: string[],
+): Promise<{ excluded?: string[]; artifacts: { relativePath: string }[] }> {
+  const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+  const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(await runCli([...argv, "--dry-run", "--json"])).toBe(0);
+    return JSON.parse(String(logSpy.mock.calls[0]![0]));
+  } finally {
+    logSpy.mockRestore();
+    cwdSpy.mockRestore();
+  }
 }
 
 describe("exclude patterns", () => {
@@ -137,6 +152,40 @@ describe("harden with an exclude list", () => {
       /'exclude' must be an array of strings/,
     );
     expect(validateBlaConfigShape({ exclude: ["dist/vendor"] }, "test").exclude).toEqual(["dist/vendor"]);
+  });
+
+  it("keeps a project-root exclude anchored when the build directory is the target", () => {
+    const dir = project({ exclude: ["dist/vendor/heavy.cjs"] });
+    const options = {
+      directory: join(dir, "dist"),
+      intensity: "balanced" as const,
+      seed: "exclude-seed",
+      dryRun: true,
+      applyStateRoot: tempDir("bla-exclude-state-"),
+    };
+    const report = hardenProject(options);
+    expect(report.artifacts.map((a) => a.relativePath)).toEqual(["app.cjs", "util.cjs", "vendor/lib.min.js"]);
+    expect(report.excluded).toEqual(["vendor/heavy.cjs"]);
+
+    // `apply` runs its own discovery before promoting anything.
+    const applied = hardenProject({ ...options, apply: true });
+    expect(applied.apply?.applied).toEqual(["app.cjs", "util.cjs", "vendor/lib.min.js"]);
+  });
+
+  it("the CLI applies the exclude of a --config file and of a config-selected input", async () => {
+    const dir = project();
+    put(dir, "release.json", JSON.stringify({ exclude: ["dist/vendor/heavy.cjs"] }));
+    const byConfigFlag = await hardenCli(dir, ["harden", ".", "--config", "release.json"]);
+    expect(byConfigFlag.excluded).toEqual(["dist/vendor/heavy.cjs"]);
+
+    // `input` names a directory that is not one of the known build-output names.
+    const custom = tempDir("bla-exclude-");
+    put(custom, "shipped/app.cjs", UTIL);
+    put(custom, "shipped/heavy.cjs", HEAVY);
+    put(custom, "bla.config.json", JSON.stringify({ input: "./shipped", exclude: ["shipped/heavy.cjs"] }));
+    const byInput = await hardenCli(custom, ["harden"]);
+    expect(byInput.excluded).toEqual(["heavy.cjs"]);
+    expect(byInput.artifacts.map((a) => a.relativePath)).toEqual(["app.cjs"]);
   });
 
   it("the recovery loop: apply, find the file that hurts, apply again without it", () => {
