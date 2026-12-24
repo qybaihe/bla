@@ -20,6 +20,7 @@ import {
   type PythonToken,
 } from "./python-ast-weave.js";
 import { validatePythonPycRoot, weavePythonPycBuffer } from "./python-pyc-weave.js";
+import { layoutForPycMagic } from "./python-pyc-weave.js";
 import { SELF_DIGEST_PLACEHOLDER } from "../runtime/self-seal.js";
 
 export { InvalidPythonSourceError };
@@ -1184,6 +1185,19 @@ export function inspectPythonPyc(bytes: Buffer): PythonPycInspectionSummary {
 
   const magicNumber = bytes.readUInt16LE(0);
   const pep552Flags = bytes.readUInt32LE(4);
+
+  // Reject unknown CPython magic numbers — prevents .pyc spoofing where any
+  // file with bytes 0x0d 0x0a at offsets 2-3 is falsely reported valid.
+  if (layoutForPycMagic(magicNumber) === null) {
+    return {
+      validPyc: false,
+      magicNumber,
+      pep552Flags,
+      extractedStrings: [],
+      blaProtected: false,
+    };
+  }
+
   const textView = bytes.subarray(16).toString("latin1");
   const matches = textView.match(/[A-Za-z0-9_[\]:/. -]{6,}/g) ?? [];
 
