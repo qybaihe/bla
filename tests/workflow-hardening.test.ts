@@ -72,6 +72,17 @@ describe("workflow hardening", () => {
     }
   });
 
+  it("release.yml only allows workflow_dispatch from main", () => {
+    // A dispatch from another branch would run the publish job with that
+    // branch's package.json and scripts, and can create the release tag at
+    // that branch's HEAD. Tag pushes still trigger releases normally.
+    const release = read("release.yml");
+    const [build] = release.split(/^  publish:$/m);
+    expect(build).toMatch(
+      /if:\s*(?:\$\{\{\s*)?github\.event_name\s*!=\s*'workflow_dispatch'\s*\|\|\s*github\.ref\s*==\s*'refs\/heads\/main'/,
+    );
+  });
+
   it("ci.yml builds the sibling REA with the compiler that checkout installed", () => {
     // `npx tsc` resolves a compiler from a third-party checkout's node_modules or
     // from the registry, inside a privileged job. The checkout already installed
