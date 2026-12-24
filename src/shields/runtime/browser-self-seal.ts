@@ -241,11 +241,17 @@ function emitSyncSite(
 ): string[] {
   const myExp = site === 0 ? exp0Name : exp1Name;
   const peerExp = site === 0 ? exp1Name : exp0Name;
+  // Only the exact build-time placeholder pair soft-skips. Any other non-hex
+  // literal is tampering (matching the Node self-seal invariant).
   const guardHead = `~browser-seal-${site}-`;
+  const peerHead = `~browser-seal-${site === 0 ? 1 : 0}-`;
+  const placeholderExpr = (head: string): string =>
+    `${JSON.stringify(head)} + "pending-finalize" + "~".repeat(32)`;
   return [
     `function ${helperName}() {`,
     `  try {`,
-    `    if (${myExp} === ${JSON.stringify(guardHead)} + "pending-finalize" + "~".repeat(32) || !/^[0-9a-f]{64}$/.test(${myExp}) || !/^[0-9a-f]{64}$/.test(${peerExp})) return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
+    `    if (${myExp} === ${placeholderExpr(guardHead)} && ${peerExp} === ${placeholderExpr(peerHead)}) return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
+    `    if (!/^[0-9a-f]{64}$/.test(${myExp}) || !/^[0-9a-f]{64}$/.test(${peerExp})) { ${tamperFlagName} = true; return ${BROWSER_SEAL_SOFT_SKIP_WORD}; }`,
     `    var _f = [${sealedList.join(", ")}];`,
     `    var _ts = Function.prototype.toString;`,
     `    if (typeof _ts !== "function") return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
@@ -269,7 +275,8 @@ function emitAsyncModuleSite(bindingName: string, bootName: string): string[] {
     `  var selfExpected = ${JSON.stringify(SELF_DIGEST_PLACEHOLDER)};`,
     `  var _ph = "~self-digest-" + "pending-finalize" + "~".repeat(35);`,
     `  try {`,
-    `    if (selfExpected === _ph || !/^[0-9a-f]{64}$/.test(selfExpected)) return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
+    `    if (selfExpected === _ph) return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
+    `    if (!/^[0-9a-f]{64}$/.test(selfExpected)) return ${BROWSER_SEAL_TAMPER_LOW_BYTE};`,
     `    if (typeof fetch !== "function" || typeof crypto === "undefined" || !crypto || !crypto.subtle || typeof crypto.subtle.digest !== "function") return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
     `    var _r = await fetch(import.meta.url, { cache: "force-cache", credentials: "same-origin" });`,
     `    if (!_r || !_r.ok) return ${BROWSER_SEAL_SOFT_SKIP_WORD};`,
@@ -480,8 +487,10 @@ function measureSyncSites(code: string): { digests: [string, string]; sealedCoun
   for (const fn of fns) {
     if (fn.start === null || fn.end === null) continue;
     const slice = code.slice(fn.start, fn.end);
-    if (slice.includes('"~browser-seal-0-"')) helpers[0] ??= fn;
-    if (slice.includes('"~browser-seal-1-"')) helpers[1] ??= fn;
+    // Each site helper carries its own salt (`s0:` / `s1:`), while both sites
+    // mention both placeholder prefixes in their unfinalized-pair guard.
+    if (slice.includes('"s0:') && slice.includes('"~browser-seal-0-')) helpers[0] ??= fn;
+    if (slice.includes('"s1:') && slice.includes('"~browser-seal-1-')) helpers[1] ??= fn;
   }
   const [helper0, helper1] = helpers;
   if (!helper0 || !helper1) return null;

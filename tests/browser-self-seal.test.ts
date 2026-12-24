@@ -363,6 +363,22 @@ describe("browser self-seal — tamper efficacy (seed entanglement, no single th
     await assertTamperBreaks(() => runInBrowserVm(edited).completion, EXPECTED_CLASSIC)();
   });
 
+  it("sync-tostring: a non-hex expected literal trips tamper instead of soft-skipping", async () => {
+    const out = transformJavaScriptWithBlaShield(CLASSIC_SRC, {
+      intensity: "bankrupt",
+      seed: "w4b-nonhex-sync",
+      sourceType: "script",
+      browserSelfSeal: true,
+    });
+    const fin = finalizeBrowserSelfSealDigest(out.code).content;
+    const mutated = fin.replace(
+      /(var\s+expectedSeal[A-Za-z0-9_$]*\s*=\s*")[0-9a-f]{64}(";)/,
+      "$1nope$2",
+    );
+    expect(mutated).not.toBe(fin);
+    await assertTamperBreaks(() => runInBrowserVm(mutated).completion, EXPECTED_CLASSIC)();
+  });
+
   it("sync-tostring: mutually-checking sites catch stubbing one helper, and a zeroed binding corrupts strings", async () => {
     const out = transformJavaScriptWithBlaShield(CLASSIC_SRC, {
       intensity: "bankrupt",
@@ -425,6 +441,31 @@ describe("browser self-seal — tamper efficacy (seed entanglement, no single th
         importEsmWithFetch<{ summarize: (n: number) => string }>(
           dataUrl(edited),
           () => Buffer.from(edited, "utf8"),
+          (m) => m.summarize(3),
+        ),
+      expected,
+    )();
+  });
+
+  it("async-module: a non-hex expected literal trips tamper instead of soft-skipping", async () => {
+    const out = transformJavaScriptWithBlaShield(ESM_SRC, {
+      intensity: "bankrupt",
+      seed: "w4b-nonhex-async",
+      sourceType: "module",
+      browserSelfSeal: { mode: "async-module", isBrowserTarget: true },
+    });
+    const fin = finalizeSelfSealSelfDigest(out.code).content;
+    const expected = `${SECRET.length + 2}|${SECRET}:3!`;
+    const mutated = fin.replace(
+      /var selfExpected = "[0-9a-f]{64}";/,
+      'var selfExpected = "nope";',
+    );
+    expect(mutated).not.toBe(fin);
+    await assertTamperBreaks(
+      () =>
+        importEsmWithFetch<{ summarize: (n: number) => string }>(
+          dataUrl(mutated),
+          () => Buffer.from(mutated, "utf8"),
           (m) => m.summarize(3),
         ),
       expected,
