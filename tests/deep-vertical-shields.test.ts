@@ -210,10 +210,12 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     expect(protSt.triggeredJsonNestingBreaker).toBe(true);
     expect(protSt.canaryTokensEmbedded).toBeGreaterThanOrEqual(2);
     expect(protSt.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
-    expect(protSt.buffer.toString("utf8")).toContain("enclave.canary.token.0");
-    expect(protSt.buffer.toString("utf8")).toContain("enclave.diagnostic.0");
+    expect(protSt.buffer.toString("utf8")).not.toContain("enclave.canary.token.0");
+    expect(protSt.buffer.toString("utf8")).not.toContain("enclave.diagnostic.0");
+    expect(protSt.buffer.toString("utf8")).not.toContain("enclave_topology_seal");
+    expect(protSt.buffer.toString("utf8")).not.toContain("bla.shield.");
+    expect(protSt.buffer.toString("utf8")).not.toContain("[BLA-MODEL-SHIELD]");
     expect(protSt.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
-    expect(protSt.buffer.toString("utf8")).toContain("enclave_topology_seal");
 
     const afterSt = inspectModelBuffer(protSt.buffer);
     expect(afterSt.validModel).toBe(true);
@@ -231,8 +233,9 @@ describe("Deep Vertical Shields (Runtime Deception, Electron Fuses, SQLite, AI M
     expect(protGguf.triggeredMetadataNestingBreaker).toBe(false);
     expect(protGguf.canaryTokensEmbedded).toBeGreaterThanOrEqual(2);
     expect(protGguf.diagnosticsEmbedded).toBeGreaterThanOrEqual(2);
-    expect(protGguf.buffer.toString("latin1")).toContain("enclave.canary.token.0");
-    expect(protGguf.buffer.toString("latin1")).toContain("enclave.diagnostic.0");
+    expect(protGguf.buffer.toString("latin1")).not.toContain("enclave.canary.token.0");
+    expect(protGguf.buffer.toString("latin1")).not.toContain("enclave.diagnostic.0");
+    expect(protGguf.buffer.toString("latin1")).not.toContain("[BLA-MODEL-SHIELD]");
     expect(protGguf.buffer.toString("latin1")).toContain("AKIAIOSFODNN7EXAMPLE");
 
     const afterGguf = inspectModelBuffer(protGguf.buffer);
