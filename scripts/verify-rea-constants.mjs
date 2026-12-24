@@ -223,6 +223,18 @@ const NUMERIC_EXPECTATIONS = [
   // UF2 firmware container (REA #8230)
   { name: "UF2_BLOCK_BYTES", expected: 512 },
   { name: "UF2_MAX_REGIONS", expected: 65_536 },
+  // REA 7.0.0–7.2.0 (verified on tip dc5ba7664). Honesty catalog entries:
+  // member-mutation alias states and artifact.member_count are runtime- /
+  // session-settable, and the file-strings lister is an inspection surface.
+  { name: "DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES", expected: 524_288, fileHint: "analysisResourceLimits" },
+  { name: "MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES", expected: 8_388_608, fileHint: "analysisResourceLimits" },
+  // REA #14153 (7.0.0): per-query member-mutation budget = alias_selections × this multiplier.
+  { name: "QUERY_STATES_PER_ALIAS_SELECTION", expected: 8, fileHint: "javascriptSemanticMemberMutations" },
+  // REA #14650 (7.0.0): session-settable `artifact.member_count` default.
+  { name: "DEFAULT_ARTIFACT_MEMBER_COUNT", expected: 100_000, fileHint: "artifactReaderLimits" },
+  // REA #17010 (7.2.0): generic printable-strings lister (`fileStrings.ts`).
+  { name: "MAX_FILE_STRINGS", expected: 32_768, fileHint: "fileStrings" },
+  { name: "MAX_FILE_STRING_VALUE_CHARACTERS", expected: 256, fileHint: "fileStrings" },
 ];
 
 const OBJECT_PROP_EXPECTATIONS = [

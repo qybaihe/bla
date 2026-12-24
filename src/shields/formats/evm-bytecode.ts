@@ -52,11 +52,66 @@ export function buildSolidityMetadataTrailer(
   return Buffer.concat([encoded, len]);
 }
 
+/** Seed-derived Solidity/Hardhat/Foundry-idiomatic metadata key stems (no `bla_*` marker). */
+const EVM_METADATA_KEY_STEMS: readonly string[] = [
+  "build", "toolchain", "compiler", "pipeline", "artifact",
+  "release", "profile", "target", "codegen", "pass",
+];
+
+/** Real Solidity 0.8.x compiler version triples for the terminal CBOR `solc` field. */
+const EVM_SOLC_VERSION_TRIPLES: readonly (readonly [number, number, number])[] = [
+  [0x00, 0x08, 0x18], // 0.8.24
+  [0x00, 0x08, 0x1a], // 0.8.26
+  [0x00, 0x08, 0x1c], // 0.8.28
+  [0x00, 0x08, 0x1e], // 0.8.30
+];
+
+const EVM_NUMBERED_KEY_RE = /^([a-z][a-z0-9]{2,15})_([0-9a-f]{4,8})_(\d+)$/;
+const EVM_HEX16_RE = /^[0-9a-f]{16}$/;
+const EVM_MIN_NUMBERED_RECORDS = 10;
+
 export interface EvmBytecodeInspection {
   readonly byteLength: number;
   readonly hasSolidityMetadata: boolean;
   readonly metadataBytes: number;
   readonly blaProtected: boolean;
+}
+
+/**
+ * Structural composition check: a Solidity 0.8.x `solc` triple, a `<stem>_<hex>`
+ * 16-hex digest field, and >= 10 consecutively numbered `<stem>_<hex>_<i>`
+ * text records sharing that same stem+tag. A bare marker key never qualifies.
+ */
+function hasBlaMetadataComposition(fields: ReadonlyMap<string, string | Buffer | boolean>): boolean {
+  const solc = fields.get("solc");
+  if (
+    !(solc instanceof Buffer) ||
+    solc.length !== 3 ||
+    solc[0] !== 0x00 ||
+    solc[1] !== 0x08 ||
+    solc[2]! < 0x14 ||
+    solc[2]! > 0x28
+  ) {
+    return false;
+  }
+  const indicesByPrefix = new Map<string, number[]>();
+  for (const [key, value] of fields) {
+    if (typeof value !== "string") continue;
+    const match = EVM_NUMBERED_KEY_RE.exec(key);
+    if (!match) continue;
+    const prefix = `${match[1]}_${match[2]}`;
+    const list = indicesByPrefix.get(prefix);
+    if (list) list.push(Number(match[3]));
+    else indicesByPrefix.set(prefix, [Number(match[3])]);
+  }
+  for (const [prefix, indices] of indicesByPrefix) {
+    if (indices.length < EVM_MIN_NUMBERED_RECORDS) continue;
+    const digest = fields.get(prefix);
+    if (typeof digest !== "string" || !EVM_HEX16_RE.test(digest)) continue;
+    indices.sort((a, b) => a - b);
+    if (indices.every((value, i) => value === i)) return true;
+  }
+  return false;
 }
 
 /** Reads the definite-length map of text keys and scalar Solidity metadata values. */
@@ -111,22 +166,14 @@ function readTerminalMetadata(bytes: Buffer): {
     return null;
   }
   if (cursor !== end) return null;
-  const canary = fields.get("bla_evm_canary");
-  const solc = fields.get("solc");
-  let numberedBlaKeys = 0;
-  for (const key of fields.keys()) {
-    if (/^bla_\d+$/.test(key)) numberedBlaKeys++;
-  }
   // Public marker fields alone are spoofable and would let arbitrary input be
   // truncated before protection. Require the full composition BLA emits:
-  // pinned solc bytes, the canary, and the numbered deception records.
+  // a Solidity 0.8.x solc triple, a seed-derived 16-hex digest key, and >= 10
+  // consecutively numbered sibling records under that same stem+tag.
   return {
     offset,
     length,
-    hasBlaFields: fields.get("bla") === "[BLA-EVM-SHIELD]" &&
-      typeof canary === "string" && /^[0-9a-f]{16}$/.test(canary) &&
-      solc instanceof Buffer && solc.equals(Buffer.from([0x00, 0x08, 0x1e])) &&
-      numberedBlaKeys >= 10,
+    hasBlaFields: hasBlaMetadataComposition(fields),
   };
 }
 
@@ -185,17 +232,18 @@ export function protectEvmBytecodeBuffer(
   const intensity = options.intensity ?? "balanced";
   const prng = new SeededPrng(options.seed ?? "bla-evm-shield");
   const deception = buildCanaryAndDiagnosticPayloads(prng, intensity);
+  const metaPrng = prng.derive("evm.metadata.keys");
 
   const base = stripTerminalMetadata(input);
 
+  const keyPrefix = `${metaPrng.pick(EVM_METADATA_KEY_STEMS)}_${metaPrng.hex(4)}`;
+  const solcTriple = metaPrng.pick(EVM_SOLC_VERSION_TRIPLES);
   const metaEntries: [string, string | Buffer][] = [
-    ["solc", Buffer.from([0x00, 0x08, 0x1e])], // 0.8.30
-    ["bla", "[BLA-EVM-SHIELD]"],
-    ["bla_evm_canary", prng.hex(16)],
+    ["solc", Buffer.from(solcTriple)],
+    [keyPrefix, metaPrng.hex(16)],
   ];
-  for (const rec of deception.textRecords.slice(0, 12)) {
-    const key = `bla_${metaEntries.length}`;
-    metaEntries.push([key, rec.slice(0, 200)]);
+  for (const [i, rec] of deception.textRecords.slice(0, 12).entries()) {
+    metaEntries.push([`${keyPrefix}_${i}`, rec.slice(0, 200)]);
   }
 
   const metadata = buildSolidityMetadataTrailer(metaEntries);

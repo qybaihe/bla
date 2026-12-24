@@ -196,10 +196,13 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     expect(res.chunksInjected).toBeGreaterThan(0);
     expect(res.atomsInjected).toBeGreaterThan(0);
     expect(res.canaryTokensEmbedded).toBeGreaterThan(0);
-    expect(res.buffer.toString("utf8")).toContain("[BLA-BEAM-SHIELD]");
+    expect(res.buffer.toString("utf8")).not.toContain("[BLA-BEAM-SHIELD]");
+    expect(res.buffer.toString("utf8")).not.toContain("bla_tarpit_atom_");
+    expect(res.buffer.toString("utf8")).not.toContain("bla_beam_canary");
 
     const after = inspectErlangBeam(res.buffer);
     expect(after.validMagic).toBe(true);
+    expect(after.blaProtected).toBe(true);
     expect(after.chunkCount).toBeGreaterThan(
       REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_CHUNKS,
     );
@@ -225,7 +228,8 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     const after = inspectEvmBytecode(res.buffer);
     expect(after.hasSolidityMetadata).toBe(true);
     expect(after.blaProtected).toBe(true);
-    expect(res.buffer.toString("utf8")).toContain("[BLA-EVM-SHIELD]");
+    expect(res.buffer.toString("utf8")).not.toContain("[BLA-EVM-SHIELD]");
+    expect(res.buffer.toString("utf8")).not.toContain("bla_evm_canary");
     // Original runtime prefix preserved
     expect(res.buffer.subarray(0, runtime.length).equals(runtime)).toBe(true);
     // Metadata length suffix consistent
@@ -257,7 +261,7 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     expect(after.packetCount).toBe(res.packetsInjected);
     expect(after.blaProtected).toBe(true);
     expect(res.buffer.includes(Buffer.from("[BLA-PCAP-SHIELD]", "utf8"))).toBe(
-      true,
+      false,
     );
 
     const tmp = path.join(os.tmpdir(), `bla-pcap-${Date.now()}.pcap`);
@@ -270,11 +274,10 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     const src = `.version 7.5\n.target sm_70\n.address_size 64\n\n.visible .entry real_kernel(.param .u64 a)\n{\n  ret;\n}\n`;
     const res = protectGpuPtxText(src, { intensity: "balanced", seed: "ptx-test" });
     expect(res.entriesInjected).toBeGreaterThanOrEqual(16);
-    expect(res.text).toContain("[BLA-PTX-SHIELD]");
+    expect(res.text).not.toContain("[BLA-PTX-SHIELD]");
+    expect(res.text).not.toContain("bla_tarpit_kernel_");
     expect(res.text).toContain("real_kernel"); // original preserved
-    expect(res.text.indexOf("real_kernel")).toBeLessThan(
-      res.text.indexOf("[BLA-PTX-SHIELD]"),
-    );
+    expect(res.text.startsWith(src)).toBe(true);
     const after = inspectGpuPtx(res.text);
     expect(after.looksLikePtx).toBe(true);
     expect(after.entryCount).toBeGreaterThan(1);
@@ -421,7 +424,8 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     // Still compact: declared count is negative
     const afterChunks = res.buffer.toString("latin1");
     expect(afterChunks).toContain("compact_mod");
-    expect(afterChunks).toContain("[BLA-BEAM-SHIELD]");
+    expect(afterChunks).not.toContain("[BLA-BEAM-SHIELD]");
+    expect(after.blaProtected).toBe(true);
     // Locate AtU8 payload and assert compact sign bit preserved
     const atu8At = res.buffer.indexOf(Buffer.from("AtU8", "latin1"));
     expect(atu8At).toBeGreaterThanOrEqual(0);
@@ -478,8 +482,9 @@ describe("REA domain shields — Go / Flutter / BEAM / EVM / PCAP / PTX", () => 
     expect(after.exactFraming).toBe(true);
     expect(after.packetCount).toBe(res.packetsInjected);
     expect(after.blaProtected).toBe(true);
-    // Nested HTTP headers present
-    expect(res.buffer.includes(Buffer.from("X-BLA-Nested-0:", "utf8"))).toBe(true);
+    // Nested HTTP headers present (seed-derived stem, no fixed `X-BLA-Nested-` marker)
+    expect(res.buffer.includes(Buffer.from("X-BLA-Nested-0:", "utf8"))).toBe(false);
+    expect(/X-[A-Za-z]+-0: [0-9a-f]{48}\r\n/.test(res.buffer.toString("latin1"))).toBe(true);
   });
 
   it("each flood packet is one DNS response whose answers all point at its question", () => {

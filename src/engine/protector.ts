@@ -46,13 +46,22 @@ import { packAsarBuffer, unpackAsarBuffer, validateAsarProtectionInput, type Vir
 import { planAsarHeaderAmplification } from "../shields/exhaustion/asar-header-amplifier.js";
 import { protectWasmBinary } from "../shields/formats/wasm.js";
 import { findPythonPrologueInsertionOffset, protectPythonPycBuffer, protectPythonSource } from "../shields/formats/python.js";
-import { protectNativeBinary, validateElfLayout } from "../shields/formats/native.js";
+import {
+  protectNativeBinary,
+  validateElfLayout,
+  type NativeEofAppendHazard,
+  type NativePackerSignature,
+} from "../shields/formats/native.js";
 import { generateBunStandaloneDecoyGraph } from "../shields/formats/bun-standalone.js";
 import { protectZipOrApkBuffer, validateZipProtectionInput, UnsupportedApkProtectionError } from "../shields/formats/archive.js";
 import { protectSqliteBuffer, validateSqliteFileInput } from "../shields/formats/sqlite.js";
 import { protectGgufBuffer, protectSafetensorsBuffer } from "../shields/formats/model.js";
 import { protectAndroidDexBuffer, protectIl2cppMetadataBuffer } from "../shields/formats/mobile-game.js";
 import { protectApplePlistBuffer } from "../shields/formats/apple-plist.js";
+import {
+  electronAppInfoPlistCarriesAsarIntegrity,
+  inspectElectronAppAsarIntegrity,
+} from "../shields/formats/electron-asar-integrity.js";
 import { protectDotnetManagedBuffer } from "../shields/formats/dotnet-managed.js";
 import { protectJvmClassBuffer } from "../shields/formats/jvm-bytecode.js";
 import { protectErlangBeamBuffer } from "../shields/formats/erlang-beam.js";
@@ -1046,6 +1055,47 @@ export function resolveSelfSealSiblingPaths(options: {
   return resolveSelfSealSiblingPathsWithStatus(options).paths;
 }
 
+const NATIVE_PACKER_LABELS: Readonly<Record<Exclude<NativePackerSignature, "none">, string>> = {
+  upx: "UPX",
+  vmprotect: "VMProtect",
+  "themida-winlicense": "Themida/WinLicense",
+  enigma: "Enigma Protector",
+  mpress: "MPRESS",
+  "nuitka-onefile": "Nuitka onefile",
+};
+
+const NATIVE_APPEND_HAZARD_SKIPS: Readonly<Record<Exclude<NativeEofAppendHazard, "none">, string>> = {
+  "macho-code-signature":
+    "Mach-O carries LC_CODE_SIGNATURE; binary left byte-exact (decoy sidecar only). Harden before codesign.",
+  "pe-authenticode-signature":
+    "PE carries an Authenticode signature (certificate table); binary left byte-exact (decoy sidecar only). Harden before signing.",
+  "pyinstaller-archive":
+    "PyInstaller onefile archive (MEI cookie) detected; binary left byte-exact (decoy sidecar only). Harden the Python sources before running PyInstaller.",
+  "deno-standalone":
+    "Deno standalone binary (d3n0l4nd trailer) detected; binary left byte-exact (decoy sidecar only). Harden the JS/TS sources before `deno compile`.",
+  "zip-sfx-trailer":
+    "Self-extracting ZIP / EOF-relative archive (EOCD at EOF) detected; binary left byte-exact (decoy sidecar only). Harden the payload before building the archive.",
+};
+
+function describeNativePreservationSkip(
+  packer: NativePackerSignature,
+  appendHazard: NativeEofAppendHazard,
+): string {
+  // A packed image must be unpacked first even if it is also signed, so the
+  // packer reason takes precedence over the signature/EOF-archive reason.
+  if (packer !== "none") {
+    const label = NATIVE_PACKER_LABELS[packer];
+    if (packer === "nuitka-onefile") {
+      return `input appears to be a ${label} binary (appended payload trailer); left byte-exact (decoy sidecar only) — harden the Python sources before building the onefile binary`;
+    }
+    return `input appears pre-packed with ${label}; left byte-exact (decoy sidecar only) — harden the unpacked build output before packing`;
+  }
+  if (appendHazard !== "none") {
+    return NATIVE_APPEND_HAZARD_SKIPS[appendHazard];
+  }
+  return "native binary left byte-exact (decoy sidecar only)";
+}
+
 /**
  * Unified Multi-Format Protection Engine (`bla protect`).
  * Protects JS/TS, Electron `.asar`, HTML Web Bundles, SourceMaps, WebAssembly `.wasm`,
@@ -1599,6 +1649,16 @@ function protectTargetInner(
     }
 
     const repacked = packAsarBuffer(protectedFiles);
+    // Repacking changes the ASAR header JSON, so a macOS `.app` bundle whose
+    // `Contents/Info.plist` pins `ElectronAsarIntegrity` now holds a stale
+    // digest: with `EnableEmbeddedAsarIntegrityValidation` on, Electron aborts
+    // at launch. Name the stale hash and the required update + re-sign step.
+    const asarIntegrity = inspectElectronAppAsarIntegrity(absInput, repacked);
+    if (asarIntegrity?.stale === true) {
+      protectionWarnings.push(
+        `${asarIntegrity.infoPlistPath} pins ElectronAsarIntegrity["${asarIntegrity.relativeAsarPath}"].hash = ${asarIntegrity.recordedHash}, which is now stale after repacking (new header SHA-256: ${asarIntegrity.actualHash}). With EnableEmbeddedAsarIntegrityValidation enabled, Electron will terminate at launch until you update that hash in Info.plist and re-sign the bundle (codesign --force --deep --sign <identity> "<App>.app"). BLA left Info.plist untouched.`,
+      );
+    }
     // ASAR members finalize their own JS self-digests above; never run the JS
     // placeholder rewriter over the packed archive buffer.
     writeRawFileAtomicSync(absOutput, repacked, undefined, {
@@ -1796,19 +1856,34 @@ function protectTargetInner(
       counteredVectors.add("electron-fuses-inspection");
       counteredVectors.add("flutter-dart-aot-snapshot");
     }
-    if (res.bunStandaloneCarrier !== "none" || res.nativeBinaryPreserved) {
-      // REA #6998 & EOF-sensitive/code-signed native carriers: leave the real
-      // binary byte-exact so OS code signatures (`codesign --strict` /
-      // Authenticode) and EOF-relative runtime archives (Bun, Deno, PyInstaller,
-      // ZIP-SFX) remain intact; plant a sidecar decoy graph full of honeypots.
+    const isBunCarrier = res.bunStandaloneCarrier !== "none";
+    const isPreservedNonBun =
+      !isBunCarrier && (res.nativeAppendHazard !== "none" || res.nativePacker !== "none");
+    if (isBunCarrier || isPreservedNonBun) {
+      // REA #6998 & EOF-sensitive/code-signed/pre-packed native carriers: leave
+      // the real binary byte-exact so OS code signatures (`codesign --strict` /
+      // Authenticode), EOF-relative runtime archives (Bun, Deno, PyInstaller,
+      // ZIP-SFX, Nuitka onefile) and packed images remain intact; plant a
+      // sidecar decoy graph full of honeypots.
       const decoy = generateBunStandaloneDecoyGraph(
         new SeededPrng(`${seed}:bun-standalone`),
         intensity,
       );
       writeProtectedOutput(`${absOutput}.bunfs-snapshot`, decoy.buffer);
-      decoyFunctionsInjected += decoy.moduleCount;
-      chaffPayloadsEmbedded += decoy.chaffPayloadsEmbedded;
-      counteredVectors.add("bun-standalone-module-graph");
+      if (isBunCarrier) {
+        decoyFunctionsInjected += decoy.moduleCount;
+        chaffPayloadsEmbedded += decoy.chaffPayloadsEmbedded;
+        counteredVectors.add("bun-standalone-module-graph");
+      } else {
+        // Honesty (AGENTS.md "Reports say what was not done"): a sibling decoy
+        // file does not protect an untouched binary. Report the skip with an
+        // actionable reason, keep decoy/chaff counters at zero, and do not
+        // claim `bun-standalone-module-graph` (that vector belongs to Bun).
+        protectionSkipped = describeNativePreservationSkip(
+          res.nativePacker,
+          res.nativeAppendHazard,
+        );
+      }
       // Opt-in sidecarEntangle: bind the byte-exact binary to its
       // `.bunfs-snapshot` (and any explicit sidecarEntanglePaths) via a sibling
       // `.bla-sidecar.v1.json` companion note — never rewrite the binary.
@@ -1984,16 +2059,26 @@ function protectTargetInner(
     }
   } else if (format === "apple-plist") {
     const rawPlist = readFileSync(absInput);
-    const res = protectApplePlistBuffer(rawPlist, { intensity, seed });
-    writeProtectedOutput(absOutput, res.buffer);
-    const plistChanged = !res.buffer.equals(rawPlist);
-    decoyFunctionsInjected = res.decoyEnclaveEntitlementsAdded;
-    chaffPayloadsEmbedded = res.decoyEnclaveEntitlementsAdded;
-    binarySectionsPatched = plistChanged ? (res.triggersBudgetAbort ? 2 : 1) : 0;
-    if (res.protectionSkipped) {
-      protectionSkipped = res.protectionSkipped;
+    if (electronAppInfoPlistCarriesAsarIntegrity(absInput)) {
+      // A macOS `.app` bundle `Info.plist` that pins `ElectronAsarIntegrity`
+      // is part of the bundle's ASAR-integrity contract and its code-signature
+      // seal: injecting decoy keys would disturb that structure and break
+      // `_CodeSignature`. Leave it byte-exact and say so.
+      writeProtectedOutput(absOutput, rawPlist);
+      protectionSkipped =
+        "Electron .app bundle Info.plist carries ElectronAsarIntegrity; left byte-exact so the ASAR-integrity table and bundle code signature stay intact";
     } else {
-      counteredVectors.add("apple-plist-budget");
+      const res = protectApplePlistBuffer(rawPlist, { intensity, seed });
+      writeProtectedOutput(absOutput, res.buffer);
+      const plistChanged = !res.buffer.equals(rawPlist);
+      decoyFunctionsInjected = res.decoyEnclaveEntitlementsAdded;
+      chaffPayloadsEmbedded = res.decoyEnclaveEntitlementsAdded;
+      binarySectionsPatched = plistChanged ? (res.triggersBudgetAbort ? 2 : 1) : 0;
+      if (res.protectionSkipped) {
+        protectionSkipped = res.protectionSkipped;
+      } else {
+        counteredVectors.add("apple-plist-budget");
+      }
     }
   } else if (format === "dotnet-managed") {
     const rawDll = readFileSync(absInput);

@@ -4,6 +4,7 @@ import { leadingAgentEstimate } from "../core/token-estimator.js";
 import type {
   AuditReport,
   BenchmarkReport,
+  HardenSmokeReport,
   ProtectionResult,
   VerificationReport,
 } from "../core/types.js";
@@ -404,6 +405,10 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
     lines.push(`  [${badge}] ${ANSI.bold}${st.stage}${ANSI.reset}: ${sanitizeTerminalText(st.headline)}`);
   }
 
+  for (const warning of rep.protection.protectionWarnings ?? []) {
+    lines.push(`  ${ANSI.yellow}⚠ ${sanitizeTerminalText(warning)}${ANSI.reset}`);
+  }
+
   lines.push(
     "",
     `${ANSI.bold}${ANSI.yellow}── Resource Exhaustion (耗尽对方算力与预算) ────────────────────────────────────${ANSI.reset}`,
@@ -431,4 +436,47 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Plain-text summary lines for the opt-in post-apply smoke gate (`--smoke-cmd`),
+ * rendered by `formatHardenProjectReport`. Every command-derived string passes
+ * through `sanitizeTerminalText` so smoke output cannot inject terminal escapes.
+ */
+export function formatSmokeGateLines(smoke: HardenSmokeReport): string[] {
+  const safe = sanitizeTerminalText;
+  const renderedCmd = smoke.argv
+    .map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg))
+    .join(" ");
+
+  if (!smoke.rolledBack && smoke.exitCode === 0 && !smoke.timedOut && smoke.error === undefined) {
+    return [
+      `Smoke: PASSED (exit 0 in ${smoke.durationMs} ms) — ${safe(renderedCmd)}`,
+      "  Note: a smoke command is a user-chosen probe, not a proof of equivalence (functionalIntegrityVerified remains false).",
+    ];
+  }
+
+  const outcome = smoke.timedOut
+    ? `TIMED OUT after ${smoke.timeoutMs} ms (child process tree killed)`
+    : smoke.error !== undefined
+      ? `ERROR (${safe(smoke.error)})`
+      : `FAILED (exit ${smoke.exitCode === null ? "null" : smoke.exitCode}${smoke.signal !== undefined ? `, signal ${safe(smoke.signal)}` : ""})`;
+
+  const restoredCount = smoke.rollback?.restored?.length ?? 0;
+  const removedCount = smoke.rollback?.removed?.length ?? 0;
+  const skippedCount = smoke.rollback?.skippedModified?.length ?? 0;
+  const rollbackLine = smoke.rolledBack
+    ? smoke.rollbackVerified === true
+      ? `  Rollback: VERIFIED — ${restoredCount} original file(s) restored${removedCount > 0 ? `, ${removedCount} apply-created file(s) removed` : ""}`
+      : `  Rollback: NOT VERIFIED — ${safe(smoke.rollback?.reason ?? (skippedCount > 0 ? `${skippedCount} file(s) changed during smoke and were left alone` : "see smoke.rollback"))}${smoke.rollback?.backupDirectory !== undefined ? ` (backups kept at ${safe(smoke.rollback.backupDirectory)})` : ""}`
+    : "  Rollback: not run";
+
+  const lines = [`Smoke: ${outcome} — ${safe(renderedCmd)}`, rollbackLine];
+  if (smoke.outputTail !== undefined && smoke.outputTail.trim().length > 0) {
+    lines.push(`  Output${smoke.outputTruncated === true ? " (tail)" : ""}:`);
+    for (const line of smoke.outputTail.split("\n").slice(-12)) {
+      lines.push(`    ${safe(line)}`);
+    }
+  }
+  return lines;
 }

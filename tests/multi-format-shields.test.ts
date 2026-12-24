@@ -49,7 +49,8 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
 
     const infoAfter = inspectWasmBinary(protectedRes.buffer);
     expect(infoAfter.validMagic).toBe(true);
-    expect(infoAfter.debugModuleName).toContain("tee_hardware_enclave_transport_stub_");
+    expect(infoAfter.debugModuleName).toMatch(/^[a-z]+_[a-z]+_[0-9a-f]{6}$/);
+    expect(infoAfter.debugModuleName).not.toContain("tee_hardware_enclave_transport_stub_");
     expect(infoAfter.customSectionNames.some((n) => n.startsWith("bla.") || n.startsWith("enclave."))).toBe(false);
     expect(protectedRes.buffer.toString("utf8")).toContain("AKIAIOSFODNN7EXAMPLE");
     expect(protectedRes.buffer.toString("utf8")).toContain("DarwinProcessOwnershipInspectionError");
@@ -205,17 +206,16 @@ describe("Multi-Format Shields (WASM, Python, Native ELF/Mach-O/PE, C/Rust/Go He
     });
 
     expect(cHeader.filename).toBe("bla_shield.h");
-    expect(cHeader.content).toContain("BLA_SHIELD_ANCHOR");
+    expect(cHeader.content).toContain("#define BLA_SHIELD_ANCHOR(x)");
     expect(cHeader.content).toContain("#if defined(_MSC_VER) && !defined(__clang__)");
-    expect(cHeader.content).toContain("#define BLA_NOINLINE __declspec(noinline)");
+    expect(cHeader.content).toMatch(/#define [A-Z][A-Z0-9_]*_NOINLINE __declspec\(noinline\)/);
     expect(cHeader.content).toContain("#pragma warning(disable: 4100 4127 4189 4505)");
     expect(cHeader.content).toContain('extern "C"');
-    expect(cHeader.content).toContain("enclave_keep_data_table");
-    expect(cHeader.content).toContain("enclave_keep_fn_table");
+    expect(cHeader.content).not.toMatch(/enclave_keep_(?:data|fn)_table|enclave_tarpit_fn|BLA_SHIELD_H|BLA_NOINLINE|BLA_USED/);
     expect(rustHeader.filename).toBe("bla_shield.rs");
-    expect(rustHeader.content).toContain("BLA_RUSTC_OVERFLOW_TABLE");
+    expect(rustHeader.content).not.toMatch(/BLA_RUSTC_OVERFLOW_TABLE|enclave_tarpit_/);
     expect(goHeader.filename).toBe("bla_shield.go");
-    expect(goHeader.content).toContain("func EnclaveTarpit0");
+    expect(goHeader.content).not.toMatch(/func EnclaveTarpit\d/);
   });
 
   it("protects supported minimal ZIP archives while preserving existing entries", () => {
