@@ -67,7 +67,7 @@ describe("workflow hardening", () => {
       const body = block.join("\n");
       if (!body.includes("secrets.")) continue;
       expect(body, `${name}: a pull_request-reachable step reads a repository secret`).toMatch(
-        /github\.event_name\s*!=\s*'pull_request'/,
+        /github\.event_name\s*!=\s*'pull_request'|github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'/,
       );
     }
   });
