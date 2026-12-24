@@ -229,12 +229,29 @@ export function lintWasmSealXorKnownPlaintextBuffer(
   const sha256Prefix = createHash("sha256").update(buffer).digest("hex").slice(0, 12);
   const sealPath = options.sealPath ?? null;
   let sealRaw = options.sealRaw ?? null;
+  let sealOversized = false;
   if (!sealRaw && sealPath && existsSync(sealPath)) {
     try {
-      sealRaw = readFileSync(sealPath, "utf8");
+      const st = statSync(sealPath);
+      if (st.isFile() && st.size <= MAX_SCAN_BYTES) {
+        sealRaw = readFileSync(sealPath, "utf8");
+      } else {
+        sealOversized = true;
+      }
     } catch {
       sealRaw = null;
     }
+  }
+  if (sealOversized) {
+    return {
+      ...emptyReport(
+        pathLabel,
+        sealPath,
+        sha256Prefix,
+        `seal.json is larger than ${MAX_SCAN_BYTES} bytes, so it was not read; the seal XOR known-plaintext lint did not run.`,
+      ),
+      truncated: true,
+    };
   }
   if (!sealRaw) {
     return emptyReport(
