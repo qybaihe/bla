@@ -10,6 +10,7 @@ import { generateRuntimeDeceptionSnippet } from "../src/shields/runtime/runtime-
 import { transformJavaScriptWithBlaShield } from "../src/shields/javascript/ast-shield.js";
 import {
   inspectNativeBinary,
+  PE_DECOY_SECTION_NAMES,
   protectNativeBinary,
 } from "../src/shields/formats/native.js";
 import { inspectAndroidDex } from "../src/shields/formats/mobile-game.js";
@@ -105,7 +106,7 @@ describe("v3.2.3 Counter-Critique Reinforcements & Issue #157 PE Hardening", () 
     }
   });
 
-  it("Critique 2 & Issue #157: hardens Windows PE32+ with mapped .enclave COFF section, x86-64 islands, MSVC RTTI, and RSDS PDB", () => {
+  it("Critique 2 & Issue #157: hardens Windows PE32+ with mapped seed-named COFF section, x86-64 islands, MSVC RTTI, and RSDS PDB", () => {
     const rawPe = buildMinimalPe64Fixture();
     const beforeInfo = inspectNativeBinary(rawPe);
     expect(beforeInfo.format).toBe("native-pe");
@@ -120,16 +121,18 @@ describe("v3.2.3 Counter-Critique Reinforcements & Issue #157 PE Hardening", () 
     const afterInfo = inspectNativeBinary(outPe);
     expect(afterInfo.blaProtected).toBe(true);
 
-    // Verify COFF NumberOfSections incremented from 2 to 3 (.text, .rdata, .enclave)
+    // Verify COFF NumberOfSections incremented from 2 to 3 (.text, .rdata, +1)
     const peOffset = outPe.readUInt32LE(0x3c);
     const numSections = outPe.readUInt16LE(peOffset + 4 + 2);
     expect(numSections).toBe(3);
 
-    // Verify the 3rd section header is `.enclave` with EXECUTE | READ | CODE (0x60000020, strict W^X)
+    // Verify the 3rd section header carries a seed-derived 8-byte COFF name from
+    // the toolchain pool (never `.enclave`) with EXECUTE | READ | CODE (0x60000020, strict W^X)
     const optHeaderSize = outPe.readUInt16LE(peOffset + 4 + 16);
     const sec2Offset = peOffset + 24 + optHeaderSize + 2 * 40;
     const sec2Name = outPe.subarray(sec2Offset, sec2Offset + 8).toString("ascii");
-    expect(sec2Name).toBe(".enclave");
+    expect(PE_DECOY_SECTION_NAMES).toContain(sec2Name);
+    expect(sec2Name).not.toBe(".enclave");
     const sec2Chars = outPe.readUInt32LE(sec2Offset + 36);
     expect(sec2Chars).toBe(0x60000020);
 
@@ -137,11 +140,15 @@ describe("v3.2.3 Counter-Critique Reinforcements & Issue #157 PE Hardening", () 
     const prologue = Buffer.from([0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5]);
     expect(outPe.includes(prologue)).toBe(true);
 
-    // Verify MSVC C++ RTTI type descriptors, CodeView RSDS PDB record, and Win32 Crypto/BCrypt symbols
+    // Verify seed-derived MSVC C++ RTTI type descriptors, CodeView RSDS PDB record, and Win32 Crypto/BCrypt symbols
     const latin1 = outPe.toString("latin1");
-    expect(latin1).toContain(".?AVEnclaveRing0Transport@sgx@security@@");
+    expect(latin1).not.toContain("EnclaveRing0");
+    const msvcRtti = latin1.match(/\.\?AV[A-Za-z_][A-Za-z0-9_]*(?:@[A-Za-z0-9_]+)*@@/g) ?? [];
+    expect(msvcRtti.length).toBeGreaterThanOrEqual(8);
     expect(latin1).toContain("RSDS");
-    expect(latin1).toMatch(/enclave_quorum_[0-9a-f]{4}\.pdb/);
+    expect(latin1).toMatch(
+      /target\\x86_64-pc-windows-msvc\\release\\[a-z0-9_]+_[0-9a-f]{4}\.pdb/,
+    );
     expect(latin1).toContain("BCryptOpenAlgorithmProvider");
     expect(latin1).toContain("NCryptOpenStorageProvider");
     expect(latin1).toContain("CryptUnprotectData");

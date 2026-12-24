@@ -11,7 +11,9 @@ import { hardenProject } from "../src/engine/harden.js";
 import { verifyTarget } from "../src/engine/verifier.js";
 import { buildGoBuildInfoExhaustionPayload } from "../src/shields/formats/go-flutter-exhaustion.js";
 import {
+  ELF_X86_DECOY_SECTION_NAMES,
   inspectNativeBinary,
+  isValidItaniumRttiSymbol,
   protectNativeBinary,
   resolveElf64SectionNames,
   validateElf64Layout,
@@ -156,8 +158,8 @@ function buildRealisticElf64SharedObject(machine: 0x3e | 0xb7 = 0x3e): Buffer {
   return buf;
 }
 
-describe("Issue #176: ELF64 .so mapped .enclave PT_LOAD hardening, marker hygiene & defenseScore honesty", () => {
-  it("injects a mapped RX PT_LOAD + .enclave section with x86-64 islands & Itanium RTTI on ELF64 .so and breaks naive head-truncation", () => {
+describe("Issue #176: ELF64 .so mapped decoy PT_LOAD hardening, marker hygiene & defenseScore honesty", () => {
+  it("injects a mapped RX PT_LOAD + seed-named section with x86-64 islands & Itanium RTTI on ELF64 .so and breaks naive head-truncation", () => {
     const rawSo = buildRealisticElf64SharedObject(0x3e);
     const beforeLayout = validateElf64Layout(rawSo);
     expect(beforeLayout.phnum).toBe(4);
@@ -183,26 +185,40 @@ describe("Issue #176: ELF64 .so mapped .enclave PT_LOAD hardening, marker hygien
     expect(ptPhdr.offset).toBe(newPtLoad.offset);
     expect(ptPhdr.vaddr).toBe(newPtLoad.vaddr);
 
-    // `.enclave` SHT_PROGBITS section lies inside the new PT_LOAD segment
+    // The appended SHT_PROGBITS section carries a seed-derived 8-byte name from
+    // the toolchain-idiomatic pool (never the retired `.enclave` literal) and
+    // lies inside the new PT_LOAD segment.
     const secNames = resolveElf64SectionNames(res.buffer, afterLayout);
-    const enclaveSec = secNames.get(".enclave");
+    const appendedSh = afterLayout.sectionHeaders[afterLayout.shnum - 1]!;
+    const enclaveSec = [...secNames.entries()].find(
+      ([, sh]) => sh.index === appendedSh.index,
+    );
     expect(enclaveSec).toBeDefined();
-    expect(enclaveSec!.type).toBe(1); // SHT_PROGBITS
-    expect(enclaveSec!.flags).toBe(6n); // SHF_ALLOC | SHF_EXECINSTR
-    expect(enclaveSec!.offset).toBeGreaterThanOrEqual(newPtLoad.offset);
-    expect(enclaveSec!.offset + enclaveSec!.size).toBeLessThanOrEqual(
+    expect(ELF_X86_DECOY_SECTION_NAMES).toContain(enclaveSec![0]);
+    expect(enclaveSec![0]).not.toBe(".enclave");
+    expect(enclaveSec![1].type).toBe(1); // SHT_PROGBITS
+    expect(enclaveSec![1].flags).toBe(6n); // SHF_ALLOC | SHF_EXECINSTR
+    expect(enclaveSec![1].offset).toBeGreaterThanOrEqual(newPtLoad.offset);
+    expect(enclaveSec![1].offset + enclaveSec![1].size).toBeLessThanOrEqual(
       newPtLoad.offset + newPtLoad.filesz,
     );
 
-    // Mapped `.enclave` bytes contain x86-64 CET prologue (`endbr64; push rbp; mov rbp, rsp`) and Itanium C++ RTTI
+    // Mapped section bytes contain x86-64 CET prologue (`endbr64; push rbp; mov rbp, rsp`)
+    // and seed-derived, length-consistent Itanium C++ RTTI (no fixed `EnclaveRing0` stem).
     const mappedSlice = res.buffer.subarray(
-      enclaveSec!.offset,
-      enclaveSec!.offset + enclaveSec!.size,
+      enclaveSec![1].offset,
+      enclaveSec![1].offset + enclaveSec![1].size,
     );
     expect(
       mappedSlice.includes(Buffer.from([0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5])),
     ).toBe(true);
-    expect(mappedSlice.toString("latin1")).toContain("_ZTS31EnclaveRing0AttestationVerifier");
+    const mappedLatin1 = mappedSlice.toString("latin1");
+    expect(mappedLatin1).not.toContain("EnclaveRing0");
+    const rttiSymbols = mappedLatin1.match(/_ZTS\d+[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
+    expect(rttiSymbols.length).toBeGreaterThanOrEqual(8);
+    for (const sym of rttiSymbols) {
+      expect(isValidItaniumRttiSymbol(sym), sym).toBe(true);
+    }
 
     // Naive `head -c <origLen> hardened.so` truncates the relocated e_phoff / e_shoff and fails ELF layout validation
     const truncated = res.buffer.subarray(0, rawSo.length);

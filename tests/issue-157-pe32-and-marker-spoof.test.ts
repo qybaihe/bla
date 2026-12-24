@@ -17,6 +17,7 @@ import { buildSafetensorsBuffer } from "../src/shields/formats/model.js";
 import {
   InvalidNativeBinaryError,
   inspectNativeBinary,
+  PE_DECOY_SECTION_NAMES,
   protectNativeBinary,
   validateElf64Layout,
   validateElfLayout,
@@ -254,7 +255,7 @@ function buildSyntheticElf(opts: { readonly is64: boolean; readonly machine: num
   return buf;
 }
 
-describe("Issue #157: Architecture-matched PE32/ARM64/ELF32 `.enclave` islands & zero unmapped overlay", () => {
+describe("Issue #157: Architecture-matched PE32/ARM64/ELF32 mapped decoy islands & zero unmapped overlay", () => {
   it("emits true 32-bit x86 islands, R-X 0x60000020 section flags, in-bounds RVAs, Windows-only diagnostics, and zero unmapped overlay on PE32", () => {
     const dir = makeTempDir();
     const inPath = join(dir, "sample32.exe");
@@ -290,7 +291,9 @@ describe("Issue #157: Architecture-matched PE32/ARM64/ELF32 `.enclave` islands &
 
     const optHeaderSize = outPe.readUInt16LE(peOffset + 4 + 16);
     const sec2 = peOffset + 24 + optHeaderSize + 2 * 40;
-    expect(outPe.subarray(sec2, sec2 + 8).toString("ascii")).toBe(".enclave");
+    const sec2Name = outPe.subarray(sec2, sec2 + 8).toString("ascii");
+    expect(PE_DECOY_SECTION_NAMES).toContain(sec2Name);
+    expect(sec2Name).not.toBe(".enclave");
     // Must be R-X executable code (0x60000020), not non-executable R-- data
     expect(outPe.readUInt32LE(sec2 + 36)).toBe(0x60000020);
 
