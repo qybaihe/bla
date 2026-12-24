@@ -226,7 +226,7 @@ export class ReferenceTenantAuthorizationService {
     if (!match) {
       return { status: 404, ok: false, errorCode: "NOT_FOUND" };
     }
-    const [, requestedTenantId, requestedDocId] = match;
+    const [, requestedTenantId, requestedDocId] = match!;
 
     // 3. Enforce tenant boundary before inspecting or mutating any object
     if (requestedTenantId !== session.tenantId) {
