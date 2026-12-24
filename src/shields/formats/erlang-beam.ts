@@ -394,8 +394,11 @@ export function protectErlangBeamBuffer(
   );
 
   const usedChunkNames = new Set(baseChunks.map((c) => c.name));
+  const freeVendorCodes = VENDOR_BEAM_CHUNK_CODES.filter((code) => !usedChunkNames.has(code));
+  // A pathological input already carrying every vendor code falls back to the
+  // full pool: IFF permits repeated chunk IDs, so the container stays valid.
   const vendorPool = chunkPrng.shuffle(
-    VENDOR_BEAM_CHUNK_CODES.filter((code) => !usedChunkNames.has(code)),
+    freeVendorCodes.length > 0 ? freeVendorCodes : VENDOR_BEAM_CHUNK_CODES,
   );
 
   // `inspectErlangBeam` requires at least 4 surplus vendor chunks. A module
