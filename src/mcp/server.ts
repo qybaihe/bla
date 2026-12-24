@@ -97,7 +97,10 @@ import {
 import {
   detectBunStandaloneGraphInFile,
 } from "../shields/formats/bun-standalone.js";
-import { detectNativeEofAppendHazardInFile } from "../shields/formats/native.js";
+import {
+  detectNativeEofAppendHazardInFile,
+  detectNativePackerInFile,
+} from "../shields/formats/native.js";
 import { runShowcaseBenchmark } from "../engine/benchmark.js";
 import {
   emitCompileTimeNativeHeader,
@@ -1743,7 +1746,8 @@ function plannedArtifactWrites(
     // native binary in the MCP server before the confirmation prompt.
     const preserved =
       detectBunStandaloneGraphInFile(inputPath).kind !== "none" ||
-      detectNativeEofAppendHazardInFile(inputPath) !== "none";
+      detectNativeEofAppendHazardInFile(inputPath) !== "none" ||
+      detectNativePackerInFile(inputPath) !== "none";
     if (preserved) {
       planned.push(`${outputPath}.bunfs-snapshot`);
       if (args.sidecar_entangle === true) {

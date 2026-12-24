@@ -298,6 +298,20 @@ export interface HardenArtifactSummary {
   readonly outputBytes?: number;
   readonly error?: string;
   /**
+   * Why the shield left this artifact byte-exact instead of hardening it (a
+   * code-signed or pre-packed native binary, an Electron bundle `Info.plist`
+   * carrying `ElectronAsarIntegrity`, an Authenticode-signed .NET assembly).
+   * `success` is `false`; the artifact ships unprotected unless the caller
+   * follows the remedy named here.
+   */
+  readonly protectionSkipped?: string;
+  /**
+   * Advisories the shield raised while still writing hardened output (for
+   * example a stale `ElectronAsarIntegrity` hash after repacking an `.asar`
+   * inside a macOS `.app` bundle).
+   */
+  readonly protectionWarnings?: readonly string[];
+  /**
    * WASM only: exports this run renamed (`from` → `to`). Anything that calls
    * one by its old name is now broken until it is updated from this map.
    */
@@ -2058,6 +2072,28 @@ function withNextSteps(
         : "Then run the project's own tests or a smoke run against that staged copy before shipping — BLA checks structure, not your behaviour. If something breaks or a hot path is too slow: harden again at a lower intensity or with that one file in exclude, and say so.",
     );
   }
+  const skippedArtifacts = report.artifacts.filter((a) => a.protectionSkipped !== undefined);
+  if (skippedArtifacts.length > 0 && report.dryRun !== true) {
+    const named = skippedArtifacts
+      .slice(0, 3)
+      .map((a) => `${a.relativePath} (${a.protectionSkipped})`)
+      .join("; ");
+    steps.push(
+      `${skippedArtifacts.length} artifact(s) were left byte-exact and are NOT protected: ${named}${skippedArtifacts.length > 3 ? `; … (${skippedArtifacts.length - 3} more in artifacts[].protectionSkipped)` : ""}. Follow each reason (for example harden before codesign / Authenticode signing, or harden the unpacked build output before packing), then re-run.`,
+    );
+  }
+  const warnedArtifacts = report.artifacts.filter(
+    (a) => a.protectionWarnings !== undefined && a.protectionWarnings.length > 0,
+  );
+  if (warnedArtifacts.length > 0 && report.dryRun !== true) {
+    const named = warnedArtifacts
+      .slice(0, 3)
+      .map((a) => `${a.relativePath} (${(a.protectionWarnings ?? []).join(" ")})`)
+      .join("; ");
+    steps.push(
+      `${warnedArtifacts.length} artifact(s) were hardened with warning(s): ${named}${warnedArtifacts.length > 3 ? `; … (${warnedArtifacts.length - 3} more in artifacts[].protectionWarnings)` : ""}.`,
+    );
+  }
   const renamedWasm = report.artifacts.filter(
     (a) => a.success && a.wasmExportRenames !== undefined && a.wasmExportRenames.length > 0,
   );
@@ -3244,6 +3280,13 @@ function hardenProjectCore(
         costAmplificationFactor:
           report.exhaustionSummary.costAmplificationFactor,
         outputExisted,
+        ...(report.protection.protectionSkipped !== undefined
+          ? { protectionSkipped: report.protection.protectionSkipped }
+          : {}),
+        ...(report.protection.protectionWarnings !== undefined &&
+        report.protection.protectionWarnings.length > 0
+          ? { protectionWarnings: report.protection.protectionWarnings }
+          : {}),
         ...(report.protection.wasmExportRenames !== undefined &&
         report.protection.wasmExportRenames.length > 0
           ? { wasmExportRenames: report.protection.wasmExportRenames }
@@ -4817,8 +4860,13 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
     lines.push(
       a.success
         ? `  ✓ ${safe(a.relativePath)} [${a.format}] score=${a.defenseScore} tokens×${a.tokenAmplificationFactor.toFixed(1)} → ${safe(a.outputPath)}`
-        : `  ✗ ${safe(a.relativePath)} [${a.format}] ${a.error === undefined ? "failed" : safe(a.error)}`,
+        : a.protectionSkipped !== undefined
+          ? `  ⚠ ${safe(a.relativePath)} [${a.format}] protection skipped (left byte-exact): ${safe(a.protectionSkipped)}`
+          : `  ✗ ${safe(a.relativePath)} [${a.format}] ${a.error === undefined ? "failed" : safe(a.error)}`,
     );
+    for (const warning of a.protectionWarnings ?? []) {
+      lines.push(`      ⚠ ${safe(warning)}`);
+    }
     for (const rename of a.wasmExportRenames ?? []) {
       lines.push(`      export renamed: ${safe(rename.from)} → ${safe(rename.to)} (${rename.kind})`);
     }

@@ -27,7 +27,11 @@ import { lintJsAesUnwrapSource } from "./js-aes-unwrap-lint.js";
 import { lintJsWasmHydrateDumpSource } from "./js-wasm-hydrate-dump-lint.js";
 import { lintWasmXorMaskSidecarBuffer } from "./wasm-xor-mask-sidecar-lint.js";
 import { inspectPythonPyc } from "../shields/formats/python.js";
-import { inspectNativeBinary } from "../shields/formats/native.js";
+import {
+  detectNativeEofAppendHazard,
+  detectNativePacker,
+  inspectNativeBinary,
+} from "../shields/formats/native.js";
 import { detectBunStandaloneGraph } from "../shields/formats/bun-standalone.js";
 import { readZipEntries } from "../shields/formats/archive.js";
 import { inspectSqliteBuffer } from "../shields/formats/sqlite.js";
@@ -1239,9 +1243,23 @@ function auditTargetUncached(
       vulnerableVectors.add("flutter-dart-aot-snapshot");
       const nat = inspectNativeBinary(rawBytes);
       const sidecarPath = `${absPath}.bunfs-snapshot`;
-      const hasBunSidecar =
+      const hasSidecarGraph =
         existsSync(sidecarPath) &&
         detectBunStandaloneGraph(readFileSync(sidecarPath)).kind !== "none";
+      // A `.bunfs-snapshot` decoy graph only counters REA's Bun module-graph
+      // reader when the carrier itself is a Bun standalone. A signed Mach-O,
+      // Authenticode PE, PyInstaller/Deno/ZIP-SFX archive or packed binary is
+      // preserved byte-exact, so a sibling decoy file leaves the binary itself
+      // fully inspectable — crediting it here would report BLA_PROTECTED for an
+      // unmodified artifact.
+      const isGenuineBunCarrier = detectBunStandaloneGraph(rawBytes).kind !== "none";
+      const hasBunSidecar = isGenuineBunCarrier && hasSidecarGraph;
+      const appendHazard = detectNativeEofAppendHazard(rawBytes);
+      const packer = detectNativePacker(rawBytes);
+      const preservedUnprotected =
+        !nat.blaProtected &&
+        !hasBunSidecar &&
+        (appendHazard !== "none" || packer !== "none" || hasSidecarGraph);
       const isNativeProtected = nat.blaProtected || hasBunSidecar;
       const limits: string[] = [];
       if (nat.rustcCommitHashesCount > 64) {
@@ -1266,6 +1284,13 @@ function auditTargetUncached(
         limits.push("bun-standalone-sidecar-decoy-graph");
         limits.push("eof-carrier-integrity-preserved");
       }
+      if (preservedUnprotected) {
+        limits.push(
+          packer !== "none"
+            ? `prepacked-carrier-preserved-unprotected (${packer})`
+            : "eof-carrier-preserved-unprotected",
+        );
+      }
       exposedItems.push({
         id: `native_${basename(absPath)}`,
         name: `${basename(absPath)} (${nat.architecture} ${nat.bits}-bit)`,
@@ -1278,8 +1303,10 @@ function auditTargetUncached(
         reason: nat.blaProtected
           ? `Protected by BLA Native Shield (${nat.rustcCommitHashesCount} rustc commits > 64, ${nat.electronFuseSentinelsCount} fuse sentinels > 32, ${nat.dartSnapshotHashesCount} Dart snapshots > 64${nat.peMappedSectionInjected ? `, ${nat.peMsvcRttiClassesCount ?? 8} PE RTTI classes` : ""}${nat.elfMappedSectionInjected ? `, ${nat.elfItaniumRttiClassesCount ?? 8} ELF mapped RTTI classes` : ""})`
           : hasBunSidecar
-            ? "Protected by BLA Sidecar Bun Standalone Decoy Graph while preserving byte-exact code-signature / EOF carrier integrity"
-            : "Native binary metadata, sections, and strings directly inspectable by REA",
+            ? "Protected by BLA Sidecar Bun Standalone Decoy Graph while preserving byte-exact EOF carrier integrity"
+            : preservedUnprotected
+              ? `Unprotected: binary preserved byte-exact (${packer !== "none" ? `pre-packed: ${packer}` : appendHazard !== "none" ? appendHazard : "non-Bun decoy sidecar only"}); any sibling .bunfs-snapshot does not shield this binary — metadata, sections, and strings remain directly inspectable by REA`
+              : "Native binary metadata, sections, and strings directly inspectable by REA",
       });
       const rttiBonus =
         (nat.peMsvcRttiClassesCount ?? 0) +
