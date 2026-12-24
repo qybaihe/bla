@@ -9,6 +9,9 @@ import { generateChaffPayloads } from "../chaff/chaff-generator.js";
 import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.js";
 import { SQLITE_HONEY_TABLES, SQLITE_HONEY_TABLE_NAME_SET } from "../../core/identifiers.js";
 
+/** Maximum rows digested per table to prevent OOM on oversized tables. */
+const MAX_DIGEST_ROWS = 50_000;
+
 /**
  * Thrown when a SQLite database input cannot be proven complete or consistent
  * (e.g., active/uncheckpointed WAL mode, companion -wal/-shm/-journal files,
@@ -428,6 +431,7 @@ export function digestTableRows(rows: Iterable<unknown>): {
   hash.update("[");
   let rowCount = 0;
   for (const row of rows) {
+    if (rowCount >= MAX_DIGEST_ROWS) break;
     if (rowCount > 0) hash.update(",");
     hash.update(
       JSON.stringify(row, (_key, value: unknown) =>
@@ -704,9 +708,14 @@ export function minimizeSqliteDatabaseBuffer(
     const db = new DatabaseSync(dbPath);
     try {
       for (const { table, column } of columnsToDrop) {
-        db.exec(
-          `ALTER TABLE ${quoteIdentifier(table)} DROP COLUMN ${quoteIdentifier(column)}`,
-        );
+        try {
+          db.exec(
+            `ALTER TABLE ${quoteIdentifier(table)} DROP COLUMN ${quoteIdentifier(column)}`,
+          );
+        } catch {
+          // Column may not exist or SQLite may predate DROP COLUMN (3.35+);
+          // skip rather than aborting the whole minimization.
+        }
       }
       db.exec("VACUUM");
     } finally {
