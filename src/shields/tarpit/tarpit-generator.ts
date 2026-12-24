@@ -106,7 +106,7 @@ export function generateJsTarpitAndBudgetBreaker(
   const lines: string[] = [];
   const stateVar = prng.identifier({ style: "privateCamel", hint: "runtimeState", entropy: 4 });
   lines.push(`/* ${deriveAttestationBanner(prng)} */`);
-  lines.push(`const ${stateVar} = 0x${prng.derive("js-tarpit-state").hex(2)} | 1;`);
+  lines.push(`const ${stateVar} = 0x${prng.derive("js-tarpit-state").hex(7)} | 1;`);
 
   // 1. REA Semantic Budget Breaker #1: `alias-selections` + `returned-reference-widening`
   // Directly modeled on REA's `javascriptAliasSelectionBudget.ts` and `javascriptReturnedReferenceCoverage.test.ts`!
