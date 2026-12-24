@@ -6,6 +6,67 @@ import { buildCanaryAndDiagnosticPayloads } from "../deception/format-payloads.j
 const FOR1 = Buffer.from("FOR1", "latin1");
 const BEAM = Buffer.from("BEAM", "latin1");
 
+/** Standard OTP BEAM IFF chunk IDs (`beam_lib` / ERTS loader table). */
+const OTP_BEAM_CHUNK_NAMES: ReadonlySet<string> = new Set([
+  "Atom", "AtU8", "Code", "StrT", "ImpT", "ExpT", "FunT", "LitT", "ExDp",
+  "LocT", "Attr", "CInf", "Dbgi", "Docs", "Abst", "Line", "LIne", "Type",
+  "Meta", "MD5", "LblT", "IntT", "DdT", "NifT", "Bitt", "SmtT", "TrcT",
+  "PlT", "FInf", "Hist", "Opts",
+]);
+
+/**
+ * Plausible 4-character non-OTP vendor IFF chunk codes. A de-blinder cannot
+ * drop these by prefix (they share no `Bla*` stem) without also dropping
+ * legitimate third-party BEAM tooling chunks.
+ */
+const VENDOR_BEAM_CHUNK_CODES: readonly string[] = [
+  "PrfT", "MapT", "CfgT", "RscT", "IdxT", "EnvT", "RegT", "StgT", "VerT",
+  "NspT", "RelT", "PkgT", "DepT", "ClsT", "EvtT", "AudT", "MtrT", "TlmT",
+  "BndT", "DscT", "TabT", "ValT", "RefT", "LnkT", "SynT", "ChkT", "SumT",
+  "SeqT", "OrdT", "GrpT", "ArrT", "LstT", "BufT", "RawD", "CmpT", "ExtT",
+  "OptT", "PrmT", "SigT", "AnnT", "SrcT", "AstT", "SsaT", "DomT", "UseT",
+  "DefT", "EscT", "TskT", "MsgT", "MbxT", "HndT", "CbkT", "FltT", "PlgT",
+  "BldT", "RlsT", "TstT", "CovT", "SpnT", "LogT", "WrnT", "ErrT", "InfT",
+  "SnkT", "GlbT", "CrcT", "DmpT", "QosT", "RtpT", "LocV", "ModV", "KeyT",
+];
+
+/** Mundane runtime/application atom stems (seed-derived; no `bla_*` marker). */
+const MUNDANE_BEAM_ATOM_STEMS: readonly string[] = [
+  "locale_collation", "session_epoch", "cache_partition", "quota_window",
+  "ledger_cursor", "routing_shard", "telemetry_span", "config_revision",
+  "schema_binding", "worker_lease", "bundle_segment", "codec_profile",
+  "metrics_bucket", "policy_scope", "catalog_entry", "frame_digest",
+  "stream_offset", "token_bucket", "event_sequence", "checkpoint_seq",
+  "transport_window", "tenant_scope", "rate_limiter", "circuit_state",
+  "snapshot_epoch", "index_cursor", "batch_sequence", "lease_holder",
+  "dispatch_queue", "sampler_state", "wal_segment", "compaction_gen",
+];
+
+const VENDOR_RECORD_LEASE_KEYS: readonly string[] = [
+  "SESSION_EPOCH", "LOCALE_REVISION", "CACHE_GENERATION",
+  "LEASE_SEQUENCE", "BUNDLE_REVISION", "SCHEMA_EPOCH",
+];
+
+/** Minimum atom-table size after protection (atom-count surplus floor). */
+const BEAM_MIN_PROTECTED_ATOMS = 48;
+/** Minimum appended non-OTP vendor chunks carrying structured record blocks. */
+const BEAM_MIN_SURPLUS_VENDOR_CHUNKS = 4;
+const VENDOR_LEASE_RECORD_RE = /^[A-Z][A-Z0-9_]{5,31}=[0-9a-f]{16}$/;
+
+function isVendorRecordBlock(payload: Buffer): boolean {
+  if (payload.length < 32 || !payload.includes(0)) return false;
+  const records = payload.toString("utf8").split("\0").filter((r) => r.length > 0);
+  return records.length >= 3 && records.some((r) => VENDOR_LEASE_RECORD_RE.test(r));
+}
+
+function isNonOtpVendorChunkName(name: string): boolean {
+  return (
+    name.length === 4 &&
+    /^[\x21-\x7e]{4}$/.test(name) &&
+    !OTP_BEAM_CHUNK_NAMES.has(name)
+  );
+}
+
 function u32be(value: number): Buffer {
   const b = Buffer.alloc(4);
   b.writeUInt32BE(value >>> 0);
@@ -171,27 +232,30 @@ function decodeAtomTable(chunk: BeamChunkView): {
 export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
   const parsed = parseBeamChunks(bytes);
   const exactFraming = parsed.valid && 8 + parsed.formSize === bytes.length;
-  const marker = Buffer.from("[BLA-BEAM-SHIELD]", "utf8");
-  const markerAtom = "[BLA-BEAM-SHIELD]";
   let atomCount = 0;
   let validAtoms = true;
-  let decoyChunkCount = 0;
-  // Composition, not presence: the shield plants the marker as an append
-  // to a *decoded atom table* (preserving original atom indices) and as
-  // payload text in the Bla* decoy chunks. Marker-coloured bytes in chunk
-  // payloads alone — trivially planted by any container — do not qualify;
-  // require a valid atom table that actually carries the marker atom.
-  let hasDecodedMarkerAtom = false;
-  for (const chunk of parsed.chunks) {
+  let hasAtomTable = false;
+  const codeIndex = parsed.chunks.findIndex((c) => c.name === "Code");
+  // Structural composition, not a greppable banner: a protected module keeps
+  // exact FOR1/BEAM framing and a decodable atom table padded past the surplus
+  // floor, plus >= 4 appended non-OTP vendor chunks (after `Code` when present)
+  // whose payloads carry NUL-delimited record blocks with a hex lease record.
+  let surplusVendorChunks = 0;
+  for (let i = 0; i < parsed.chunks.length; i++) {
+    const chunk = parsed.chunks[i]!;
     if (chunk.name === "AtU8" || chunk.name === "Atom") {
       const table = decodeAtomTable(chunk);
       if (table) {
-        atomCount = table.names.length;
-        if (table.names.includes(markerAtom)) hasDecodedMarkerAtom = true;
+        hasAtomTable = true;
+        atomCount = Math.max(atomCount, table.names.length);
       } else validAtoms = false;
     }
-    if (chunk.payload.includes(marker)) {
-      decoyChunkCount += 1;
+    if (
+      (codeIndex === -1 || i > codeIndex) &&
+      isNonOtpVendorChunkName(chunk.name) &&
+      isVendorRecordBlock(chunk.payload)
+    ) {
+      surplusVendorChunks += 1;
     }
   }
   return {
@@ -201,7 +265,11 @@ export function inspectErlangBeam(bytes: Buffer): ErlangBeamInspection {
     chunkNames: parsed.chunks.map((c) => c.name),
     atomCount,
     blaProtected:
-      exactFraming && validAtoms && hasDecodedMarkerAtom && decoyChunkCount >= 4,
+      exactFraming &&
+      validAtoms &&
+      hasAtomTable &&
+      atomCount >= BEAM_MIN_PROTECTED_ATOMS &&
+      surplusVendorChunks >= BEAM_MIN_SURPLUS_VENDOR_CHUNKS,
   };
 }
 
@@ -216,9 +284,10 @@ function rebuildBeam(chunks: readonly BeamChunkView[]): Buffer {
 /**
  * Protects an Erlang BEAM IFF container:
  * - Preserves original chunk order and non-AtU8 payloads (Code/ExpT/ImpT stay intact).
- * - Appends canary atoms onto Atom or AtU8 tables (classic or OTP28+ compact), preserving
- *   original atom indices and compact/classic encoding style.
- * - Appends decoy IFF chunks past REA's default `max_chunks` (64) budget.
+ * - Appends mundane seed-derived atoms onto Atom or AtU8 tables (classic or
+ *   OTP28+ compact), preserving original atom indices and encoding style.
+ * - Appends vendor IFF chunks (seed-derived 4-char non-OTP codes) carrying
+ *   canary/diagnostic record blocks past REA's default `max_chunks` (64) budget.
  */
 export function protectErlangBeamBuffer(
   input: Buffer,
@@ -238,6 +307,8 @@ export function protectErlangBeamBuffer(
   const intensity = options.intensity ?? "balanced";
   const prng = new SeededPrng(options.seed ?? "bla-beam-shield");
   const deception = buildCanaryAndDiagnosticPayloads(prng, intensity);
+  const atomPrng = prng.derive("beam.atom.stems");
+  const chunkPrng = prng.derive("beam.chunk.names");
 
   const parsed = parseBeamChunks(input);
   if (!parsed.valid) {
@@ -255,7 +326,8 @@ export function protectErlangBeamBuffer(
   const atomExtraTarget =
     intensity === "bankrupt" || intensity === "maximum"
       ? REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_ATOMS + 64
-      : 48;
+      : BEAM_MIN_PROTECTED_ATOMS;
+  const minAppendedAtoms = 8;
 
   for (let i = 0; i < baseChunks.length; i++) {
     const chunk = baseChunks[i]!;
@@ -264,23 +336,15 @@ export function protectErlangBeamBuffer(
     if (!table) throw new Error(`Malformed BEAM ${chunk.name} atom table`);
     if (atomsInjected > 0) continue;
     const existing = table.names;
-    const extras: string[] = [
-      "bla_beam_canary",
-      `[BLA-BEAM-SHIELD]`,
-      ...deception.textRecords
-        .map((r) => r.replace(/[^\w.:/=+-]/g, "_").slice(0, 200))
-        .filter((r) => r.length > 0)
-        .slice(0, 16),
-    ];
     const used = new Set(existing);
-    const uniqueExtras = extras.filter((name) => {
-      if (used.has(name)) return false;
-      used.add(name);
-      return true;
-    });
+    const uniqueExtras: string[] = [];
     let serial = 0;
-    while (existing.length + uniqueExtras.length < atomExtraTarget) {
-      const name = `bla_tarpit_atom_${serial++}_${prng.hex(4)}`;
+    while (
+      uniqueExtras.length < minAppendedAtoms ||
+      existing.length + uniqueExtras.length < atomExtraTarget
+    ) {
+      const stem = atomPrng.pick(MUNDANE_BEAM_ATOM_STEMS);
+      const name = `${stem}_${serial++}_${atomPrng.hex(4)}`;
       if (used.has(name)) continue;
       uniqueExtras.push(name);
       used.add(name);
@@ -310,35 +374,47 @@ export function protectErlangBeamBuffer(
         ? REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_CHUNKS + 32
         : REA_INTERNAL_LIMITS.BEAM_DEFAULT_MAX_CHUNKS + 8;
 
+  // Interleave canary, diagnostic, and transport records so every family is
+  // represented inside the 8-record chunk payload at every intensity.
+  const chunkRecords = [
+    ...deception.canary.syntheticCanaryTokens
+      .slice(0, 3)
+      .map((tok) => `PROTECTED_CANARY_CREDENTIAL=${tok}`),
+    ...deception.diagnostics.diagnosticsInjected
+      .slice(0, 3)
+      .map((d) => `[${d.subsystem}] ${d.errorClass} (${d.systemCode}): ${d.diagnosticMessage}`),
+    ...deception.canary.ambiguousCredentialUrls
+      .slice(0, 2)
+      .map((url) => `TRANSPORT_ENDPOINT=${url}`),
+  ];
+  const leaseKey = chunkPrng.pick(VENDOR_RECORD_LEASE_KEYS);
   const decoyPayload = Buffer.from(
-    [
-      "[BLA-BEAM-SHIELD]",
-      ...deception.textRecords.slice(0, 8),
-      `BLA_BEAM_CANARY=${prng.hex(16)}`,
-    ].join("\0") + "\0",
+    [`${leaseKey}=${chunkPrng.hex(16)}`, ...chunkRecords].join("\0") + "\0",
     "utf8",
   );
 
-  // `inspectErlangBeam` requires at least 4 marker-bearing decoy chunks. A
-  // module that already reaches the chunk target still gets the floor so
-  // protect -> inspect round-trips as protected.
-  const minDecoyChunks = 4;
+  const usedChunkNames = new Set(baseChunks.map((c) => c.name));
+  const freeVendorCodes = VENDOR_BEAM_CHUNK_CODES.filter((code) => !usedChunkNames.has(code));
+  // A pathological input already carrying every vendor code falls back to the
+  // full pool: IFF permits repeated chunk IDs, so the container stays valid.
+  const vendorPool = chunkPrng.shuffle(
+    freeVendorCodes.length > 0 ? freeVendorCodes : VENDOR_BEAM_CHUNK_CODES,
+  );
+
+  // `inspectErlangBeam` requires at least 4 surplus vendor chunks. A module
+  // that already reaches the chunk target still gets the floor so protect ->
+  // inspect round-trips as protected.
   let chunksInjected = 0;
-  while (baseChunks.length < targetChunks || chunksInjected < minDecoyChunks) {
-    const idx = chunksInjected;
-    // 4-char IFF names; "Bla0".."Bla9" then "Bl10"+ via hex
-    const name =
-      idx < 10
-        ? `Bla${idx}`
-        : idx < 36
-          ? `Bl${idx.toString(36).padStart(2, "0")}`.slice(0, 4)
-          : `B${idx.toString(36).padStart(3, "0")}`.slice(0, 4);
+  while (
+    baseChunks.length < targetChunks ||
+    chunksInjected < BEAM_MIN_SURPLUS_VENDOR_CHUNKS
+  ) {
+    // IFF legitimately allows repeated vendor chunk IDs once the shuffled
+    // seed-selected pool is exhausted.
+    const name = vendorPool[chunksInjected % vendorPool.length]!;
     baseChunks.push({
-      name: name.padEnd(4, "x").slice(0, 4),
-      payload: Buffer.concat([
-        decoyPayload,
-        Buffer.from(`\nchunk=${idx}\n`, "utf8"),
-      ]),
+      name,
+      payload: decoyPayload,
     });
     chunksInjected++;
   }
