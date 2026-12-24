@@ -49,4 +49,14 @@ describe("the shipped workflow example follows the repository's own rules", () =
 
     expect(source).toContain("--ignore-scripts");
   });
+
+  it("does not persist the checkout token into git config", () => {
+    const source = readFileSync(EXAMPLE, "utf8");
+    const lines = source.split(/\r?\n/);
+    const start = lines.findIndex((line) => line.includes("- uses: actions/checkout@"));
+    expect(start).toBeGreaterThanOrEqual(0);
+    const checkoutStep = lines.slice(start, start + 6).join("\n");
+
+    expect(checkoutStep).toMatch(/with:\s*\n\s+persist-credentials:\s*false/);
+  });
 });
