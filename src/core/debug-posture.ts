@@ -43,7 +43,10 @@ const MAX_DEBUG_CONFIG_BYTES = 1024 * 1024;
 function readDebugConfig(path: string): string | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(
+      path,
+      constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0),
+    );
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_DEBUG_CONFIG_BYTES) return undefined;
     const buffer = Buffer.alloc(stat.size + 1);
