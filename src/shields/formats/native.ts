@@ -2441,9 +2441,7 @@ export function protectNativeBinary(
       nativeBinaryPreserved: true,
     };
   }
-  const appendHazard = options.electronHardeningContext
-    ? "none"
-    : detectNativeEofAppendHazard(bytes);
+  const appendHazard = detectNativeEofAppendHazard(bytes);
   if (appendHazard !== "none") {
     return {
       buffer: Buffer.from(bytes),
