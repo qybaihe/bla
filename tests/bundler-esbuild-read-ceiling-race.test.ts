@@ -34,7 +34,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         stat: async () => {
           const stats = await real.stat();
           if (!handleControl.swappedIdentity) return stats;
-          return { ...stats, ino: stats.ino + 1, isFile: stats.isFile.bind(stats) };
+          // NTFS `ino` is a 64-bit MFT reference that can exceed 2^53, where
+          // `ino + 1 === ino` in a double and the simulated swap disappears.
+          return { ...stats, ino: stats.ino === 0 ? 1 : 0, isFile: stats.isFile.bind(stats) };
         },
         read: async (
           buffer: Buffer,
