@@ -343,7 +343,7 @@ describe("format shields emit no fixed de-blinder markers across 50 seeds and st
         seed,
         preserveExports: ["compute_score"],
       });
-      expectNoForbiddenMarkers(res.buffer, ["bla_enclave_verify", "enclave_tee_ring0"]);
+      expectNoForbiddenMarkers(res.buffer, ["bla_enclave_verify", "enclave_tee_ring0", "tee_hardware_enclave_transport_stub_"]);
       expect(WebAssembly.validate(new Uint8Array(res.buffer))).toBe(true);
       // ABI-mandated keep-list + preserveExports behavior identical.
       const exportsAfter = inspectWasmBinary(res.buffer).exportNames;

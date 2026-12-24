@@ -184,9 +184,9 @@ describe("Counter-REA Runtime Memory Diff & Heap Churn Shield", () => {
     expect(matrixIds).toContain("environment-compare-step-diff");
 
     const cHeader = emitCompileTimeNativeHeader("c", { intensity: "balanced", seed: "c-mem" });
-    expect(cHeader.content).toContain("shadow_heap_slots[32]");
+    expect(cHeader.content).toMatch(/static const uint32_t [a-z_][a-z0-9_]*\[32\]/);
 
     const goHeader = emitCompileTimeNativeHeader("go", { intensity: "balanced", seed: "go-mem" });
-    expect(goHeader.content).toContain("ShadowHeapSlots = [16]uint32");
+    expect(goHeader.content).toMatch(/var [A-Za-z_]\w* = \[16\]uint32/);
   });
 });
