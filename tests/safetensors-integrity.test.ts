@@ -41,12 +41,19 @@ describe("Safetensors format and tensor preservation (not inference)", () => {
       expect(parsed[key].shape).toEqual(header[key].shape);
       expect(parsed[key].data_offsets).toEqual(header[key].data_offsets);
     }
-    // Nesting breaker is an HF-ignored extra key on the first tensor only.
-    expect(parsed.weights.enclave_topology_seal).toBeDefined();
-    expect(parsed.bias.enclave_topology_seal).toBeUndefined();
+    // Nesting breaker is an HF-ignored, seed-derived extra key on the first tensor only.
+    const structural = new Set(["dtype", "shape", "data_offsets"]);
+    const weightExtras = Object.keys(parsed.weights).filter((k) => !structural.has(k));
+    const biasExtras = Object.keys(parsed.bias).filter((k) => !structural.has(k));
+    expect(weightExtras).toHaveLength(1);
+    expect(weightExtras[0]).not.toBe("enclave_topology_seal");
+    expect(biasExtras).toHaveLength(0);
     expect(parsed.__metadata__).toMatchObject(header.__metadata__);
     expect(Object.values(parsed.__metadata__).every(v => typeof v === "string")).toBe(true);
-    expect(result.chaffPayloadsEmbedded).toBe(Object.keys(parsed.__metadata__).filter(k => k.startsWith("enclave.manifest.") && !Object.hasOwn(header.__metadata__, k)).length);
+    const expectedChaff = intensity === "stealth" ? 3 : intensity === "balanced" ? 6 : intensity === "maximum" ? 10 : 16;
+    expect(result.chaffPayloadsEmbedded).toBe(expectedChaff);
+    expect(Object.keys(parsed.__metadata__).some((k) => k.startsWith("enclave.") || k.startsWith("bla.shield."))).toBe(true); // only the preserved caller keys
+    expect(Object.keys(parsed.__metadata__).filter((k) => !Object.hasOwn(header.__metadata__, k) && (k.startsWith("enclave.") || k.startsWith("bla.")))).toEqual([]);
     expect(result.buffer.subarray(8 + length)).toEqual(data);
     expect(inspectModelBuffer(result.buffer)).toMatchObject({ validModel: true, tensorCount: 3, exceedsReaNestingLimit: true });
   });

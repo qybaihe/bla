@@ -12,7 +12,7 @@
 
 **开源的 Counter-REA 蓝队防御 MCP 服务与 CLI 工具 —— 专为保护软件发布产物免受 AI 逆向分析代理（`morluto/rea`、自动化反编译与大模型逆向流水线）还原而设计，同时保持 100% 运行时等价。**
 
-[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.10.22-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
+[![npm version](https://img.shields.io/badge/npm-bla--agents_v3.12.0-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
 [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569)
 [![MCP Server](https://img.shields.io/badge/MCP-31_项防御工具-0ea5e9?style=for-the-badge)](../cli-and-mcp.md)
 [![Formats](https://img.shields.io/badge/支持格式-26_种构建产物-0284c7?style=for-the-badge)](#支持的产物格式与覆盖矩阵)
@@ -244,16 +244,16 @@ BLA 将评测证据明确划分为四个层级，避免把模型估算与真实�
 | **4. WebAssembly 密码学核 (`.wasm`)** | 81 → 6 | 2 → 38 | 4,800 → 1,831,000 | **381.5×** | ✅ 通过 |
 | **5. Native ELF64 二进制 (Rust/Go/Fuse/Dart)** | 81 → 2 | 8 → 56 | 35,222 → 3,718,600 | **105.6×** | ✅ 通过 |
 | **6. SQLite 授权数据库 (`.sqlite`)** | 81 → 9 | 2 → 36 | 10,568 → 1,611,335 | **152.5×** | ✅ 通过 |
-| **7. 端侧 AI 权重文件 (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,590 | **376.8×** | ✅ 通过 |
+| **7. 端侧 AI 权重文件 (`.safetensors`)** | 81 → 6 | 2 → 38 | 4,800 → 1,808,643 | **376.8×** | ✅ 通过 |
 | **8. Android Dalvik 字节码 (`.dex`)** | 81 → 7 | 10 → 144 | 8,900 → 13,443,663 | **1,510.5×** | ✅ 通过 |
 | **9. Apple 二进制属性表 (`.plist`)** | 81 → 8 | 4 → 40 | 6,440 → 1,680,749 | **261.0×** | ✅ 通过 |
 | **10. .NET 托管程序集 (`.dll`)** | 81 → 6 | 12 → 44 | 8,900 → 2,014,650 | **226.4×** | ✅ 通过 |
 | **11. Erlang BEAM 模块 (`.beam`)** | 81 → 5 | 6 → 72 | 8,900 → 3,855,400 | **433.2×** | ✅ 通过 |
 | **12. EVM Solidity 元数据 (`.bin`)** | 81 → 6 | 4 → 36 | 6,440 → 1,779,400 | **276.3×** | ✅ 通过 |
 | **13. libpcap 网络抓包 (`.pcap`)** | 81 → 7 | 2 → 342 | 4,800 → 23,125,000 | **4,817.7×** | ✅ 通过 |
-| **14. NVIDIA PTX 计算核 (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,985 | **4,814.0×** | ✅ 通过 |
+| **14. NVIDIA PTX 计算核 (`.ptx`)** | 81 → 7 | 2 → 256 | 4,800 → 23,106,880 | **4,813.9×** | ✅ 通过 |
 | **15. JavaScript 授权字符串表 (`.js`)** | 81 → 2 | 1 → 426 | 4,964 → 23,125,000 | **4,658.5×** | ✅ 通过 |
-| **16. GGUF 模型元数据 (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,019 | **344.4×** | ✅ 通过 |
+| **16. GGUF 模型元数据 (`.gguf`)** | 81 → 8 | 2 → 38 | 4,800 → 1,653,009 | **344.4×** | ✅ 通过 |
 
 ### 工程开销实测
 

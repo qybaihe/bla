@@ -9,7 +9,7 @@ import {
   planAsarHeaderAmplification,
   REA_ASAR_HEADER_LIMITS,
 } from "../src/shields/exhaustion/asar-header-amplifier.js";
-import { packAsarBuffer, unpackAsarBuffer } from "../src/shields/formats/asar.js";
+import { ASAR_DECOY_DIRECTORY, packAsarBuffer, unpackAsarBuffer } from "../src/shields/formats/asar.js";
 import { protectApplePlistBuffer } from "../src/shields/formats/apple-plist.js";
 import { protectZipOrApkBuffer, readZipEntries, writeZipArchive } from "../src/shields/formats/archive.js";
 import {
@@ -139,26 +139,44 @@ describe("ASAR protection", () => {
   });
 
   it("preserves special filenames and gives the decoys a free directory", () => {
-    const plan = planAsarHeaderAmplification(new SeededPrng("asar-tree"), "stealth");
+    // Exercise packAsarBuffer's decoy-directory allocator directly with a fixed
+    // two-segment preferred root; the amplifier's own root is seed-derived.
+    const decoys = Array.from({ length: 4 }, (_, i) => ({
+      relativePath: `assets/i18n/en-US/messages-${i}.json`,
+      content: Buffer.from(`{"id":${i}}`),
+      [ASAR_DECOY_DIRECTORY]: "assets/i18n",
+    }));
     const content = Buffer.from("customer content");
     const input = [
       { relativePath: "__proto__", content },
       { relativePath: "constructor/__proto__", content },
-      { relativePath: "enclave/shards", content },
-      { relativePath: "enclave/SHARDS-1/kept", content },
+      { relativePath: "assets/i18n", content },
+      { relativePath: "assets/I18N-1/kept", content },
     ];
-    const entries = unpackAsarBuffer(packAsarBuffer([...plan.files, ...input]));
+    const entries = unpackAsarBuffer(packAsarBuffer([...decoys, ...input]));
     for (const member of input) expect(entries).toContainEqual({ ...member, size: content.length });
-    expect(entries.filter((entry) => entry.relativePath.startsWith("enclave/shards-2/")))
-      .toHaveLength(plan.files.length);
+    expect(entries.filter((entry) => entry.relativePath.startsWith("assets/i18n-2/")))
+      .toHaveLength(decoys.length);
 
-    const empty = unpackAsarBuffer(rawAsar({ enclave: { files: { shards: { files: {} } } } }));
-    const repacked = unpackAsarBuffer(packAsarBuffer([...empty, ...plan.files]));
-    expect(repacked[0]).toMatchObject({ relativePath: "enclave/shards", directory: true });
-    expect(repacked[1]?.relativePath).toMatch(/^enclave\/shards-1\//);
+    const empty = unpackAsarBuffer(rawAsar({ assets: { files: { i18n: { files: {} } } } }));
+    const repacked = unpackAsarBuffer(packAsarBuffer([...empty, ...decoys]));
+    expect(repacked[0]).toMatchObject({ relativePath: "assets/i18n", directory: true });
+    expect(repacked[1]?.relativePath).toMatch(/^assets\/i18n-1\//);
 
-    const rootFile = [{ relativePath: "enclave", content }, ...plan.files];
-    expect(unpackAsarBuffer(packAsarBuffer(rootFile))[1]?.relativePath).toMatch(/^enclave-shards\//);
+    const rootFile = [{ relativePath: "assets", content }, ...decoys];
+    expect(unpackAsarBuffer(packAsarBuffer(rootFile))[1]?.relativePath).toMatch(/^assets-i18n\//);
+  });
+
+  it("plans seed-derived plausible asset paths with no fixed enclave/shards or ring0-slot markers", () => {
+    const a = planAsarHeaderAmplification(new SeededPrng("asar-paths-a"), "balanced");
+    const b = planAsarHeaderAmplification(new SeededPrng("asar-paths-b"), "balanced");
+    const paths = a.files.map((f) => f.relativePath);
+    for (const p of paths) {
+      expect(p).not.toContain("enclave/shards");
+      expect(p).not.toContain("ring0-slot-");
+      expect(p).toMatch(/^(?:assets|static)\/[a-z0-9]+\//);
+    }
+    expect(paths).not.toEqual(b.files.map((f) => f.relativePath));
   });
 
   it("rejects duplicate leaves and file/directory conflicts in both insertion orders", () => {
@@ -404,8 +422,10 @@ describe("GGUF protection", () => {
     const input = ggufFixture(2, 32n, 18);
     const { buffer, triggeredMetadataNestingBreaker } = protectGgufBuffer(input);
     const layout = parseGgufLayout(buffer)!;
-    const slot = layout.kvs.find((kv) => kv.key === "enclave.topology.slots")!;
+    const slot = layout.kvs.find((kv) => kv.valueType === GGUF_TYPE_ARRAY)!;
     expect(triggeredMetadataNestingBreaker).toBe(false);
+    expect(slot).toBeDefined();
+    expect(slot.key).not.toContain("enclave");
     expect(slot.valueType).toBe(GGUF_TYPE_ARRAY);
     expect(buffer.readUInt32LE(slot.valueStart)).toBe(GGUF_TYPE_UINT32);
     expect(buffer.readBigUInt64LE(slot.valueStart + 4) * 4n + 12n)
@@ -427,10 +447,34 @@ describe("GGUF protection", () => {
     }
   });
 
-  it("reads only metadata for protection markers even on a buffer beyond the string limit", () => {
+  it("reads only metadata for structural protection even on a buffer beyond the string limit", () => {
     const weightSize = 512 * 1024 * 1024 + 32;
-    const metadata = [encodeGgufStringKv("general.description", "[BLA-MODEL-SHIELD] metadata")];
-    const prefix = ggufFixture(24, BigInt(weightSize), 0, metadata);
+    // A lone description marker is spoofable and must NOT read as protected.
+    const spoofOnly = ggufFixture(24, 32n, 32, [
+      encodeGgufStringKv("general.description", "[BLA-MODEL-SHIELD] metadata"),
+    ]);
+    expect(inspectModelBuffer(spoofOnly)).toMatchObject({ validModel: true, blaProtected: false });
+
+    // Real protectGgufBuffer metadata KVs paired with a 512 MiB tensor region
+    // are recognized structurally without decoding the weight payload.
+    const protectedSmall = protectGgufBuffer(ggufFixture(24, 32n, 32), {
+      intensity: "balanced",
+      seed: "gguf-large-meta",
+    }).buffer;
+    const smallLayout = parseGgufLayout(protectedSmall)!;
+    const kvBytes = protectedSmall.subarray(24, smallLayout.kvs.at(-1)!.end);
+    // Re-frame the same KV bytes for a single tensor of `weightSize` bytes.
+    const header = Buffer.alloc(24);
+    header.write("GGUF");
+    header.writeUInt32LE(3, 4);
+    header.writeBigUInt64LE(1n, 8);
+    header.writeBigUInt64LE(BigInt(smallLayout.kvs.length), 16);
+    const descriptor = Buffer.alloc(24);
+    descriptor.writeUInt32LE(1, 0);
+    descriptor.writeBigUInt64LE(BigInt(weightSize / 4), 4); // F32 = 4 bytes/elem (type 0)
+    descriptor.writeUInt32LE(0, 12);
+    const infos = Buffer.concat([header, kvBytes, encodeGgufString("tensor"), descriptor]);
+    const prefix = Buffer.concat([infos, Buffer.alloc((32 - (infos.length % 32)) % 32)]);
     const large = Buffer.allocUnsafe(prefix.length + weightSize);
     prefix.copy(large);
     const wholeBufferDecode = vi.spyOn(large, "toString");

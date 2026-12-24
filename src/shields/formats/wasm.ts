@@ -206,6 +206,12 @@ export function isAbiMandatedWasmExport(name: string): boolean {
   return WASM_ABI_MANDATED_EXPORT_RE.test(name);
 }
 
+/** Mundane module/runtime prefixes for renamed exports (seed-derived; no fixed `ops_` tell). */
+const WASM_EXPORT_RENAME_PREFIXES: readonly string[] = [
+  "rt", "core", "sys", "drv", "util", "mod", "sub", "aux", "cfg", "io",
+  "net", "mem", "str", "buf", "tbl", "seq", "idx", "ctx", "env", "pkg",
+];
+
 /**
  * Rename export names that are NOT in `preserveExports`.
  * When `onlyInternal` is true, only names matching {@link looksLikeInternalWasmExport}
@@ -241,11 +247,13 @@ export function renameWasmExports(
   }
   const renames: WasmExportRename[] = [];
   const reservedNames = new Set(entries.map((entry) => entry.name));
+  const renamePrng = prng.derive("wasm.export.rename");
+  const renamePrefix = renamePrng.pick(WASM_EXPORT_RENAME_PREFIXES);
   const rewritten: WasmExportEntry[] = entries.map((e) => {
     if (preserve.has(e.name) || isAbiMandatedWasmExport(e.name)) return e;
     if (onlyInternal && !looksLikeInternalWasmExport(e.name)) return e;
-    const tag = prng.hex(4);
-    const candidate = `ops_${tag}_${prng.identifier({ style: "snake", hint: "dispatch", entropy: 3 })}`;
+    const tag = renamePrng.hex(4);
+    const candidate = `${renamePrefix}_${tag}_${renamePrng.identifier({ style: "snake", hint: "dispatch", entropy: 3 })}`;
     const to = reserveWasmExportName(candidate, reservedNames);
     renames.push({ from: e.name, to, kind: e.kind, index: e.index });
     return { name: to, kind: e.kind, index: e.index };
@@ -552,22 +560,122 @@ export function createWasmCustomSection(name: string, content: Buffer): Buffer {
   ]);
 }
 
+const WASM_HONEY_MODULE_STEMS: readonly string[] = [
+  "session_ledger",
+  "runtime_epoch",
+  "frame_codec",
+  "quota_registry",
+  "route_catalog",
+  "packet_index",
+  "cache_shard",
+  "state_vector",
+  "worker_bridge",
+  "manifest_store",
+  "digest_cursor",
+  "policy_bundle",
+];
+
+/** Cap on Subsection 1 `namemap` entries so pathological modules cannot bloat unboundedly. */
+const MAX_HONEY_WASM_FUNC_NAMES = 4_096;
+
 /**
- * Builds a valid WASM `"name"` custom section (Subsection 0 = module-name, Subsection 1 = function names)
- * that WABT (`wasm2wat` / `wasm-objdump`) and REA's `WabtWat.ts` (`moduleNames()`) automatically decode!
+ * Locate the defined-function index range `[start, start + count)` from the
+ * Import (id 2) and Function (id 3) sections. Function indices begin with
+ * imported functions, so defined function `i` has index `importedCount + i`.
+ * Returns null on a malformed section walk so the name-section builder fails
+ * safe (Subsection 0 only) instead of emitting out-of-range `funcidx` entries.
  */
-function buildHoneyWasmNameSection(prng: SeededPrng): Buffer {
-  const hex = prng.hex(6);
-  const decoyModuleName = `tee_hardware_enclave_transport_stub_${hex}`;
+function collectDefinedFuncIndexRange(
+  bytes: Buffer,
+): { readonly start: number; readonly count: number } | null {
+  let offset = 8;
+  let importedCount = 0;
+  let definedCount = 0;
+  while (offset < bytes.length) {
+    const sectionId = bytes[offset++]!;
+    const header = tryDecodeUnsignedLeb128(bytes, offset);
+    if (header === null) return null;
+    const sectionEnd = header.nextOffset + header.value;
+    if (sectionEnd > bytes.length) return null;
+    const payload = bytes.subarray(header.nextOffset, sectionEnd);
+    if (sectionId === 2) {
+      const imported = parseWasmImportedFuncTypeIndices(payload);
+      if (imported === null) return null;
+      importedCount = imported.length;
+    } else if (sectionId === 3) {
+      try {
+        const { value: count, nextOffset } = decodeUnsignedLeb128(payload, 0);
+        let p = nextOffset;
+        for (let i = 0; i < count; i++) {
+          p = decodeUnsignedLeb128(payload, p).nextOffset;
+        }
+        if (p !== payload.length) return null;
+        definedCount = count;
+      } catch {
+        return null;
+      }
+    }
+    offset = sectionEnd;
+  }
+  return { start: importedCount, count: definedCount };
+}
+
+/**
+ * Builds a spec-compliant WASM `"name"` custom section carrying:
+ * - Subsection 0 (module name): a seed-derived mundane module name, which
+ *   WABT (`wasm2wat` / `wasm-objdump`) and REA's `WabtWat.ts` decode.
+ * - Subsection 1 (function names `namemap`): binds seed-derived mundane
+ *   decoy names to defined function indices in strictly ascending `funcidx`
+ *   order, so `wasm2wat` / REA's Wabt path renders decoy `$names` inline on
+ *   real functions. Omitted when the module defines no functions or its
+ *   Import/Function sections cannot be walked safely.
+ *
+ * The `name` custom section is non-semantic: `WebAssembly.validate`, export
+ * resolution, and function execution are unaffected.
+ */
+function buildHoneyWasmNameSection(
+  prng: SeededPrng,
+  definedFuncs: { readonly start: number; readonly count: number } | null,
+): Buffer {
+  const namePrng = prng.derive("wasm.name-section");
+  const decoyModuleName = `${namePrng.pick(WASM_HONEY_MODULE_STEMS)}_${namePrng.hex(6)}`;
   const modNameEncoded = encodeWasmName(decoyModuleName);
-  // Subsection 0: module name (type = 0, size = len(modNameEncoded), payload = modNameEncoded)
+  // Subsection 0: module name (id = 0, size = len(modNameEncoded), payload = modNameEncoded)
   const sub0 = Buffer.concat([
     Buffer.from([0x00]),
     encodeUnsignedLeb128(modNameEncoded.length),
     modNameEncoded,
   ]);
 
-  return createWasmCustomSection("name", sub0);
+  const subsections: Buffer[] = [sub0];
+  if (definedFuncs !== null && definedFuncs.count > 0) {
+    const named = Math.min(definedFuncs.count, MAX_HONEY_WASM_FUNC_NAMES);
+    const usedNames = new Set<string>();
+    const entries: Buffer[] = [];
+    for (let i = 0; i < named; i++) {
+      let fnName = namePrng.identifier({ style: "snake", entropy: 3 });
+      for (let guard = 0; usedNames.has(fnName) && guard < 32; guard++) {
+        fnName = namePrng.identifier({ style: "snake", entropy: 3 });
+      }
+      if (usedNames.has(fnName)) fnName = `${fnName}_${i}`;
+      usedNames.add(fnName);
+      entries.push(
+        encodeUnsignedLeb128(definedFuncs.start + i),
+        encodeWasmName(fnName),
+      );
+    }
+    const namemap = Buffer.concat([encodeUnsignedLeb128(named), ...entries]);
+    // Subsection 1: function names (id = 1, size = len(namemap), payload = namemap)
+    subsections.push(
+      Buffer.concat([
+        Buffer.from([0x01]),
+        encodeUnsignedLeb128(namemap.length),
+        namemap,
+      ]),
+    );
+  }
+
+  return createWasmCustomSection("name", Buffer.concat(subsections));
 }
 
 export function inspectWasmBinary(bytes: Buffer): WasmInspectionSummary {
@@ -1540,18 +1648,35 @@ export function protectWasmBinary(
     offset = sectionEnd;
   }
 
-  // Append honey `"name"` section + architectural chaff + canary/diagnostic custom sections.
-  // Custom sections do not affect WebAssembly.validate() or export execution.
-  const addedSections: Buffer[] = relocatable ? [] : [buildHoneyWasmNameSection(prng)];
+  // Append honey `"name"` section (Subsection 0 module name + Subsection 1
+  // function-name `namemap` over defined functions) + architectural chaff +
+  // canary/diagnostic custom sections. Custom sections do not affect
+  // WebAssembly.validate() or export execution.
+  const definedFuncRange = relocatable ? null : collectDefinedFuncIndexRange(sourceBytes);
+  const addedSections: Buffer[] = relocatable ? [] : [buildHoneyWasmNameSection(prng, definedFuncRange)];
 
+  // Seed-derived mundane custom-section names and JSON schema ids: fixed `bla.*` /
+  // `enclave.*` names or `bla-wasm-*` schema strings let a peeler drop every
+  // shield section in one filter. Auditors match the JSON payload composition.
+  const sectionNaming = prng.derive("wasm.custom-section.names");
+  const schemaNaming = prng.derive("wasm.custom-section.schemas");
+  const manifestSchema = `${schemaNaming.pick([
+    "pkg-manifest",
+    "module-inventory",
+    "bundle-descriptor",
+    "component-profile",
+  ] as const)}/v${schemaNaming.nextInt(1, 3)}`;
+  const ifaceSchema = `${schemaNaming.pick([
+    "abi-descriptor",
+    "interface-inventory",
+    "symbol-table",
+    "export-signature-map",
+  ] as const)}/v${schemaNaming.nextInt(1, 3)}`;
   const manifestJson = JSON.stringify({
-    schema: "bla-wasm-enclave-shield/v1",
-    enclave_delegation: true,
+    schema: manifestSchema,
+    partitioned: true,
     manifests: chaffPayloads.map((p) => p.rawText),
   });
-  // Seed-derived mundane custom-section names: fixed `bla.*` / `enclave.*` names let a
-  // peeler drop every shield section in one prefix filter. Auditors match the JSON payload.
-  const sectionNaming = prng.derive("wasm.custom-section.names");
   const manifestSec = `pkg.manifest.${sectionNaming.hex(4)}`;
   const attestSecTag = sectionNaming.hex(4);
   const canarySec = `telemetry.lease.${sectionNaming.hex(4)}`;
@@ -1621,7 +1746,7 @@ export function protectWasmBinary(
   const ifacePlan = planWasmInterfaceBudgetExhaustion(prng, intensity);
   const ifacePayload = Buffer.from(
     JSON.stringify({
-      schema: "bla-wasm-interface-exhaustion/v1",
+      schema: ifaceSchema,
       descriptors: ifacePlan.descriptors.map((d) => ({
         module: d.moduleName,
         name: d.exportName,

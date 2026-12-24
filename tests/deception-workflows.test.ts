@@ -46,6 +46,8 @@ describe("Prompt Completion, Version Diff, Crash Trace & Regex/ASAR Shields", ()
 
     const asarFiles = generateAsarHeaderDecoyFiles(prng, "bankrupt");
     expect(asarFiles.length).toBeGreaterThan(1000);
-    expect(asarFiles[0]!.relativePath).toContain("enclave/shards/");
+    expect(asarFiles[0]!.relativePath).not.toContain("enclave/shards/");
+    expect(asarFiles[0]!.relativePath).not.toContain("ring0-slot-");
+    expect(asarFiles[0]!.relativePath).toMatch(/^(?:assets|static)\/[a-z0-9]+\//);
   });
 });
