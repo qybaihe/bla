@@ -410,6 +410,7 @@ No. BLA is strictly a **Blue Team defensive tool** that hardens **your own** bui
 - [Installation and agent setup](docs/installation.md)
 - [CLI and 31-Tool MCP Catalog](docs/cli-and-mcp.md)
 - [One-click agent defense](docs/one-click-agent-defense.md)
+- [Packed, protected, and signed native binaries](docs/packed-and-protected-binaries.md)
 - [Weave-decoy and source surgery](docs/weave-decoy-mcp.md)
 - [Empirical REA validation report](docs/redteam/empirical-rea-validation.md)
 - [Counter-REA budget matrix](.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
