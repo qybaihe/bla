@@ -370,12 +370,12 @@ export function defendTarget(
     onOutput?.(manifestPath);
     stages.push({
       stage: "5-defense-attestation-manifest",
-      status: "passed",
+      status: verification.overallPassed ? "passed" : "warn",
       headline: `Emitted ${
         manifestSigned ? "ed25519-signed" : "unsigned"
       } Counter-REA attestation manifest${
         manifestSigned ? "" : " (not ed25519-signed)"
-      } to ${manifestPath}`,
+      } to ${manifestPath}${verification.overallPassed ? "" : " (structural verification failed)"}`,
     });
   }
 
