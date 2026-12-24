@@ -21,6 +21,8 @@ concurrency:
 jobs:
   build-and-verify:
     name: Build and verify release tarballs
+    # workflow_dispatch can select any branch; a release must come from main.
+    if: ${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
