@@ -40,6 +40,8 @@ const FORBIDDEN_STEMS = [
 
 const LANGS: readonly NativeHeaderLanguage[] = ["c", "rust", "go"];
 const SEEDS = Array.from({ length: 24 }, (_, i) => `hdr-stem-seed-${i}`);
+/** Windows toolchains emit / require a `.exe` suffix for CreateProcess to launch the binary. */
+const EXE = process.platform === "win32" ? ".exe" : "";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -147,12 +149,12 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
             ].join("\n"),
           );
           for (const opt of ["-O0", "-O2"]) {
-            const bin = join(dir, `app-${opt.slice(1)}`);
+            const bin = join(dir, `app-${opt.slice(1)}${EXE}`);
             execFileSync(cc, ["-std=c11", "-Wall", "-Wextra", "-Werror", opt, main, "-o", bin], {
               stdio: "pipe",
             });
             const ran = spawnSync(bin, [], { encoding: "utf8" });
-            expect(ran.status, `${cc} ${seed} ${opt}: ${ran.stderr}`).toBe(0);
+            expect(ran.status, `${cc} ${seed} ${opt}: ${ran.error?.message ?? ran.stderr}`).toBe(0);
             expect(ran.stdout.trim()).toMatch(/^\d+$/);
           }
 
@@ -181,10 +183,11 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
         mixed,
         '#include "hdr_a.h"\n#include "hdr_b.h"\nint main(void) { return BLA_SHIELD_ANCHOR(3) != BLA_SHIELD_ANCHOR(3); }\n',
       );
-      execFileSync(cCompilers[0]!, ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", mixed, "-o", join(dir, "mixed")], {
+      const mixedBin = join(dir, `mixed${EXE}`);
+      execFileSync(cCompilers[0]!, ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", mixed, "-o", mixedBin], {
         stdio: "pipe",
       });
-      expect(spawnSync(join(dir, "mixed"), []).status).toBe(0);
+      expect(spawnSync(mixedBin, []).status).toBe(0);
     },
   );
 
@@ -198,7 +201,7 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
       main,
       '#include "bla_shield.h"\nint main() { return BLA_SHIELD_ANCHOR(11) != BLA_SHIELD_ANCHOR(11); }\n',
     );
-    const bin = join(dir, "app-cxx");
+    const bin = join(dir, `app-cxx${EXE}`);
     execFileSync(cxxCompilers[0]!, ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2", main, "-o", bin], {
       stdio: "pipe",
     });
@@ -230,10 +233,10 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
           "",
         ].join("\n"),
       );
-      const bin = join(dir, "app-rs");
+      const bin = join(dir, `app-rs${EXE}`);
       execFileSync("rustc", ["--edition", "2021", main, "-o", bin], { stdio: "pipe" });
       const ran = spawnSync(bin, [], { encoding: "utf8" });
-      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.status, ran.error?.message ?? ran.stderr).toBe(0);
       expect(ran.stdout.trim()).toMatch(/^\d+$/);
     }
   });
@@ -260,9 +263,10 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
         ].join("\n"),
       );
       execFileSync("go", ["vet", "./..."], { cwd: dir, stdio: "pipe", timeout: 60_000 });
-      execFileSync("go", ["build", "-o", join(dir, "app-go"), "."], { cwd: dir, stdio: "pipe", timeout: 60_000 });
-      const ran = spawnSync(join(dir, "app-go"), [], { encoding: "utf8" });
-      expect(ran.status, ran.stderr).toBe(0);
+      const goBin = join(dir, `app-go${EXE}`);
+      execFileSync("go", ["build", "-o", goBin, "."], { cwd: dir, stdio: "pipe", timeout: 60_000 });
+      const ran = spawnSync(goBin, [], { encoding: "utf8" });
+      expect(ran.status, ran.error?.message ?? ran.stderr).toBe(0);
       expect(ran.stdout.trim()).toMatch(/^\d+$/);
     }
   }, 130_000);
