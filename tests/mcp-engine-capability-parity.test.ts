@@ -41,6 +41,8 @@ const EXPECTED_MCP_ENGINE_CAPABILITIES: ReadonlyArray<{
       "output_directory",
       "apply",
       "restore",
+      "smoke_cmd",
+      "smoke_timeout",
       "exclude",
     ],
   },

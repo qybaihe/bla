@@ -23,17 +23,24 @@ import { isKnownBlaOutput, registerBlaOutput, resolveBlaStateRoot } from "../cor
 import { lintPlaintextSecretsFile } from "./plaintext-secret-lint.js";
 import {
   BLA_BUILD_OUTPUT_DIR_NAMES,
+  DEFAULT_SMOKE_TIMEOUT_MS,
+  MAX_SMOKE_TIMEOUT_MS,
   applyHardenedOutputs,
   collectApplyCandidates,
   isInsideBuildOutput,
   listAppliedFiles,
+  parseSmokeCommand,
   resolveApplyStateDirectory,
+  resolveSmokeTimeoutMs,
   restoreAppliedOriginals,
+  runSmokeGateWithRollback,
   suspendAppliedOutputs,
   withApplyTransaction,
+  withApplyTransactionAsync,
   type HardenApplyReport,
 } from "./harden-apply.js";
 import { sanitizeTerminalText } from "../core/terminal-text.js";
+import { formatSmokeGateLines } from "../ui/reporter.js";
 import { walkBounded } from "../core/walk.js";
 import {
   isDevToolingFile,
@@ -41,7 +48,7 @@ import {
   readPythonDeclaredEntryModules,
   readPackageToolingScripts,
 } from "../core/dev-tooling.js";
-import type { ArtifactFormat, ProtectionIntensity } from "../core/types.js";
+import type { ArtifactFormat, HardenSmokeReport, ProtectionIntensity } from "../core/types.js";
 import { BLA_IDENTITY } from "../identity.js";
 import {
   defendTarget,
@@ -437,6 +444,23 @@ export interface HardenProjectOptions {
   readonly apply?: boolean;
   /** Override the per-user directory that holds apply backups (tests / CI caches). */
   readonly applyStateRoot?: string;
+  /**
+   * Opt-in post-apply smoke command (CLI `--smoke-cmd`, MCP `smoke_cmd`).
+   * Requires `apply: true` and refuses `dryRun: true`. Parsed into argv and
+   * spawned with `shell: false` in the project root after promotion; on non-zero
+   * exit, timeout, cancellation, or spawn error, the promoted files are rolled
+   * back via `restoreAppliedOriginals` and `overallSuccess` is false. Passing
+   * smoke is a user-chosen probe, never a proof of equivalence
+   * (`functionalIntegrityVerified` stays false). Runs asynchronously — call
+   * `hardenProjectAsync` (the CLI and MCP `bla_harden` do so automatically).
+   */
+  readonly smokeCmd?: string;
+  /**
+   * Timeout in milliseconds for `smokeCmd` (CLI `--smoke-timeout`, MCP
+   * `smoke_timeout`). Positive integer up to 3,600,000 ms (default 120,000 ms).
+   * Requires `smokeCmd`.
+   */
+  readonly smokeTimeoutMs?: number;
   readonly maxArtifacts?: number;
   /**
    * Skip the first N discovered artifacts. Pair it with `maxArtifacts` to page a
@@ -651,6 +675,12 @@ export interface HardenProjectReport {
   readonly written?: readonly string[];
   /** Outcome of the `apply` promotion (present whenever `apply` was requested). */
   readonly apply?: HardenApplyReport;
+  /**
+   * Outcome of the opt-in post-apply smoke gate (`smokeCmd` / `--smoke-cmd`).
+   * Present only when a smoke command was requested and ran after promotion.
+   * A passing smoke command is a user-chosen probe, never a proof of equivalence.
+   */
+  readonly smoke?: HardenSmokeReport;
   /**
    * Protectable artifacts outside every build-output directory that an `apply`
    * run left alone (project-relative). Harden them without `apply` if they ship.
@@ -1547,16 +1577,53 @@ function resolveRuntimeEntries(absDir: string): ReadonlySet<string> {
   return entries;
 }
 
-/**
- * One-sentence Counter-REA hardening: discover every protectable build artifact
- * under a project/build directory and run the full audit→defend→verify pipeline
- * with the bankrupt profile. Modelled on REA's `npx rea-agents setup` simplicity.
- *
- * Usage: `bla harden .` / MCP `bla_harden` with `{ "directory": "." }`
- */
-export function hardenProject(
-  rawOptions: HardenProjectOptions = {},
-): HardenProjectReport {
+export { DEFAULT_SMOKE_TIMEOUT_MS, MAX_SMOKE_TIMEOUT_MS, parseSmokeCommand };
+
+interface ExecuteHardenApplyParams {
+  readonly absDir: string;
+  readonly stateDirectory: string;
+  readonly stagingRoot: string;
+  readonly rawOptions: HardenProjectOptions;
+  readonly projectConfig: BlaProjectConfig | undefined;
+  readonly configuredRoot: string | undefined;
+  readonly buildDirNames: readonly string[];
+  readonly buildRoots: readonly string[];
+  readonly rootIsBuildOutput: boolean;
+}
+
+type PreparedHardenProject =
+  | { readonly kind: "report"; readonly report: HardenProjectReport }
+  | {
+      readonly kind: "apply";
+      readonly dryRun: boolean;
+      readonly stateDirectory: string;
+      readonly clearStaleLock: boolean;
+      readonly applyParams: ExecuteHardenApplyParams;
+    };
+
+function validateHardenSmokeOptions(options: HardenProjectOptions): void {
+  const hasCmd = options.smokeCmd !== undefined;
+  const hasTimeout = options.smokeTimeoutMs !== undefined;
+  if (!hasCmd && !hasTimeout) return;
+  if (hasTimeout && !hasCmd) {
+    throw new Error("--smoke-timeout / smokeTimeoutMs requires --smoke-cmd / smokeCmd.");
+  }
+  if (options.apply !== true) {
+    throw new Error(
+      "--smoke-cmd requires --apply (MCP: smoke_cmd requires apply: true); a smoke command gates promoted build output.",
+    );
+  }
+  if (options.dryRun === true) {
+    throw new Error(
+      "--smoke-cmd cannot be combined with --dry-run (MCP: dry_run: true); a preview promotes nothing to smoke-test.",
+    );
+  }
+  resolveSmokeTimeoutMs(options.smokeTimeoutMs);
+  parseSmokeCommand(options.smokeCmd!);
+}
+
+function prepareHardenProject(rawOptionsInput: HardenProjectOptions): PreparedHardenProject {
+  let rawOptions = rawOptionsInput;
   // Match MCP `bla_harden`, `encryptStrings`, and `applyBindScope`: an empty or
   // whitespace-only output root means "use the default", not `process.cwd()`.
   if (rawOptions.outputDirectory !== undefined && rawOptions.outputDirectory.trim().length === 0) {
@@ -1584,11 +1651,14 @@ export function hardenProject(
           "restore the originals first (bla harden --restore / bla_harden { restore: true }), or rebuild the project.",
       );
     }
-    return withNextSteps(
-      rememberHardenedOutputs(hardenProjectCore(rawOptions, {}), rawOptions.applyStateRoot),
-      rawOptions,
-      absDir,
-    );
+    return {
+      kind: "report",
+      report: withNextSteps(
+        rememberHardenedOutputs(hardenProjectCore(rawOptions, {}), rawOptions.applyStateRoot),
+        rawOptions,
+        absDir,
+      ),
+    };
   }
 
   if (Math.max(0, Math.floor(rawOptions.offset ?? 0)) > 0) {
@@ -1632,16 +1702,67 @@ export function hardenProject(
       (rawOptions.outputDirectory !== undefined && overlaps(physicalState))) {
     throw new Error("Apply staging and backup storage must stay separate from the build tree and from each other.");
   }
-  const executeApply = (): HardenProjectReport =>
-    executeHardenApply({
+  return {
+    kind: "apply",
+    dryRun,
+    stateDirectory,
+    clearStaleLock: rawOptions.clearStaleLock === true,
+    applyParams: {
       absDir, stateDirectory, stagingRoot, rawOptions, projectConfig, configuredRoot, buildDirNames, buildRoots,
       rootIsBuildOutput,
-    });
-  return dryRun
-    ? executeApply()
-    : withApplyTransaction(stateDirectory, executeApply, {
-        clearStaleLock: rawOptions.clearStaleLock === true,
-      });
+    },
+  };
+}
+
+/**
+ * One-sentence Counter-REA hardening: discover every protectable build artifact
+ * under a project/build directory and run the full audit→defend→verify pipeline
+ * with the bankrupt profile. Modelled on REA's `npx rea-agents setup` simplicity.
+ *
+ * Usage: `bla harden .` / MCP `bla_harden` with `{ "directory": "." }`
+ *
+ * For the opt-in post-apply smoke gate (`smokeCmd`), call
+ * {@link hardenProjectAsync}; the CLI and MCP `bla_harden` do so automatically.
+ */
+export function hardenProject(
+  rawOptions: HardenProjectOptions = {},
+): HardenProjectReport {
+  validateHardenSmokeOptions(rawOptions);
+  if (rawOptions.smokeCmd !== undefined) {
+    throw new Error(
+      "smokeCmd runs a child process with timeout and process-tree cleanup and is asynchronous; call hardenProjectAsync() (the CLI and MCP bla_harden use it automatically).",
+    );
+  }
+  const prepared = prepareHardenProject(rawOptions);
+  if (prepared.kind === "report") return prepared.report;
+  return prepared.dryRun
+    ? executeHardenApply(prepared.applyParams)
+    : withApplyTransaction(
+        prepared.stateDirectory,
+        () => executeHardenApply(prepared.applyParams),
+        { clearStaleLock: prepared.clearStaleLock },
+      );
+}
+
+/**
+ * Async counterpart of {@link hardenProject} that additionally supports the
+ * opt-in post-apply smoke gate (`smokeCmd` / `smokeTimeoutMs`). Without
+ * `smokeCmd` it delegates straight to {@link hardenProject}.
+ */
+export async function hardenProjectAsync(
+  rawOptions: HardenProjectOptions = {},
+): Promise<HardenProjectReport> {
+  validateHardenSmokeOptions(rawOptions);
+  if (rawOptions.smokeCmd === undefined) {
+    return hardenProject(rawOptions);
+  }
+  const prepared = prepareHardenProject(rawOptions);
+  if (prepared.kind === "report") return prepared.report;
+  return withApplyTransactionAsync(
+    prepared.stateDirectory,
+    () => executeHardenApplyWithSmoke(prepared.applyParams),
+    { clearStaleLock: prepared.clearStaleLock },
+  );
 }
 
 const PARENT_PROJECT_MANIFEST_NAMES: readonly string[] = [
@@ -1672,34 +1793,32 @@ function hardenRootIsBuildOutput(absDir: string, parentConfiguredRoot: string | 
   return PARENT_PROJECT_MANIFEST_NAMES.some((name) => existsSync(join(parentDir, name)));
 }
 
-function executeHardenApply(params: {
-  readonly absDir: string;
-  readonly stateDirectory: string;
-  readonly stagingRoot: string;
-  readonly rawOptions: HardenProjectOptions;
-  readonly projectConfig: BlaProjectConfig | undefined;
-  readonly configuredRoot: string | undefined;
-  readonly buildDirNames: readonly string[];
-  readonly buildRoots: readonly string[];
-  readonly rootIsBuildOutput: boolean;
-}): HardenProjectReport {
+type PromotedHardenApply =
+  | { readonly kind: "report"; readonly report: HardenProjectReport }
+  | {
+      readonly kind: "promoted";
+      readonly base: HardenProjectReport;
+      readonly applyReport: HardenApplyReport;
+    };
+
+function promoteHardenApply(params: ExecuteHardenApplyParams): PromotedHardenApply {
   const { absDir, stateDirectory, stagingRoot, rawOptions, projectConfig, configuredRoot, buildDirNames, buildRoots, rootIsBuildOutput } = params;
   const dryRun = rawOptions.dryRun === true;
   const relOfProject = (path: string): string => relative(absDir, path).split(sep).join("/");
-  const coreOptions: HardenProjectOptions = { ...rawOptions, outputDirectory: stagingRoot };
-  const refuse = (reason: string, sourceFiles?: readonly string[]): HardenProjectReport => {
+  const { smokeCmd: _smokeCmd, smokeTimeoutMs: _smokeTimeoutMs, ...coreBaseOptions } = rawOptions;
+  const coreOptions: HardenProjectOptions = { ...coreBaseOptions, outputDirectory: stagingRoot };
+  const refuse = (reason: string, sourceFiles?: readonly string[]): PromotedHardenApply => {
     const preview = hardenProjectCore({ ...coreOptions, dryRun: true }, { buildOutputOnly: true });
-    return withNextSteps(
-      {
+    return {
+      kind: "report",
+      report: {
         ...preview,
         dryRun,
         overallSuccess: false,
         wouldOverwrite: [],
         apply: { status: "refused", reason, ...(sourceFiles ? { sourceFiles } : {}) },
       },
-      rawOptions,
-      absDir,
-    );
+    };
   };
   // Originals first: discovery and the lints must see what the build produced,
   // not the hardened bytes of the previous promotion. `suspension.resume()`
@@ -1745,8 +1864,9 @@ function executeHardenApply(params: {
               outputExisted: true,
             };
           });
-          return withNextSteps(
-            {
+          return {
+            kind: "report",
+            report: {
               ...preview,
               discoveredCount: plannedArtifacts.length,
               overallSuccess: false,
@@ -1759,9 +1879,7 @@ function executeHardenApply(params: {
                 applied: previouslyApplied,
               },
             },
-            rawOptions,
-            absDir,
-          );
+          };
         }
       }
       return refuse(
@@ -1790,8 +1908,9 @@ function executeHardenApply(params: {
 
     if (dryRun) {
       const preview = hardenProjectCore(coreOptions, { buildOutputOnly: true });
-      return withNextSteps(
-        {
+      return {
+        kind: "report",
+        report: {
           ...preview,
           // The staging tree is BLA-private state, not something of the user's.
           wouldOverwrite: preview.artifacts.map((a) => a.inputPath),
@@ -1801,9 +1920,7 @@ function executeHardenApply(params: {
           },
           ...(notPromoted.length > 0 ? { notPromoted } : {}),
         },
-        rawOptions,
-        absDir,
-      );
+      };
     }
 
     if (rawOptions.outputDirectory === undefined) {
@@ -1815,7 +1932,7 @@ function executeHardenApply(params: {
       hardenProjectCore(coreOptions, { buildOutputOnly: true, writtenOutputPaths }),
       rawOptions.applyStateRoot,
     );
-    const base = {
+    const base: HardenProjectReport = {
       ...report,
       wouldOverwrite: [] as readonly string[],
       ...(notPromoted.length > 0 ? { notPromoted } : {}),
@@ -1825,8 +1942,9 @@ function executeHardenApply(params: {
       return refuse(unreadable);
     }
     if (!report.overallSuccess) {
-      return withNextSteps(
-        {
+      return {
+        kind: "report",
+        report: {
           ...base,
           apply: {
             status: "refused",
@@ -1837,9 +1955,7 @@ function executeHardenApply(params: {
                 : "; the build output is unchanged."),
           },
         },
-        rawOptions,
-        absDir,
-      );
+      };
     }
     if (report.integrityCoveragePath !== undefined) {
       const stagedMatrix = stageApplyCoverageMatrix(
@@ -1863,15 +1979,57 @@ function executeHardenApply(params: {
       }),
     }, true);
     promoted = applyReport.status === "applied";
-    return withNextSteps(
-      { ...base, overallSuccess: promoted, apply: applyReport },
-      rawOptions,
-      absDir,
-    );
+    if (!promoted) {
+      return { kind: "report", report: { ...base, overallSuccess: false, apply: applyReport } };
+    }
+    return { kind: "promoted", base, applyReport };
   } finally {
     if (promoted) suspension?.discard();
     else suspension?.resume();
   }
+}
+
+function executeHardenApply(params: ExecuteHardenApplyParams): HardenProjectReport {
+  const outcome = promoteHardenApply(params);
+  if (outcome.kind === "report") {
+    return withNextSteps(outcome.report, params.rawOptions, params.absDir);
+  }
+  return withNextSteps(
+    { ...outcome.base, overallSuccess: true, apply: outcome.applyReport },
+    params.rawOptions,
+    params.absDir,
+  );
+}
+
+async function executeHardenApplyWithSmoke(params: ExecuteHardenApplyParams): Promise<HardenProjectReport> {
+  const outcome = promoteHardenApply(params);
+  if (outcome.kind === "report") {
+    return withNextSteps(outcome.report, params.rawOptions, params.absDir);
+  }
+  const { rawOptions, absDir, stateDirectory } = params;
+  const smoke = await runSmokeGateWithRollback({
+    projectDirectory: absDir,
+    stateDirectory,
+    command: rawOptions.smokeCmd!,
+    ...(rawOptions.smokeTimeoutMs !== undefined ? { timeoutMs: rawOptions.smokeTimeoutMs } : {}),
+    ...(rawOptions.signal !== undefined ? { signal: rawOptions.signal } : {}),
+  });
+  const passed =
+    smoke.exitCode === 0 &&
+    !smoke.timedOut &&
+    !smoke.rolledBack &&
+    smoke.error === undefined;
+  return withNextSteps(
+    {
+      ...outcome.base,
+      overallSuccess: passed,
+      apply: outcome.applyReport,
+      smoke,
+      ...(rawOptions.signal?.aborted === true ? { cancelled: true } : {}),
+    },
+    rawOptions,
+    absDir,
+  );
 }
 
 /**
@@ -2035,9 +2193,38 @@ function withNextSteps(
     steps.push(
       'A file the shield cannot process at all (a parse error, syntax it does not support) can be left out on purpose: repeat with it in "exclude". It then ships unprotected and is listed under excluded — never exclude a file just to get past a packaging refusal.',
     );
+  } else if (report.smoke?.rolledBack === true) {
+    const smoke = report.smoke;
+    const cause = smoke.timedOut
+      ? `timed out after ${smoke.timeoutMs} ms (child process tree killed)`
+      : smoke.error !== undefined
+        ? `could not run (${smoke.error})`
+        : `exited with code ${smoke.exitCode ?? "null"}`;
+    const restoredCount = smoke.rollback?.restored?.length ?? 0;
+    const removedCount = smoke.rollback?.removed?.length ?? 0;
+    if (smoke.rollbackVerified === true) {
+      steps.push(
+        `Smoke command ${cause}; the promoted build output was rolled back automatically (${restoredCount} original file(s) restored${removedCount > 0 ? `, ${removedCount} apply-created file(s) removed` : ""}, SHA-256 verified). Nothing from this promotion remains in the build output.`,
+      );
+    } else {
+      const skipped = smoke.rollback?.skippedModified ?? [];
+      const detail =
+        smoke.rollback?.reason ??
+        (skipped.length > 0
+          ? `${skipped.length} file(s) changed during the smoke run and were left alone: ${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? ", …" : ""}`
+          : "see smoke.rollback");
+      steps.push(
+        `Smoke command ${cause}; automatic rollback did NOT fully verify (${detail}${smoke.rollback?.backupDirectory !== undefined ? `; originals remain in ${smoke.rollback.backupDirectory}` : ""}). Inspect the build output before shipping.`,
+      );
+    }
+    steps.push(
+      'Find the artifact or hot path behind the failure and harden again with that file in "exclude" (CLI --exclude; it then ships unprotected) or at a lower "intensity", keeping --smoke-cmd / smoke_cmd so the next promotion is gated too.',
+    );
   } else if (report.apply?.status === "applied") {
     steps.push(
-      `The build output now holds the hardened files (${(report.apply.applied ?? []).slice(0, 4).join(", ")}${(report.apply.applied?.length ?? 0) > 4 ? ", …" : ""}). Run the project's own tests or a smoke run against it before shipping — BLA checks structure, not your behaviour. If something breaks or a hot path is too slow: restore, then harden again at a lower intensity or with that one file in "exclude", and say so.`,
+      report.smoke?.ran === true
+        ? `The build output now holds the hardened files (${(report.apply.applied ?? []).slice(0, 4).join(", ")}${(report.apply.applied?.length ?? 0) > 4 ? ", …" : ""}) and the smoke command exited 0. A smoke command is a user-chosen probe, not a proof of equivalence — functionalIntegrityVerified stays false, so still run the project's full test suite before shipping.`
+        : `The build output now holds the hardened files (${(report.apply.applied ?? []).slice(0, 4).join(", ")}${(report.apply.applied?.length ?? 0) > 4 ? ", …" : ""}). Run the project's own tests or a smoke run against it before shipping — BLA checks structure, not your behaviour. If something breaks or a hot path is too slow: restore, then harden again at a lower intensity or with that one file in "exclude", and say so.`,
     );
     steps.push(
       "Every rebuild regenerates unprotected output: harden with apply again after each build (for example from the postbuild script).",
@@ -4923,7 +5110,11 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
   if (report.apply !== undefined) {
     const applied = report.apply.applied ?? [];
     if (report.apply.status === "applied") {
-      lines.push(`Applied: ${applied.length} build-output file(s) now hold the hardened bytes`);
+      lines.push(
+        report.smoke?.rolledBack === true
+          ? `Applied then rolled back: ${applied.length} build-output file(s) were promoted before the smoke gate failed`
+          : `Applied: ${applied.length} build-output file(s) now hold the hardened bytes`,
+      );
       for (const rel of applied) lines.push(`  ⇒ ${safe(rel)}`);
       for (const rel of report.apply.added ?? []) lines.push(`  + ${safe(rel)}`);
     } else if (report.apply.status === "planned") {
@@ -4932,6 +5123,9 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
     } else {
       lines.push(`Apply ${report.apply.status.toUpperCase()}: ${safe(report.apply.reason ?? "")}`);
     }
+  }
+  if (report.smoke !== undefined) {
+    lines.push(...formatSmokeGateLines(report.smoke));
   }
   if (report.nextSteps !== undefined && report.nextSteps.length > 0) {
     lines.push("Next:");
