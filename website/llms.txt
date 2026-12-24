@@ -34,4 +34,4 @@ npx bla-agents@latest benchmark
 - [GitHub Repository (`qybaihe/bla`)](https://github.com/qybaihe/bla)
 - [npm Package (`bla-agents`)](https://www.npmjs.com/package/bla-agents)
 - [Configuration JSON Schema (`bla.config.v1.json`)](https://bla.tools/schemas/bla.config.v1.json)
-- [Signed Defense Manifest Schema (`defense-manifest-v1.json`)](https://bla.tools/schemas/defense-manifest-v1.json)
+- [Defense Manifest Schema (`defense-manifest-v1.json`)](https://bla.tools/schemas/defense-manifest-v1.json)

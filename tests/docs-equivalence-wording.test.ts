@@ -25,6 +25,14 @@ describe("public equivalence wording matches the README caveat", () => {
     expect(llms).not.toContain("100% runtime equivalence");
   });
 
+  it("llms.txt does not call the unsigned manifest schema signed", () => {
+    const llms = read("website/llms.txt");
+    // The schema describes optional signatures; it is not itself a signed
+    // schema document.
+    expect(llms).not.toContain("Signed Defense Manifest Schema");
+    expect(llms).toContain("Defense Manifest Schema (`defense-manifest-v1.json`)");
+  });
+
   it("SECURITY.md supported versions cover the current minor line", () => {
     const security = read("SECURITY.md");
     expect(security).toContain("| 3.10.x | Yes |");
