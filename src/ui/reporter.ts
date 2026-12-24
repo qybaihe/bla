@@ -404,6 +404,10 @@ export function formatOneClickDefenseReport(rep: OneClickDefenseReport): string 
     lines.push(`  [${badge}] ${ANSI.bold}${st.stage}${ANSI.reset}: ${sanitizeTerminalText(st.headline)}`);
   }
 
+  for (const warning of rep.protection.protectionWarnings ?? []) {
+    lines.push(`  ${ANSI.yellow}⚠ ${sanitizeTerminalText(warning)}${ANSI.reset}`);
+  }
+
   lines.push(
     "",
     `${ANSI.bold}${ANSI.yellow}── Resource Exhaustion (耗尽对方算力与预算) ────────────────────────────────────${ANSI.reset}`,

@@ -132,6 +132,8 @@ Use BLA when valuable business logic must ship to a user-controlled device, you 
 
 BLA raises analysis cost. It does not encrypt an application or guarantee secrecy from a determined analyst. Keep private API keys, signing keys, and master secrets on a server. Use code signing, authorization, and server-side validation where they belong.
 
+Harden native binaries **before** signing or packing them. A code-signed Mach-O (`LC_CODE_SIGNATURE`) or Authenticode PE, an EOF-relative archive (PyInstaller, `deno compile`, ZIP-SFX, Nuitka onefile), and a pre-packed image (UPX, VMProtect, Themida/WinLicense, Enigma, MPRESS) are kept byte-exact and reported through `protectionSkipped` — never as protected. Repacking an `.asar` inside a macOS `.app` whose `Info.plist` pins `ElectronAsarIntegrity` emits a `protectionWarnings` entry naming the stale header hash and the required `codesign` re-sign step, and leaves that `Info.plist` byte-exact.
+
 ## Evidence and limits
 
 | Evidence | Scope | Result | Limit |

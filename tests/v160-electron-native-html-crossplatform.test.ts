@@ -463,7 +463,7 @@ describe("v1.6.0 Signed & Standalone Native Binary Integrity Guard + Sidecar Dec
     expect(protectNativeBinary(sfx).buffer.equals(sfx)).toBe(true);
   });
 
-  it("defendTarget preserves executable mode bits (0o755), emits .bunfs-snapshot sidecar, passes verification, and passes strict macOS codesign when clang/codesign exist", () => {
+  it("defendTarget preserves executable mode bits (0o755), emits .bunfs-snapshot sidecar, honestly reports skipped protection, and passes strict macOS codesign when clang/codesign exist", () => {
     const dir = makeTempDir("bla-native-signed-");
 
     // Always verify synthetic Authenticode PE end-to-end across all OSes
@@ -479,8 +479,18 @@ describe("v1.6.0 Signed & Standalone Native Binary Integrity Guard + Sidecar Dec
     expect(readFileSync(peOut).equals(signedPeBytes)).toBe(true);
     expect(existsSync(`${peOut}.bunfs-snapshot`)).toBe(true);
     expect(detectBunStandaloneGraph(readFileSync(`${peOut}.bunfs-snapshot`)).kind).not.toBe("none");
-    expect(peReport.protection.afterAudit.protectionStatus).toBe("BLA_PROTECTED");
-    expect(peReport.verification.overallPassed).toBe(true);
+    // Honesty: the PE is byte-exact, so the sibling decoy graph must not flip
+    // the audit verdict to BLA_PROTECTED or count as a countered vector.
+    expect(peReport.protection.protectionSkipped).toMatch(/Authenticode/i);
+    expect(peReport.protection.counteredReaVectors).not.toContain("bun-standalone-module-graph");
+    expect(peReport.protection.metrics.decoyFunctionsInjected).toBe(0);
+    expect(peReport.protection.metrics.chaffPayloadsEmbedded).toBe(0);
+    expect(peReport.protection.afterAudit.protectionStatus).not.toBe("BLA_PROTECTED");
+    expect(peReport.protection.afterAudit.reaSimulation.triggeredResourceLimits).toContain(
+      "eof-carrier-preserved-unprotected",
+    );
+    expect(peReport.verification.overallPassed).toBe(false);
+    expect(peReport.overallSuccess).toBe(false);
 
     // On macOS with clang + codesign, verify a real compiled Mach-O binary under `codesign --strict`
     if (process.platform === "darwin") {
@@ -506,7 +516,11 @@ describe("v1.6.0 Signed & Standalone Native Binary Integrity Guard + Sidecar Dec
         expect(readFileSync(machoOut).equals(origBytes)).toBe(true);
         expect((statSync(machoOut).mode & 0o111) !== 0).toBe(true);
         expect(existsSync(`${machoOut}.bunfs-snapshot`)).toBe(true);
-        expect(machoReport.verification.overallPassed).toBe(true);
+        expect(machoReport.protection.protectionSkipped).toMatch(/LC_CODE_SIGNATURE/);
+        expect(machoReport.protection.counteredReaVectors).not.toContain("bun-standalone-module-graph");
+        expect(machoReport.protection.afterAudit.protectionStatus).not.toBe("BLA_PROTECTED");
+        expect(machoReport.verification.overallPassed).toBe(false);
+        expect(machoReport.overallSuccess).toBe(false);
 
         // Strict Apple code-signature verification + actual execution must both succeed!
         const verifySign = spawnSync("codesign", ["-vvv", "--strict", machoOut], {

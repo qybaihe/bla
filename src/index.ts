@@ -137,9 +137,12 @@ export {
   inspectNativeBinary,
   protectNativeBinary,
   detectNativeEofAppendHazard,
+  detectNativePacker,
+  detectNativePackerInFile,
   buildDecoyRustAuditablePayload,
   type Elf64LayoutSummary,
   type NativeEofAppendHazard,
+  type NativePackerSignature,
 } from "./shields/formats/native.js";
 export {
   BUN_TRAILER,
