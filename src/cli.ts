@@ -143,6 +143,10 @@ Options:
   --self-seal                 Opt-in self-seal / sibling-module integrity binding for JS/Node targets (issue #40.5); OFF by default
   --self-seal-sibling-glob <a,b>  Comma-separated globs (cwd-relative) expanded into self-seal sibling paths; requires --self-seal (protect only)
   --self-seal-allow-inspector  Keep self-seal sibling/self-digest checks but let a debugger attach (drops the inspector fingerprint); requires --self-seal
+  --browser-self-seal         Opt-in browser-safe self-seal for browser bundles / Electron renderer scripts (web primitives only,
+                              folded into the opaque seed; raises tamper cost, not white-box secrecy); OFF by default
+  --browser-self-seal-mode <m>  Browser self-seal mode: sync-tostring (default) or async-module (TLA-capable ESM only);
+                              requires --browser-self-seal
   --sidecar-entangle          Opt-in sidecar/entry entanglement strip⇒fail for CommonJS & ESM JS/Python/ASAR + WASM/Bun/.pyc/GGUF/Safetensors notes (issue #40); ESM static imports still evaluate before the entry hook; OFF by default
   --wasm-preserve-exports <a,b>  Comma-separated WASM export names to keep as public ABI (issue #40.3)
   --exclude <a,b>             harden: comma-separated project-relative paths or globs to leave out (repeatable); for the
@@ -206,6 +210,8 @@ interface ParsedCliArgs {
   readonly llmDirectives: boolean;
   readonly weaveDecoys: boolean;
   readonly selfSeal: boolean;
+  readonly browserSelfSeal: boolean;
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
   readonly selfSealAllowInspector: boolean;
   readonly selfSealSiblingGlobs: readonly string[];
   readonly sidecarEntangle: boolean;
@@ -277,6 +283,7 @@ const CLI_VALUE_FLAGS = new Set<string>([
   "--wasm-preserve-exports",
   "--exclude",
   "--self-seal-sibling-glob",
+  "--browser-self-seal-mode",
   "--base-dir",
   "--max-artifacts",
   "--offset",
@@ -304,6 +311,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let llmDirectives = false;
   let weaveDecoys = false;
   let selfSeal = false;
+  let browserSelfSeal = false;
+  let browserSelfSealMode: "sync-tostring" | "async-module" | undefined;
   let selfSealAllowInspector = false;
   let selfSealSiblingGlobs: string[] = [];
   let sidecarEntangle = false;
@@ -469,6 +478,17 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       weaveDecoys = true;
     } else if (arg === "--self-seal") {
       selfSeal = true;
+    } else if (arg === "--browser-self-seal") {
+      browserSelfSeal = true;
+    } else if (arg === "--browser-self-seal-mode") {
+      const value = readFlagValue("--browser-self-seal-mode");
+      if (value !== undefined) {
+        if (value === "sync-tostring" || value === "async-module") {
+          browserSelfSealMode = value;
+        } else {
+          argErrors.push("--browser-self-seal-mode must be sync-tostring or async-module");
+        }
+      }
     } else if (arg === "--self-seal-allow-inspector") {
       selfSealAllowInspector = true;
     } else if (arg === "--self-seal-sibling-glob") {
@@ -669,6 +689,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   if (selfSealAllowInspector && !selfSeal) {
     argErrors.push("--self-seal-allow-inspector requires --self-seal");
   }
+  if (browserSelfSealMode !== undefined && !browserSelfSeal) {
+    argErrors.push("--browser-self-seal-mode requires --browser-self-seal");
+  }
 
   // protect has no manifest stage: ProtectionOptions carries no manifest field,
   // so accepting the flags here would silently produce nothing.
@@ -765,6 +788,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     llmDirectives,
     weaveDecoys,
     selfSeal,
+    browserSelfSeal,
+    ...(browserSelfSealMode !== undefined ? { browserSelfSealMode } : {}),
     selfSealAllowInspector,
     selfSealSiblingGlobs,
     sidecarEntangle,
@@ -1134,6 +1159,17 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           llmDirectives: parsed.llmDirectives || loaded.config.llmDirectives === true,
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
+          ...((parsed.browserSelfSeal || loaded.config.browserSelfSeal === true)
+            ? {
+                browserSelfSeal: true,
+                ...((parsed.browserSelfSealMode ?? loaded.config.browserSelfSealMode) !== undefined
+                  ? {
+                      browserSelfSealMode: (parsed.browserSelfSealMode ??
+                        loaded.config.browserSelfSealMode)!,
+                    }
+                  : {}),
+              }
+            : {}),
           ...(parsed.selfSealAllowInspector ? { selfSealAllowInspector: true } : {}),
           sidecarEntangle: parsed.sidecarEntangle || loaded.config.sidecarEntangle === true,
           ...(parsed.requireAgentWeave || loaded.config.requireAgentWeave === true
@@ -1225,6 +1261,17 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           llmDirectives: parsed.llmDirectives || loaded.config.llmDirectives === true,
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
+          ...((parsed.browserSelfSeal || loaded.config.browserSelfSeal === true)
+            ? {
+                browserSelfSeal: true,
+                ...((parsed.browserSelfSealMode ?? loaded.config.browserSelfSealMode) !== undefined
+                  ? {
+                      browserSelfSealMode: (parsed.browserSelfSealMode ??
+                        loaded.config.browserSelfSealMode)!,
+                    }
+                  : {}),
+              }
+            : {}),
           ...(parsed.selfSealAllowInspector ? { selfSealAllowInspector: true } : {}),
           sidecarEntangle: parsed.sidecarEntangle || loaded.config.sidecarEntangle === true,
           ...(parsed.requireAgentWeave || loaded.config.requireAgentWeave === true
@@ -1612,6 +1659,17 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           llmDirectives: parsed.llmDirectives || loaded.config.llmDirectives === true,
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
+          ...((parsed.browserSelfSeal || loaded.config.browserSelfSeal === true)
+            ? {
+                browserSelfSeal: true,
+                ...((parsed.browserSelfSealMode ?? loaded.config.browserSelfSealMode) !== undefined
+                  ? {
+                      browserSelfSealMode: (parsed.browserSelfSealMode ??
+                        loaded.config.browserSelfSealMode)!,
+                    }
+                  : {}),
+              }
+            : {}),
           ...(parsed.selfSealAllowInspector ? { selfSealAllowInspector: true } : {}),
           ...(siblingGlobStatus !== undefined
             ? { selfSealSiblingPaths: siblingGlobStatus.paths }

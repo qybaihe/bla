@@ -20,6 +20,10 @@ import { inspectNativeBinary } from "../shields/formats/native.js";
 import { inspectSqliteBuffer } from "../shields/formats/sqlite.js";
 import { inspectWasmBinary, readWasmCustomSectionContent } from "../shields/formats/wasm.js";
 import { canonicalSelfDigest } from "../shields/runtime/self-seal.js";
+import {
+  verifyBrowserSelfSealInHtml,
+  verifyBrowserSelfSealSyncDigest,
+} from "../shields/runtime/browser-self-seal.js";
 import { jsModuleHasHoistedDependencyGraph } from "../shields/javascript/ast-shield.js";
 import {
   ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
@@ -42,6 +46,8 @@ import {
 
 export interface VerifyTargetOptions {
   readonly selfSealEnabled?: boolean;
+  /** Honesty metadata: true when protect/defend installed the browser-safe self-seal (Wave 4b). */
+  readonly browserSelfSealEnabled?: boolean;
   readonly sidecarEntangleEnabled?: boolean;
   readonly wasmExportRenameApplied?: boolean;
   readonly numericTemplateLeakKnown?: boolean;
@@ -493,9 +499,10 @@ export function verifyTarget(
 
   const autoDetect = options.autoDetectBindings === true;
   const sealRequired = options.selfSealEnabled === true;
+  const browserSealRequired = options.browserSelfSealEnabled === true;
   const sealSupported = afterAudit.detectedFormat === "javascript" ||
     afterAudit.detectedFormat === "typescript" || afterAudit.detectedFormat === "python-source";
-  const sealText = sealSupported && (sealRequired || (autoDetect && options.selfSealEnabled !== false))
+  const sealText = sealSupported && (sealRequired || browserSealRequired || (autoDetect && options.selfSealEnabled !== false))
     ? targetBytes?.toString("latin1")
     : undefined;
   // A selfExpected variable in application code is not a binding. Match the
@@ -517,6 +524,36 @@ export function verifyTarget(
       details: sealMarkers.length === 0
         ? "Required self-seal binding is absent or unsupported for this artifact"
         : "Embedded canonical SHA-256 digest failed offline verification (file tampered or unfinalized after self-seal)",
+    });
+  }
+
+  // Browser self-seal (Wave 4b): `async-module` embeds the canonical self-digest
+  // above (`effectiveSelfSealEnabled`); `sync-tostring` embeds two function-source
+  // digests verified here. A skipped binding never reaches this with `true`.
+  const browserSealSupported = afterAudit.detectedFormat === "javascript" ||
+    afterAudit.detectedFormat === "typescript" || afterAudit.detectedFormat === "html-bundle";
+  const syncBrowserSealVerified =
+    browserSealSupported &&
+    targetBytes !== undefined &&
+    (browserSealRequired || (autoDetect && options.browserSelfSealEnabled !== false)) &&
+    (afterAudit.detectedFormat === "html-bundle"
+      ? verifyBrowserSelfSealInHtml(targetBytes.toString("utf8")).verified
+      : verifyBrowserSelfSealSyncDigest(targetBytes).verified);
+  const effectiveBrowserSelfSealEnabled =
+    browserSealSupported &&
+    ((browserSealRequired && effectiveSelfSealEnabled) || syncBrowserSealVerified);
+  if (
+    browserSealRequired &&
+    !effectiveBrowserSelfSealEnabled &&
+    sealMarkers.length === 0
+  ) {
+    checks.push({
+      id: "browser-self-seal-digest-integrity",
+      name: "Browser Self-Seal Function-Source Digest Integrity",
+      targetReaComponent: "runtime/browser-self-seal.ts",
+      passed: false,
+      details:
+        "Embedded browser self-seal digest failed offline verification (file tampered or unfinalized after browserSelfSeal)",
     });
   }
 
@@ -782,6 +819,7 @@ export function verifyTarget(
       : {}),
     ...(sqliteTrapMode !== undefined ? { sqliteTrapMode } : {}),
     selfSealEnabled: effectiveSelfSealEnabled,
+    browserSelfSealEnabled: effectiveBrowserSelfSealEnabled,
     sidecarEntangleEnabled: effectiveSidecarEntangleEnabled,
     wasmExportRenameApplied: effectiveWasmExportRenameApplied,
     numericTemplateLeakKnown: options.numericTemplateLeakKnown === true,

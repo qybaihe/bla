@@ -115,6 +115,11 @@ import {
 } from "./js-wasm-hydrate-dump-lint.js";
 import { finalizeSelfSealSelfDigest } from "../shields/runtime/self-seal.js";
 import {
+  DEFAULT_BROWSER_SELF_SEAL_MODE,
+  finalizeBrowserSelfSealDigest,
+  type BrowserSelfSealMode,
+} from "../shields/runtime/browser-self-seal.js";
+import {
   ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
   BUN_SIDECAR_COMPANION_SUFFIX,
   derivePublicSidecarSeedTag,
@@ -898,6 +903,11 @@ export function writeFileAtomicSync(
     content.includes("pending-finalize")
   ) {
     content = finalizeSelfSealSelfDigest(content).content;
+    if (typeof content !== "string" || encoding === undefined || encoding === "utf8") {
+      if (content.includes("~browser-seal-")) {
+        content = finalizeBrowserSelfSealDigest(content).content;
+      }
+    }
   }
   writeRawFileAtomicSync(targetPath, content, encoding, writeOptions);
 }
@@ -1202,6 +1212,13 @@ function protectTargetInner(
   /** Inline `<script>` bodies whose AST shield threw and were shipped unchanged. */
   let inlineScriptsFailed = 0;
   let selfSealApplied = false;
+  let browserSelfSealApplied = false;
+  let browserSelfSealModeUsed: BrowserSelfSealMode | undefined;
+  let browserSelfSealSkippedReason: string | undefined;
+  const noteBrowserSelfSealSkip = (reason: string): void => {
+    if (browserSelfSealApplied) return;
+    browserSelfSealSkippedReason ??= reason;
+  };
   let sidecarEntangleApplied = false;
   const sidecarEntangleSkipped = new Set<string>();
   const noteSidecarSkips = (skipped: readonly string[]): void => {
@@ -1284,8 +1301,11 @@ function protectTargetInner(
       }
     }
     const panelSafe = applyPanelDeriveRewrite(raw, seed, intensity, options, absInput);
-    const browserBundle = (options.selfSeal === true || options.sidecarEntangle === true) &&
-      classifyBrowserBundles([{ path: absInput, relativePath: basename(absInput) }], dirname(absInput)).has(absInput);
+    const wantsBrowserSelfSeal = options.browserSelfSeal === true;
+    const browserBundle =
+      options.browserBundleHint ??
+      ((options.selfSeal === true || options.sidecarEntangle === true || wantsBrowserSelfSeal) &&
+        classifyBrowserBundles([{ path: absInput, relativePath: basename(absInput) }], dirname(absInput)).has(absInput));
     if (browserBundle) {
       // A Node integrity binding cannot run in a browser page, so dropping it is
       // correct — but the run must say so. The project-level path already reports
@@ -1303,6 +1323,9 @@ function protectTargetInner(
       }
     }
     const selfSealOpt = browserBundle ? undefined : selfSealTransformOption(options, absOutput);
+    const requestedBrowserSealMode: BrowserSelfSealMode =
+      options.browserSelfSealMode ?? DEFAULT_BROWSER_SELF_SEAL_MODE;
+    if (wantsBrowserSelfSeal) browserSelfSealModeUsed = requestedBrowserSealMode;
     // Refine JS carrier against nearest package.json ("type": "module") BEFORE
     // running the AST shield so `.js` files inside ESM packages without static
     // import/export still get ESM `createRequire(import.meta.url)` self-seal
@@ -1317,9 +1340,29 @@ function protectTargetInner(
       filename: basename(absInput),
       ...(preRefinedCarrier === "module" ? { sourceType: "module" } : {}),
       ...(selfSealOpt !== undefined ? { selfSeal: selfSealOpt } : {}),
+      ...(wantsBrowserSelfSeal
+        ? {
+            browserSelfSeal: {
+              mode: requestedBrowserSealMode,
+              isBrowserTarget: browserBundle,
+            },
+          }
+        : {}),
     });
     noteRenameSkips(transformed.renameSkippedBindings);
     if (transformed.selfSealEnabled) selfSealApplied = true;
+    if (transformed.browserSelfSealEnabled) {
+      browserSelfSealApplied = true;
+      browserSelfSealModeUsed = transformed.browserSelfSealMode ?? requestedBrowserSealMode;
+      browserSelfSealSkippedReason = undefined;
+    } else if (wantsBrowserSelfSeal) {
+      const reason =
+        transformed.browserSelfSealSkipped ?? "browser self-seal could not be installed";
+      noteBrowserSelfSealSkip(reason);
+      protectionWarnings.push(
+        `browserSelfSeal binding was requested but not installed: ${reason}.`,
+      );
+    }
     let finalCode = transformed.code;
 
     if (options.honeySourceMaps !== false) {
@@ -1346,6 +1389,19 @@ function protectTargetInner(
       finalCode = entangled.code;
       noteSidecarSkips(entangled.skipped);
       if (entangled.applied) sidecarEntangleApplied = true;
+    }
+
+    if (browserSelfSealApplied && requestedBrowserSealMode === "sync-tostring") {
+      const finalized = finalizeBrowserSelfSealDigest(finalCode);
+      if (!finalized.applied) {
+        browserSelfSealApplied = false;
+        const reason =
+          "sync-tostring digest could not be finalized against the emitted program (placeholder left in soft-skip state)";
+        noteBrowserSelfSealSkip(reason);
+        protectionWarnings.push(
+          `browserSelfSeal binding was requested but not installed: ${reason}.`,
+        );
+      }
     }
 
     writeProtectedOutput(absOutput, finalCode, "utf8");
@@ -1395,6 +1451,12 @@ function protectTargetInner(
     }
     let inlineScriptsTransformed = 0;
     let scriptIndex = 0;
+    const wantsHtmlBrowserSeal = options.browserSelfSeal === true;
+    const requestedHtmlSealMode: BrowserSelfSealMode =
+      options.browserSelfSealMode ?? DEFAULT_BROWSER_SELF_SEAL_MODE;
+    if (wantsHtmlBrowserSeal) browserSelfSealModeUsed = requestedHtmlSealMode;
+    let htmlBrowserSealApplied = false;
+    let htmlBrowserSealSkipReason: string | undefined;
     let transformedHtml = rawHtml.replace(
       /<script\b([^>]*)>([\s\S]*?)<\/script>/gi,
       (fullMatch, attrs: string, scriptBody: string) => {
@@ -1411,11 +1473,41 @@ function protectTargetInner(
             options,
             `${absInput}#script-${currentIndex}`,
           );
-          const res = transformJavaScriptWithBlaShield(panelSafe, {
-            intensity,
-            seed: scriptSeed,
-            sourceType: tagKind.isModule ? "module" : "script",
-          });
+          const runShield = (withBrowserSeal: boolean) =>
+            transformJavaScriptWithBlaShield(panelSafe, {
+              intensity,
+              seed: scriptSeed,
+              sourceType: tagKind.isModule ? "module" : "script",
+              ...(withBrowserSeal
+                ? { browserSelfSeal: { mode: requestedHtmlSealMode, isBrowserTarget: true } }
+                : {}),
+            });
+          let res = runShield(wantsHtmlBrowserSeal);
+          if (wantsHtmlBrowserSeal && res.browserSelfSealEnabled) {
+            if (requestedHtmlSealMode === "sync-tostring") {
+              // `escapeHtmlInlineScriptBody` rewrites `</script` → `<\/script`
+              // after finalization; inside a sealed function that would desync
+              // the `sync-tostring` digest from `Function.prototype.toString`.
+              // Finalize here (per script) because the outer HTML file is not JS.
+              const fin = /<\/script/i.test(res.code)
+                ? null
+                : finalizeBrowserSelfSealDigest(res.code);
+              if (fin === null || !fin.applied) {
+                htmlBrowserSealSkipReason ??=
+                  fin === null
+                    ? `inline <script> #${currentIndex} contains </script, which HTML escaping rewrites after finalization`
+                    : `inline <script> #${currentIndex}: sync-tostring digest could not be finalized`;
+                res = runShield(false);
+              } else {
+                res = { ...res, code: fin.content };
+                htmlBrowserSealApplied = true;
+              }
+            } else {
+              htmlBrowserSealApplied = true;
+            }
+          } else if (wantsHtmlBrowserSeal && res.browserSelfSealSkipped !== undefined) {
+            htmlBrowserSealSkipReason ??= `inline <script> #${currentIndex}: ${res.browserSelfSealSkipped}`;
+          }
           noteRenameSkips(
             res.renameSkippedBindings,
             `${basename(absInput)}#script-${currentIndex}`,
@@ -1440,11 +1532,34 @@ function protectTargetInner(
       },
     );
     if (inlineScriptsTransformed === 0) {
-      const bootstrapRes = transformJavaScriptWithBlaShield("void 0;\n", {
+      let bootstrapRes = transformJavaScriptWithBlaShield("void 0;\n", {
         intensity,
         seed: `${seed}:html-bootstrap`,
         sourceType: "script",
+        ...(wantsHtmlBrowserSeal
+          ? { browserSelfSeal: { mode: requestedHtmlSealMode, isBrowserTarget: true } }
+          : {}),
       });
+      if (wantsHtmlBrowserSeal && bootstrapRes.browserSelfSealEnabled) {
+        if (requestedHtmlSealMode === "sync-tostring") {
+          const fin = finalizeBrowserSelfSealDigest(bootstrapRes.code);
+          if (fin.applied) {
+            bootstrapRes = { ...bootstrapRes, code: fin.content };
+            htmlBrowserSealApplied = true;
+          } else {
+            htmlBrowserSealSkipReason ??= "bootstrap <script>: sync-tostring digest could not be finalized";
+            bootstrapRes = transformJavaScriptWithBlaShield("void 0;\n", {
+              intensity,
+              seed: `${seed}:html-bootstrap`,
+              sourceType: "script",
+            });
+          }
+        } else {
+          htmlBrowserSealApplied = true;
+        }
+      } else if (wantsHtmlBrowserSeal && bootstrapRes.browserSelfSealSkipped !== undefined) {
+        htmlBrowserSealSkipReason ??= `bootstrap <script>: ${bootstrapRes.browserSelfSealSkipped}`;
+      }
       decoyFunctionsInjected += bootstrapRes.decoyFunctionsInjected;
       fakeCrossReferencesCreated += bootstrapRes.fakeCrossReferencesCreated;
       primitiveCandidateBranchesCreated += bootstrapRes.primitiveCandidateBranchesCreated;
@@ -1461,6 +1576,15 @@ function protectTargetInner(
       } else {
         transformedHtml = `${transformedHtml}\n${bootstrapTag}\n`;
       }
+    }
+    if (htmlBrowserSealApplied) {
+      browserSelfSealApplied = true;
+      browserSelfSealSkippedReason = undefined;
+    } else if (wantsHtmlBrowserSeal) {
+      const reason =
+        htmlBrowserSealSkipReason ?? "no executable inline <script> could host the browser self-seal";
+      noteBrowserSelfSealSkip(reason);
+      protectionWarnings.push(`browserSelfSeal binding was requested but not installed: ${reason}.`);
     }
     writeProtectedOutput(absOutput, transformedHtml, "utf8");
     counteredVectors.add("js-static-semantics");
@@ -2213,6 +2337,17 @@ function protectTargetInner(
           binarySectionsPatched += subRes.metrics.binarySectionsPatched;
           if (subRes.selfSeal === true) selfSealApplied = true;
           if (subRes.sidecarEntangle === true) sidecarEntangleApplied = true;
+          if (subRes.browserSelfSealEnabled === true) {
+            browserSelfSealApplied = true;
+            browserSelfSealModeUsed = subRes.browserSelfSealMode ?? browserSelfSealModeUsed;
+            browserSelfSealSkippedReason = undefined;
+          } else if (subRes.browserSelfSealSkipped !== undefined) {
+            const reason = `${entry.name}: ${subRes.browserSelfSealSkipped}`;
+            noteBrowserSelfSealSkip(reason);
+            protectionWarnings.push(
+              `browserSelfSeal binding was requested but not installed: ${reason}.`,
+            );
+          }
           for (const vector of subRes.counteredReaVectors) counteredVectors.add(vector);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -2231,6 +2366,20 @@ function protectTargetInner(
       }
       throw error;
     }
+  }
+
+  if (
+    options.browserSelfSeal === true &&
+    !browserSelfSealApplied &&
+    browserSelfSealSkippedReason === undefined &&
+    format !== "javascript" &&
+    format !== "typescript" &&
+    format !== "html-bundle" &&
+    format !== "directory"
+  ) {
+    const reason = `browserSelfSeal applies only to browser JavaScript / HTML bundles (target format: ${format})`;
+    noteBrowserSelfSealSkip(reason);
+    protectionWarnings.push(`browserSelfSeal binding was requested but not installed: ${reason}.`);
   }
 
   if (format !== "directory" && absOutput !== absInput) {
@@ -2272,6 +2421,14 @@ function protectTargetInner(
     ...(options.weaveDecoys === true ? { weaveDecoys: true as const } : {}),
     ...(weaveSkipReason ? { weaveSkipReason } : {}),
     ...(selfSealApplied ? { selfSeal: true as const } : {}),
+    ...(browserSelfSealApplied ? { browserSelfSealEnabled: true as const } : {}),
+    ...(browserSelfSealModeUsed !== undefined &&
+    (browserSelfSealApplied || options.browserSelfSeal === true)
+      ? { browserSelfSealMode: browserSelfSealModeUsed }
+      : {}),
+    ...(!browserSelfSealApplied && browserSelfSealSkippedReason !== undefined
+      ? { browserSelfSealSkipped: browserSelfSealSkippedReason }
+      : {}),
     ...(sidecarEntangleApplied ? { sidecarEntangle: true as const } : {}),
     ...(sidecarEntangleSkipped.size > 0
       ? { sidecarEntangleSkipped: [...sidecarEntangleSkipped].sort() }

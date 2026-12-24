@@ -196,6 +196,28 @@ export interface ProtectionOptions {
    */
   readonly selfSeal?: boolean;
   /**
+   * Opt-in browser-safe self-seal ("self-defending") for browser bundles and
+   * Electron renderer scripts (Wave 4b). Uses only web primitives
+   * (`Function.prototype.toString`, `fetch`, `crypto.subtle`) and folds the
+   * measurement into the opaque seed so tampering flips opaque predicates and
+   * corrupts masked strings. Default false. Raises tamper cost; cannot provide
+   * white-box secrecy in a client-side JS engine.
+   */
+  readonly browserSelfSeal?: boolean;
+  /**
+   * Browser self-seal measurement mode: `"sync-tostring"` (default, synchronous,
+   * works for classic scripts / IIFE / CJS / ESM) or `"async-module"` (opt-in,
+   * full-module digest via top-level `await` + `fetch(import.meta.url)`;
+   * requires TLA-capable ESM and is refused on classic scripts / CommonJS).
+   */
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
+  /**
+   * Project-level browser/Node classification supplied by `hardenProject` (which
+   * sees the whole tree, including code-split chunks a single-file scan cannot
+   * reach). When omitted, `protectTarget` classifies the file on its own.
+   */
+  readonly browserBundleHint?: boolean;
+  /**
    * Development-only self-seal variant: keep sibling and self-digest checks but
    * drop the inspector / NODE_OPTIONS / Function#toString fingerprint so a
    * debugger can attach. Requires `selfSeal`.
@@ -311,6 +333,12 @@ export interface ProtectionResult {
   readonly weaveSkipReason?: string;
   /** Present when protect was called with selfSeal:true (JS self-integrity binding active). */
   readonly selfSeal?: boolean;
+  /** True when the browser-safe self-seal was installed and finalized (Wave 4b). */
+  readonly browserSelfSealEnabled?: boolean;
+  /** Mode of the installed (or requested, when skipped) browser self-seal. */
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
+  /** Exact reason a requested browser self-seal was not installed (never credited). */
+  readonly browserSelfSealSkipped?: string;
   /** Present when protect applied sidecar entry entanglement (strip⇒fail preamble). */
   readonly sidecarEntangle?: boolean;
   /**

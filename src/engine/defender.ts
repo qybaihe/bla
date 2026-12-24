@@ -44,6 +44,12 @@ export interface OneClickDefenseOptions {
   readonly requireAgentWeave?: boolean;
   /** Opt-in self-seal / sibling-module integrity binding for JS/Node (issue #40.5). */
   readonly selfSeal?: boolean;
+  /** Opt-in browser-safe self-seal for browser bundles / renderer scripts (Wave 4b). */
+  readonly browserSelfSeal?: boolean;
+  /** Browser self-seal mode (`"sync-tostring"` default, `"async-module"` for TLA-capable ESM). */
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
+  /** Project-level browser/Node verdict forwarded from `hardenProject`. */
+  readonly browserBundleHint?: boolean;
   /** Development-only self-seal variant that lets a debugger attach. */
   readonly selfSealAllowInspector?: boolean;
   /** Opt-in sidecar/entry entanglement strip⇒fail for JS (issue #40). */
@@ -98,6 +104,12 @@ export interface OneClickDefenseReport {
   readonly weaveDecoys: boolean;
   /** True when caller opted into self-seal integrity binding. */
   readonly selfSeal: boolean;
+  /** True when the browser-safe self-seal was installed and finalized (Wave 4b). */
+  readonly browserSelfSeal: boolean;
+  /** Mode of the installed (or requested, when skipped) browser self-seal. */
+  readonly browserSelfSealMode?: "sync-tostring" | "async-module";
+  /** Exact reason a requested browser self-seal was not installed. */
+  readonly browserSelfSealSkipped?: string;
   /** True when caller opted into sidecar entry entanglement. */
   readonly sidecarEntangle: boolean;
   /** True when stage 5 emitted an ed25519-signed manifest. */
@@ -203,6 +215,17 @@ export function defendTarget(
     ...(options.selfSeal !== undefined
       ? { selfSeal: options.selfSeal }
       : {}),
+    ...(options.browserSelfSeal === true
+      ? {
+          browserSelfSeal: true,
+          ...(options.browserSelfSealMode !== undefined
+            ? { browserSelfSealMode: options.browserSelfSealMode }
+            : {}),
+          ...(options.browserBundleHint !== undefined
+            ? { browserBundleHint: options.browserBundleHint }
+            : {}),
+        }
+      : {}),
     ...(options.selfSealAllowInspector === true
       ? { selfSealAllowInspector: true }
       : {}),
@@ -258,6 +281,8 @@ export function defendTarget(
     // For a directory the result describes bindings on protected members,
     // while verifyTarget operates on the directory as a single artifact.
     selfSealEnabled: protection.detectedFormat !== "directory" && protection.selfSeal === true,
+    browserSelfSealEnabled:
+      protection.detectedFormat !== "directory" && protection.browserSelfSealEnabled === true,
     sidecarEntangleEnabled: protection.sidecarEntangle === true,
     wasmExportRenameApplied: protection.wasmExportRenameApplied === true,
   });
@@ -398,6 +423,13 @@ export function defendTarget(
     intensity,
     weaveDecoys: options.weaveDecoys === true,
     selfSeal: protection.selfSeal === true,
+    browserSelfSeal: protection.browserSelfSealEnabled === true,
+    ...(protection.browserSelfSealMode !== undefined
+      ? { browserSelfSealMode: protection.browserSelfSealMode }
+      : {}),
+    ...(protection.browserSelfSealSkipped !== undefined
+      ? { browserSelfSealSkipped: protection.browserSelfSealSkipped }
+      : {}),
     sidecarEntangle: protection.sidecarEntangle === true,
     overallSuccess: verification.overallPassed && !protectionPartial,
     overallSuccessScope: "hardening-and-structural-checks",

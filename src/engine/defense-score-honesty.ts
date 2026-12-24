@@ -50,6 +50,12 @@ export interface DefenseScoreHonestyInput {
   readonly detectedFormats?: readonly ArtifactFormat[];
   /** True when protect/harden ran with selfSeal / self_seal opt-in. */
   readonly selfSealEnabled?: boolean;
+  /**
+   * True only when a browser-safe self-seal (`browserSelfSeal`) was actually
+   * installed AND its finalized digest verified on disk. A skipped browser
+   * self-seal leaves this false so `self-seal-not-enabled` still applies.
+   */
+  readonly browserSelfSealEnabled?: boolean;
   /** True when protect/harden ran with sidecarEntangle / sidecar_entangle opt-in. */
   readonly sidecarEntangleEnabled?: boolean;
   /** True when WASM public-ABI rename pass actually rewrote non-ABI exports. */
@@ -171,11 +177,15 @@ function collectGapsForFormat(
     });
   }
 
-  if (JS_LIKE.has(input.detectedFormat) && input.selfSealEnabled !== true) {
+  if (
+    JS_LIKE.has(input.detectedFormat) &&
+    input.selfSealEnabled !== true &&
+    input.browserSelfSealEnabled !== true
+  ) {
     gaps.push({
       id: "self-seal-not-enabled",
       summary:
-        "Opt-in self-seal / sibling-module integrity binding was not enabled for this JS/Node target (issue #40.5).",
+        "Opt-in self-seal / sibling-module integrity binding (Node self_seal, or browser_self_seal for browser bundles) was not enabled or was skipped for this JS target (issue #40.5 / Wave 4b).",
       scoreCap: 92,
     });
   }

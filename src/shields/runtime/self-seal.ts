@@ -29,7 +29,9 @@
  * same canonical form. Until finalized the literal is not 64-hex and the self
  * check soft-skips (never bricks an un-finalized build).
  *
- * DEFENSIVE ONLY. Opt-in. No crack / RE advice. Browser builds soft-skip (digest=0).
+ * DEFENSIVE ONLY. Opt-in. No crack / RE advice. Browser builds soft-skip (an
+ * unmeasured seal folds the non-zero sentinel so masked strings stay intact);
+ * the browser-safe binding lives in `./browser-self-seal.ts`.
  */
 
 import { createHash } from "node:crypto";
@@ -86,10 +88,12 @@ export const ESM_PREHOIST_CAPTURE_DATA_URL = buildEsmPrehoistCaptureDataUrl();
 export const SELF_DIGEST_PLACEHOLDER =
   "~self-digest-pending-finalize~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~" as const;
 
-const SELF_DIGEST_ZERO = "0".repeat(64);
+/** Canonical zero-literal (64 ASCII `0`s) shared with the browser self-seal. */
+export const SELF_DIGEST_ZERO = "0".repeat(64);
 const HEX64_LOWER = /^[0-9a-f]{64}$/;
 
-function replaceAllBytes(buf: Buffer, needle: Buffer, replacement: Buffer): Buffer {
+/** Equal-length byte replacement shared by the Node and browser self-seal finalizers. */
+export function replaceAllBytes(buf: Buffer, needle: Buffer, replacement: Buffer): Buffer {
   if (needle.length !== replacement.length) {
     throw new Error("replaceAllBytes requires equal-length needle/replacement");
   }
