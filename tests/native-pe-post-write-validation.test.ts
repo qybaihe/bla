@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { protectTarget } from "../src/engine/protector.js";
 import {
+  PE_DECOY_SECTION_NAMES,
   parsePeLayout,
   validatePeLayoutAfterProtection,
   type PeLayoutSummary,
@@ -25,7 +26,7 @@ afterEach(() => {
   }
 });
 
-/** A PE whose header slack has room for the appended `.enclave` section record. */
+/** A PE whose header slack has room for the appended decoy section record. */
 function injectablePe(): Buffer {
   return buildPeFixture({
     managed: false,
@@ -54,7 +55,10 @@ describe("the emitted PE is re-parsed instead of being assumed valid", () => {
     expect(emitted).toBeDefined();
     expect(emitted!.numberOfSections).toBe(before.sections.length + 1);
     expect(emitted!.sections[0]).toEqual(before.sections[0]);
-    expect(emitted!.sections[1]?.name.replace(/\0+$/, "")).toBe(".enclave");
+    const appendedName = emitted!.sections[1]?.name.replace(/\0+$/, "");
+    expect(appendedName).toBeDefined();
+    expect(PE_DECOY_SECTION_NAMES).toContain(appendedName);
+    expect(appendedName).not.toBe(".enclave");
     // The invariant the guard enforces on the writer's output.
     expect(() => validatePeLayoutAfterProtection(before, after, true)).not.toThrow();
   });
