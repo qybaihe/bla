@@ -154,7 +154,19 @@ export function assembleDeceptionRuntime(
       );
     }
   }
-  return fragments.map((fragment) => fragment.code).join("\n\n");
+  const joined = fragments.map((fragment) => fragment.code).join("\n\n");
+  // Each fragment can be valid on its own and still collide once joined (a
+  // duplicate top-level declaration, for example). The concatenation is what
+  // ships, so it is the text that must parse.
+  try {
+    parse(joined, { sourceType: "script", allowReturnOutsideFunction: true });
+  } catch (error) {
+    throw new Error(
+      `deception runtime concatenation is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  return joined;
 }
 
 export function generateCounterReaDeceptionSuite(
