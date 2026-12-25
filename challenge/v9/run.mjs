@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 const root = dirname(fileURLToPath(import.meta.url));
 const hardened = join(root, "hardened");
 const dir = mkdtempSync(join(tmpdir(), "bla-crackme-v9-run-"));
+let status = 1;
 try {
   copyFileSync(join(hardened, "license.cjs"), join(dir, "license.cjs"));
   copyFileSync(join(hardened, "panel.html"), join(dir, "panel.html"));
@@ -24,7 +25,10 @@ try {
     env,
     stdio: "inherit",
   });
-  process.exit(r.status == null ? 1 : r.status);
+  status = r.status == null ? 1 : r.status;
 } finally {
+  // `process.exit()` inside the try skipped this cleanup and left the unpacked
+  // hardened artifacts in the temp dir on every run. Exit after the finally.
   rmSync(dir, { recursive: true, force: true });
 }
+process.exit(status);
