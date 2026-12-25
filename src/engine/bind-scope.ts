@@ -477,12 +477,20 @@ function adviceFor(reasons: readonly BindScopeRefuseReason[]): string {
  * a known shape (see {@link buildBindScopeRuntimeSnippet}), and
  * `injectRuntimeIntoEntry` already recognises exactly that shape for
  * replacement, so the lint requires the IIFE opener and its `})();` closer.
+ *
+ * An emptied wrapper (`(function BLA_BIND_SCOPE_CHECK(){})()`) had both, so
+ * the body between them must also carry the check itself: the contract payload
+ * (`var S = …`) and a `BLA bind-scope:` throw.
  */
 function entryRunsBindScopeCheck(source: string): boolean {
   const opener = "(function " + BIND_SCOPE_RUNTIME_MARKER + "(){";
   const start = source.indexOf(opener);
   if (start < 0) return false;
-  return source.indexOf("})();", start + opener.length) >= 0;
+  const bodyStart = start + opener.length;
+  const end = source.indexOf("})();", bodyStart);
+  if (end < 0) return false;
+  const body = source.slice(bodyStart, end);
+  return body.includes("var S = ") && body.includes("BLA bind-scope:");
 }
 
 export function lintBindScopeFile(
