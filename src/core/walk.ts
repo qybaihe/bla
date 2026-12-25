@@ -37,6 +37,13 @@ export interface BoundedWalkOptions {
    * a cutoff (the tree may hold exactly that many files).
    */
   readonly onTruncated?: (path: string) => void;
+  /**
+   * Called for an entry that is neither a regular file nor a directory
+   * (`symlink`, or `non-regular` for a FIFO, socket or device). Without this
+   * callback such entries are skipped silently, so a caller that must stay
+   * honest about an incomplete inventory cannot report them.
+   */
+  readonly onSkipped?: (path: string, kind: "symlink" | "non-regular") => void;
 }
 
 /**
@@ -59,6 +66,7 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
     accept,
     onError,
     onTruncated,
+    onSkipped,
   } = options;
 
   let reportedTruncation = false;
@@ -104,8 +112,11 @@ export function walkBounded(root: string, options: BoundedWalkOptions): string[]
         visit(fullDir, depth + 1);
         continue;
       }
-      if (!entry.isFile()) continue;
       const full = join(dir, entry.name);
+      if (!entry.isFile()) {
+        onSkipped?.(full, entry.isSymbolicLink() ? "symlink" : "non-regular");
+        continue;
+      }
       if (maxFileBytes !== undefined) {
         let size: number;
         try {
