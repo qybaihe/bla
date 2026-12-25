@@ -122,8 +122,14 @@ function sqlStringLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/**
+ * Exact-name match only. The old substring fallback (`name.includes("enclave_")`)
+ * also captured ordinary application tables such as `user_enclave_state`, which
+ * then dropped out of `businessTables`, were skipped by the sensitive-column
+ * policy, and inflated the honey-table count.
+ */
 function isHoneyTableName(name: string): boolean {
-  return SQLITE_HONEY_TABLE_NAME_SET.has(name) || name.includes("enclave_");
+  return SQLITE_HONEY_TABLE_NAME_SET.has(name);
 }
 
 /**
