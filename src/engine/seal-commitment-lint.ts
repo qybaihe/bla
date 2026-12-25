@@ -22,6 +22,7 @@ export const SEAL_COMMITMENT_SCHEMA = "bla-seal-commitment-lint/v1" as const;
 export type SealCommitmentFindingId =
   | "plaintext-seal-sidecar"
   | "reversible-public-commitment"
+  | "declared-one-way-with-arx-params"
   | "seal-offline-oracle-package"
   | "public-materialization-seed"
   | "public-key-digest-oracle"
@@ -323,6 +324,21 @@ export function lintSealCommitmentSource(
           ? "Public revision/commitment with scheduleSalt+rounds looks like a reversible ARX digest — prefer SHA-256/HMAC (one-way)."
           : "Public commitment paired with numeric scheduleSalt+rounds without a declared one-way algorithm — treat as reversible-commitment footgun.",
         `revision=${revision.slice(0, 20)}… rounds/salt present algorithm=${algorithm ?? "none"}`,
+      ),
+    );
+  }
+
+  // A declared one-way algorithm used to silence the ARX check entirely, but
+  // `oneWay` is read from the seal's own algorithm string. When the numeric
+  // salt + rounds are still present, surface that mismatch as an advisory
+  // finding rather than letting a self-declared field hide it.
+  if (revision && invertible && oneWay) {
+    findings.push(
+      finding(
+        "declared-one-way-with-arx-params",
+        "warning",
+        "Seal declares a one-way algorithm but also carries numeric scheduleSalt+rounds — verify the public revision is a real hash, not a reversible ARX digest.",
+        `algorithm=${algorithm ?? "none"} rounds/salt present`,
       ),
     );
   }
