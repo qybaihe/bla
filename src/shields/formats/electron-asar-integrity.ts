@@ -86,14 +86,25 @@ export function isElectronAppBundleInfoPlist(filePath: string): boolean {
 // Minimal read-only plist readers (XML + bplist00) for ElectronAsarIntegrity.
 // ---------------------------------------------------------------------------
 
+/**
+ * Numeric character references are attacker-controlled plist text. A code point
+ * above U+10FFFF made `String.fromCodePoint` throw RangeError, which escaped
+ * the XML parse path and the whole ASAR-integrity inspection. Decode such a
+ * reference to the XML replacement character instead, as browsers do.
+ */
+function decodeCodePoint(value: number): string {
+  if (!Number.isInteger(value) || value < 0 || value > 0x10ffff) return "\uFFFD";
+  return String.fromCodePoint(value);
+}
+
 function decodeXmlEntities(text: string): string {
   return text
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => decodeCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => decodeCodePoint(parseInt(h, 16)))
     .replace(/&amp;/g, "&");
 }
 
