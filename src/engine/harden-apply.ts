@@ -933,6 +933,23 @@ export function parseSmokeCommand(command: string): string[] {
  * `timeoutMs`. On timeout or abort, kills the child process tree (POSIX process
  * group via `detached: true`; Windows `taskkill /T /F`) before resolving.
  */
+const SENSITIVE_SMOKE_ENV_NAME =
+  /(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIALS?|AUTH|SESSION|COOKIE|JWT|BEARER)(?:_|$)/i;
+
+/**
+ * Environment for the smoke child: keep PATH/SystemRoot and ordinary settings,
+ * but never hand the process arbitrary inherited credentials.
+ */
+export function scrubSmokeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (SENSITIVE_SMOKE_ENV_NAME.test(name)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
 export async function runSmokeCommand(params: {
   readonly command: string;
   readonly cwd: string;
@@ -961,6 +978,7 @@ export async function runSmokeCommand(params: {
     try {
       child = spawn(argv[0]!, argv.slice(1), {
         cwd: params.cwd,
+        env: scrubSmokeEnv(),
         shell: false,
         detached: !isWindows,
         stdio: ["ignore", "pipe", "pipe"],

@@ -2419,6 +2419,34 @@ function suggestMcpName(input: string, candidates: readonly string[]): string | 
   return bestDistance <= Math.max(1, Math.floor(longest * 0.34)) ? best : undefined;
 }
 
+export const MCP_SMOKE_ALLOW_ENV = "BLA_MCP_SMOKE_ALLOW";
+
+function smokeExecutableKey(value: string): string {
+  const base = value.split(/[\\/]/).at(-1) ?? value;
+  return process.platform === "win32" ? base.toLowerCase() : base;
+}
+
+/**
+ * Operator policy for `bla_harden` smoke commands. Unset means no policy (the
+ * documented local-user responsibility); when set, argv[0]'s basename must be
+ * in the comma-separated allowlist. An empty value denies every command.
+ */
+export function isSmokeCommandAllowedByOperator(command: string): boolean | undefined {
+  const raw = process.env[MCP_SMOKE_ALLOW_ENV];
+  if (raw === undefined) return undefined;
+  const allow = new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+      .map(smokeExecutableKey),
+  );
+  if (allow.size === 0) return false;
+  const argv = parseSmokeCommand(command);
+  const executable = argv[0] ?? "";
+  return allow.has(smokeExecutableKey(executable));
+}
+
 export function validateMcpToolCall(
   params: unknown,
 ):
@@ -2710,6 +2738,13 @@ export function validateMcpToolCall(
           ok: false,
           code: -32602,
           message: `Invalid params for 'bla_harden': smoke_cmd is invalid: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      if (isSmokeCommandAllowedByOperator(rawArgs.smoke_cmd as string) === false) {
+        return {
+          ok: false,
+          code: -32602,
+          message: `Invalid params for 'bla_harden': smoke_cmd executable is not allowed by the operator allowlist (${MCP_SMOKE_ALLOW_ENV})`,
         };
       }
     }
