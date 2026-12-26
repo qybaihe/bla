@@ -119,6 +119,46 @@ function finding(
   };
 }
 
+/**
+ * Find a typed-array / DataView view built from a local alias of
+ * `memory.buffer` (for example `const ab = memory.buffer; new Uint8Array(ab)`).
+ * The alias source must end in `memory`, so an unrelated `.buffer` property
+ * does not trip the gate.
+ */
+function findAliasedMemoryBufferRead(text: string): string | undefined {
+  const aliases = new Map<string, string>();
+  const assignRe =
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)\s*\.\s*buffer\b/g;
+  for (const match of text.matchAll(assignRe)) {
+    const alias = match[1]!;
+    const source = match[2]!;
+    const last = source.split(".").at(-1)?.trim();
+    if (last === "memory") aliases.set(alias, match[0]);
+  }
+  const destructRe =
+    /\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)\s*(?:;|\n)/g;
+  for (const match of text.matchAll(destructRe)) {
+    const source = match[2]!;
+    const last = source.split(".").at(-1)?.trim();
+    if (last !== "memory") continue;
+    const body = match[1]!;
+    const renamed = /\bbuffer\s*:\s*([A-Za-z_$][\w$]*)/.exec(body);
+    if (renamed) aliases.set(renamed[1]!, match[0].trim());
+    else if (/(?:^|,)\s*buffer\s*(?=,|$)/.test(body)) {
+      aliases.set("buffer", match[0].trim());
+    }
+  }
+  if (aliases.size === 0) return undefined;
+  const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const [alias, assignment] of aliases) {
+    const viewRe = new RegExp(
+      `(?:new\\s+(?:(?:Big)?(?:Uint|Int|Float)\\d*(?:Clamped)?Array|DataView)\\s*\\(\\s*|Buffer\\.from\\s*\\(\\s*new\\s+Uint8Array\\s*\\(\\s*)${escapeRe(alias)}\\b`,
+    );
+    if (viewRe.test(text)) return `${assignment} -> ${alias}`;
+  }
+  return undefined;
+}
+
 function detectSignals(text: string): {
   hasMemoryBufferRead: boolean;
   hasHydrateCall: boolean;
@@ -127,7 +167,8 @@ function detectSignals(text: string): {
   evidence: { memory?: string; hydrate?: string; layout?: string };
 } {
   const memMatch = text.match(MEMORY_BUFFER_READ);
-  const hasMemoryBufferRead = Boolean(memMatch);
+  const aliasEvidence = memMatch ? undefined : findAliasedMemoryBufferRead(text);
+  const hasMemoryBufferRead = Boolean(memMatch || aliasEvidence);
 
   const hydMatch = text.match(HYDRATE_CALL);
   const hasHydrateCall = Boolean(hydMatch);
@@ -160,7 +201,11 @@ function detectSignals(text: string): {
     hasParamLayoutDecode,
     hasWasmInstantiate,
     evidence: {
-      ...(memMatch ? { memory: memMatch[0].slice(0, 80) } : {}),
+      ...(memMatch
+        ? { memory: memMatch[0].slice(0, 80) }
+        : aliasEvidence
+          ? { memory: aliasEvidence.slice(0, 80) }
+          : {}),
       ...(hydMatch ? { hydrate: hydMatch[0].slice(0, 80) } : {}),
       ...(hasParamLayoutDecode ? { layout: layoutEv.join("+") } : {}),
     },
