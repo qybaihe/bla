@@ -15,6 +15,7 @@ import _traverse from "@babel/traverse";
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -192,7 +193,16 @@ function listTargets(pathIn: string): { targets: string[]; truncated: boolean } 
   const out: string[] = [];
   for (const name of TARGET_NAMES) {
     const p = join(abs, name);
-    if (existsSync(p) && statSync(p).isFile()) out.push(p);
+    // Only a regular top-level file is a target. A symlink here (for example a
+    // planted `license.cjs` pointing outside the project) must not be rewritten
+    // in place, because the in-place writer allows link write-through.
+    let entry;
+    try {
+      entry = lstatSync(p);
+    } catch {
+      continue;
+    }
+    if (entry.isFile()) out.push(p);
   }
   const truncated = walkEncryptTargets(abs, 0, out);
   return { targets: [...new Set(out)], truncated };
