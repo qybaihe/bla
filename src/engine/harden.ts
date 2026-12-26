@@ -6,6 +6,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { detectArtifactFormat, isTypeScriptDeclarationPath } from "../core/detector.js";
 import {
@@ -353,13 +354,17 @@ export interface HardenArtifactSummary {
    * what is left there is what the shield cannot reach — HTML attributes,
    * tagged templates, class member names, the keys and `as const` values of a
    * TypeScript source, anything longer. `stealth` and `balanced` do not
-   * encode strings at all. Previews are clipped.
+   * encode strings at all. Sample previews carry a short digest prefix, not
+   * the literal itself, so the report never repeats the secret.
    */
   readonly plaintextSurvivors?: {
     readonly count: number;
     readonly samples: readonly {
       readonly id: string;
+      /** Short SHA-256 prefix of the surviving literal; never the literal. */
       readonly preview: string;
+      readonly chars: number;
+      readonly sha256: string;
       readonly line?: number;
     }[];
   };
@@ -1174,7 +1179,7 @@ function findPlaintextSurvivors(
     if (flagged.length === 0) return {};
     const hardened = readFileSync(outputPath, "utf8");
     const seen = new Set<string>();
-    const samples: { id: string; preview: string; line?: number }[] = [];
+    const samples: { id: string; preview: string; chars: number; sha256: string; line?: number }[] = [];
     let count = 0;
     for (const finding of flagged) {
       // Findings clip long literals to 200 chars + "…".
@@ -1187,9 +1192,12 @@ function findPlaintextSurvivors(
       if (!hardened.includes(needle)) continue;
       count += 1;
       if (samples.length < MAX_SURVIVOR_SAMPLES) {
+        const digest = createHash("sha256").update(needle, "utf8").digest("hex");
         samples.push({
           id: finding.id,
-          preview: needle.length > 20 ? `${needle.slice(0, 20)}…` : needle,
+          preview: `${digest.slice(0, 12)}…`,
+          chars: needle.length,
+          sha256: digest,
           ...(finding.line !== undefined ? { line: finding.line } : {}),
         });
       }
