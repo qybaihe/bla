@@ -258,16 +258,19 @@ export function verifyAsarSidecarArchiveNote(
   options: AsarSidecarVerifyOptions,
 ): AsarSidecarVerifyResult {
   let noteRaw: string | undefined;
-  const members: Record<string, Uint8Array> = {
-    ...(options.memberBytes ?? {}),
-  };
+  // A Map keeps member names such as `__proto__` as ordinary keys instead of
+  // letting indexed assignment mutate an object's prototype.
+  const members = new Map<string, Uint8Array>();
+  for (const [key, value] of Object.entries(options.memberBytes ?? {})) {
+    members.set(key, value);
+  }
 
   if (options.asarBytes) {
     try {
       const unpacked = unpackAsarBuffer(Buffer.from(options.asarBytes));
       for (const vf of unpacked) {
-        if (!(vf.relativePath in members)) {
-          members[vf.relativePath] = vf.content;
+        if (!members.has(vf.relativePath)) {
+          members.set(vf.relativePath, vf.content);
         }
       }
     } catch {
@@ -280,8 +283,8 @@ export function verifyAsarSidecarArchiveNote(
       typeof options.noteBytes === "string"
         ? options.noteBytes
         : Buffer.from(options.noteBytes).toString("utf8");
-  } else if (members[ASAR_SIDECAR_ARCHIVE_NOTE_PATH]) {
-    noteRaw = Buffer.from(members[ASAR_SIDECAR_ARCHIVE_NOTE_PATH]!).toString("utf8");
+  } else if (members.has(ASAR_SIDECAR_ARCHIVE_NOTE_PATH)) {
+    noteRaw = Buffer.from(members.get(ASAR_SIDECAR_ARCHIVE_NOTE_PATH)!).toString("utf8");
   } else {
     return { ok: false, reason: "asar archive note not supplied" };
   }
@@ -290,9 +293,11 @@ export function verifyAsarSidecarArchiveNote(
   if (!parsed.ok) return { ok: false, reason: parsed.reason };
   const note = parsed.note;
 
+  const overrides: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
+  for (const [key, value] of members) overrides[key] = value;
   const collectedParts = collectSidecarVerifyParts({
     sidecarPaths: note.sidecarPaths,
-    overrides: members,
+    overrides,
     missingPolicy: "marker",
     requireBaseDir: false,
   });
