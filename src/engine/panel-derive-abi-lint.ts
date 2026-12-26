@@ -365,7 +365,23 @@ export function rewriteStablePanelDeriveSymbols(
       plugins: ["decorators-legacy"],
     });
     const edits: { readonly start: number; readonly end: number; readonly to: string }[] = [];
-    const visit = (node: unknown): void => {
+    const seenSpans = new Set<string>();
+    const isNonComputedKey = (type: unknown, parent: Record<string, unknown> | null, key: string | null): boolean =>
+      parent !== null &&
+      key === "key" &&
+      parent.computed !== true &&
+      (type === "ObjectProperty" ||
+        type === "ObjectMethod" ||
+        type === "ClassProperty" ||
+        type === "ClassMethod" ||
+        type === "TSPropertySignature" ||
+        type === "TSMethodSignature");
+    const visit = (
+      node: unknown,
+      parent: Record<string, unknown> | null,
+      key: string | null,
+      grandparent: Record<string, unknown> | null,
+    ): void => {
       if (node === null || typeof node !== "object") return;
       const rec = node as Record<string, unknown>;
       if (rec.type === "Identifier" && typeof rec.name === "string" && typeof rec.start === "number" && typeof rec.end === "number") {
@@ -374,17 +390,42 @@ export function rewriteStablePanelDeriveSymbols(
           const start = rec.start;
           const before = start > 0 ? source[start - 1] : "";
           const isPropertyAccess = before === ".";
-          if (!(rec.name === "deriveLocal" && isPropertyAccess)) {
-            edits.push({ start, end: rec.end, to });
+          let replacement: string | null = to;
+          if (isNonComputedKey(parent?.type, parent, key)) {
+            replacement = null;
+          } else if (parent?.type === "ObjectProperty" && parent.shorthand === true && key === "value") {
+            // `{ deriveLocal }` -> `{ deriveLocal: <renamed> }`: keep the
+            // external property key, rename the local binding.
+            replacement = `${rec.name}: ${to}`;
+          } else if (
+            parent?.type === "AssignmentPattern" &&
+            key === "left" &&
+            grandparent?.type === "ObjectProperty" &&
+            grandparent.shorthand === true &&
+            grandparent.value === parent
+          ) {
+            // `const { deriveLocal = fallback } = api` -> keep the key.
+            replacement = `${rec.name}: ${to}`;
+          } else if (rec.name === "deriveLocal" && isPropertyAccess) {
+            replacement = null;
+          }
+          const span = `${start}:${rec.end}`;
+          if (replacement !== null && !seenSpans.has(span)) {
+            seenSpans.add(span);
+            edits.push({ start, end: rec.end, to: replacement });
           }
         }
       }
-      for (const value of Object.values(rec)) {
-        if (Array.isArray(value)) for (const child of value) visit(child);
-        else if (value !== null && typeof value === "object") visit(value);
+      for (const [childKey, value] of Object.entries(rec)) {
+        if (value === null || typeof value !== "object") continue;
+        if (Array.isArray(value)) {
+          for (const child of value) visit(child, rec, null, parent);
+        } else {
+          visit(value, rec, childKey, parent);
+        }
       }
     };
-    visit(ast.program ?? ast);
+    visit(ast.program ?? ast, null, null, null);
     edits.sort((a, b) => b.start - a.start);
     for (const edit of edits) {
       code = code.slice(0, edit.start) + edit.to + code.slice(edit.end);
