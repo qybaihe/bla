@@ -85,9 +85,9 @@ import {
   evaluateHardenProjectPackagingBlocks,
   rebasePackagingExcludePatterns,
 } from "./packaging-gates.js";
+import { hasAsarSidecarRuntimePreamble } from "../shields/runtime/sidecar-loaders/asar.js";
 import {
   ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
-  ASAR_SIDECAR_MAIN_JS_MARKER,
   BUN_SIDECAR_COMPANION_SUFFIX,
   derivePublicSidecarSeedTag,
   entangleAsarEntryWithSidecars,
@@ -4766,7 +4766,8 @@ function hardenProjectCore(
           const alreadyMain =
             working.some(
               (m) =>
-                m.content.toString("utf8").includes(ASAR_SIDECAR_MAIN_JS_MARKER),
+                /\.(?:[cm]?js)$/i.test(m.relativePath) &&
+                hasAsarSidecarRuntimePreamble(m.content.toString("utf8")),
             );
           if (!alreadyMain) {
             const withMain = entangleAsarMainJsWithSidecars({

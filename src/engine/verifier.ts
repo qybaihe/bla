@@ -25,9 +25,9 @@ import {
   verifyBrowserSelfSealSyncDigest,
 } from "../shields/runtime/browser-self-seal.js";
 import { jsModuleHasHoistedDependencyGraph } from "../shields/javascript/ast-shield.js";
+import { hasAsarSidecarRuntimePreamble } from "../shields/runtime/sidecar-loaders/asar.js";
 import {
   ASAR_SIDECAR_ARCHIVE_NOTE_PATH,
-  ASAR_SIDECAR_MAIN_JS_MARKER,
   BUN_SIDECAR_COMPANION_SUFFIX,
   MAX_SIDECAR_VERIFY_PART_BYTES,
   WASM_SIDECAR_SECTION_NAME,
@@ -273,7 +273,7 @@ function asarClaimsSidecarBinding(bytes: Buffer): boolean {
         member.relativePath === ASAR_SIDECAR_ARCHIVE_NOTE_PATH ||
         (member.link === undefined &&
           /\.(?:[cm]?js)$/i.test(member.relativePath) &&
-          member.content.includes(ASAR_SIDECAR_MAIN_JS_MARKER)),
+          hasAsarSidecarRuntimePreamble(Buffer.from(member.content).toString("utf8"))),
     );
   } catch {
     return false;
@@ -642,7 +642,7 @@ export function verifyTarget(
         (member) =>
           member.link === undefined &&
           /\.(?:[cm]?js)$/i.test(member.relativePath) &&
-          member.content.includes(ASAR_SIDECAR_MAIN_JS_MARKER),
+          hasAsarSidecarRuntimePreamble(Buffer.from(member.content).toString("utf8")),
       );
     } catch {
       asarSidecarRuntimeHookApplied = false;
