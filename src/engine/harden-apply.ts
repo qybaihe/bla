@@ -603,7 +603,11 @@ export function isInsideBuildOutput(
 ): boolean {
   if (!validRelativePath(relativePath)) return false;
   const [topLevel, ...rest] = relativePath.split("/");
-  return (rest.length > 0 && buildDirNames.includes(topLevel!)) ||
+  // `bin/` holds .NET build output as bin/<Configuration>/<framework>/...; a
+  // hand-written launcher directly under bin/ (bin/cli.js) is source, even when
+  // the package manifest does not declare it as an entry.
+  const isBinLauncher = topLevel === "bin" && rest.length < 2;
+  return (rest.length > 0 && buildDirNames.includes(topLevel!) && !isBinLauncher) ||
     options.rootIsBuildOutput === true ||
     (options.buildRoots ?? []).some((root) => relativePath.startsWith(`${root}/`));
 }
