@@ -197,23 +197,41 @@ export function looksLikeSealRevisionKnownPlaintextPack(
   return { ok: true, rounds, clen, salt };
 }
 
-export function resolveSiblingSealPath(wasmPath: string, explicit?: string): string | null {
+/**
+ * Every sibling seal the known-plaintext lint may use, in preference order.
+ * A single preferred name can be shadowed by a decoy (or a seal without a
+ * revision), so the file-level lint must try all of them instead of stopping
+ * at the first existing path.
+ */
+function listSiblingSealCandidates(wasmPath: string, explicit?: string): string[] {
+  const add = (out: string[], seen: Set<string>, p: string): void => {
+    if (seen.has(p)) return;
+    if (!existsSync(p) || !statSync(p).isFile()) return;
+    seen.add(p);
+    out.push(p);
+  };
+  const out: string[] = [];
+  const seen = new Set<string>();
   if (explicit) {
-    const abs = resolve(explicit);
-    return existsSync(abs) && statSync(abs).isFile() ? abs : null;
+    add(out, seen, resolve(explicit));
+    return out;
   }
   // RF-02: use the seal-commitment gate's own discovery so the two lints can
   // never disagree about which sibling seals exist (`entitlement-seal.json`,
   // `license-seal.json`, `*.seal.json`, ...). Deterministic preference keeps
   // the historical order for the classic names, then falls back to sorted hits.
   const dir = dirname(resolve(wasmPath));
-  const preferred = ["seal.json", "bla-seal.json", ".bla-seal.json"];
-  for (const name of preferred) {
-    const p = join(dir, name);
-    if (existsSync(p) && statSync(p).isFile()) return p;
+  for (const name of ["seal.json", "bla-seal.json", ".bla-seal.json"]) {
+    add(out, seen, join(dir, name));
   }
-  const siblings = [...findSiblingSealSidecars(dir)].sort();
-  return siblings[0] ?? null;
+  for (const sibling of [...findSiblingSealSidecars(dir)].sort()) {
+    add(out, seen, sibling);
+  }
+  return out;
+}
+
+export function resolveSiblingSealPath(wasmPath: string, explicit?: string): string | null {
+  return listSiblingSealCandidates(wasmPath, explicit)[0] ?? null;
 }
 
 export function lintWasmSealXorKnownPlaintextBuffer(
@@ -344,13 +362,30 @@ export function lintWasmSealXorKnownPlaintextFile(
   if (!existsSync(abs) || !statSync(abs).isFile()) {
     return emptyReport(abs, null, "000000000000", `File not found: ${abs}`);
   }
-  const sealPath = resolveSiblingSealPath(abs, sealPathExplicit);
   const { buf, truncated } = readWasmScanPrefix(abs);
-  return lintWasmSealXorKnownPlaintextBuffer(buf, {
-    path: abs,
-    sealPath,
-    ...(truncated ? { truncated: true } : {}),
-  });
+  const sealPaths = listSiblingSealCandidates(abs, sealPathExplicit);
+  if (sealPaths.length === 0) {
+    return lintWasmSealXorKnownPlaintextBuffer(buf, {
+      path: abs,
+      sealPath: null,
+      ...(truncated ? { truncated: true } : {}),
+    });
+  }
+  const reports = sealPaths.map((sealPath) =>
+    lintWasmSealXorKnownPlaintextBuffer(buf, {
+      path: abs,
+      sealPath,
+      ...(truncated ? { truncated: true } : {}),
+    }),
+  );
+  // A finding on any sibling seal is the result. Otherwise keep a scan gap or
+  // a seal that actually carried a revision over a decoy with no revision.
+  return (
+    reports.find((report) => report.findings.length > 0) ??
+    reports.find((report) => report.truncated === true) ??
+    reports.find((report) => report.revisionPrefix !== null) ??
+    reports[0]!
+  );
 }
 
 export function intensityEnforcesWasmSealXorKnownPlaintextRefusal(
