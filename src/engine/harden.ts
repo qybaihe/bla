@@ -621,6 +621,11 @@ export interface HardenProjectReport {
    */
   readonly browserBundleHtmlScanTruncated?: boolean;
   /**
+   * Candidate scripts the browser/Node classifier could not read (unreadable,
+   * non-regular or above its 8 MiB scan cap), so their verdict is incomplete.
+   */
+  readonly browserBundleUnscannedScripts?: readonly string[];
+  /**
    * Python module that now checks its hardened sibling files when it is
    * imported (sidecar entanglement). The check needs those files as shipped:
    * loose on disk or inside a zipapp. A bytecode-only tree or a frozen bundle
@@ -2388,6 +2393,12 @@ function withNextSteps(
       "The browser/Node classification stopped at its HTML page cap and more pages exist, so a front-end bundle may have been classified as Node. Hardening still succeeded, but re-run with a smaller tree or harden the front-end chunks separately if a binding was added where a page cannot load it.",
     );
   }
+  if ((report.browserBundleUnscannedScripts ?? []).length > 0) {
+    const names = report.browserBundleUnscannedScripts!;
+    steps.push(
+      `The browser/Node classification could not read ${names.length} candidate script(s): ${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""}. Their verdict is incomplete; a browser bundle missed this way can receive a Node integrity binding its page cannot load. Harden those files separately or reduce them below 8 MiB.`,
+    );
+  }
   if (report.outputSize !== undefined) {
     const { inputBytes, outputBytes, largestGrowth } = report.outputSize;
     const growth = outputBytes - inputBytes;
@@ -3086,6 +3097,9 @@ function hardenProjectCore(
       : {}),
     ...(browserClassification.htmlScanTruncated
       ? { browserBundleHtmlScanTruncated: true as const }
+      : {}),
+    ...(browserClassification.unscannedScripts.length > 0
+      ? { browserBundleUnscannedScripts: browserClassification.unscannedScripts }
       : {}),
     ...(discovery.readErrors.length > 0
       ? { discoveryReadErrors: discovery.readErrors }
