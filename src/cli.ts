@@ -35,7 +35,12 @@ import {
   restoreHardenedProject,
   type HardenProjectOptions,
 } from "./engine/harden.js";
-import { loadApplyState, resolveApplyStateDirectory, type HardenApplyReport } from "./engine/harden-apply.js";
+import {
+  auditApplyState,
+  loadApplyState,
+  resolveApplyStateDirectory,
+  type HardenApplyReport,
+} from "./engine/harden-apply.js";
 import { sha256File } from "./engine/run-evidence.js";
 import { registerBlaOutput } from "./core/output-registry.js";
 import { lintLaneIndependenceFile } from "./engine/lane-independence-lint.js";
@@ -173,6 +178,7 @@ Options:
   --apply                     harden: overwrite the build output with the hardened files (originals are backed up
                               outside the project; source files are never overwritten); re-runs re-harden from the originals
   --restore                   harden: undo --apply and put the original build output back
+  --verify-backups            harden: read-only check that applied-output backups still exist and match their digests
   --smoke-cmd <cmd>           harden --apply: after promotion, run <cmd> (parsed into argv, shell: false, cwd = project
                               root); on non-zero exit or timeout, automatically roll back the promoted files and exit 2.
                               You are responsible for the command you pass (it runs locally). Requires --apply; refuses
@@ -245,6 +251,8 @@ interface ParsedCliArgs {
   readonly dryRun: boolean;
   readonly apply: boolean;
   readonly restore: boolean;
+  /** `--verify-backups`: read-only apply-state backup audit. */
+  readonly verifyBackups: boolean;
   /** `--smoke-cmd`: opt-in post-apply smoke command (requires `--apply`). */
   readonly smokeCmd?: string;
   /** `--smoke-timeout`: timeout in ms for `--smoke-cmd`. */
@@ -343,6 +351,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let dryRun = false;
   let apply = false;
   let restore = false;
+  let verifyBackups = false;
   let clearStaleLock = false;
   let verifyHandshake = false;
   let yes = false;
@@ -436,6 +445,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       apply = true;
     } else if (arg === "--restore") {
       restore = true;
+    } else if (arg === "--verify-backups") {
+      verifyBackups = true;
     } else if (arg === "--clear-stale-lock") {
       clearStaleLock = true;
     } else if (arg === "--verify-handshake") {
@@ -819,6 +830,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     dryRun,
     apply,
     restore,
+    verifyBackups,
     clearStaleLock,
     verifyHandshake,
     yes,
@@ -1083,6 +1095,27 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         // target directory here minted a fresh seed and persisted it as
         // `<target>/.blarc`, i.e. inside the build output the user is about to
         // package or publish.
+        if (parsed.verifyBackups) {
+          if (parsed.apply || parsed.restore || parsed.smokeCmd !== undefined) {
+            console.error("Error: --verify-backups is read-only and cannot be combined with --apply, --restore, or --smoke-cmd");
+            return 1;
+          }
+          const audit = auditApplyState(directory, resolveApplyStateDirectory(directory));
+          if (parsed.json) {
+            printJsonReport(audit);
+          } else if (audit.status === "missing") {
+            console.log("No applied hardened outputs recorded for this project.");
+          } else if (audit.status === "clean") {
+            const withOriginals = audit.checked.filter((entry) => entry.originalSha256 !== null).length;
+            console.log(
+              `Backups OK: ${withOriginals} original file(s) verified${audit.backupDirectory ? ` in ${sanitizeTerminalText(audit.backupDirectory)}` : ""}.`,
+            );
+          } else {
+            console.log(`Backup audit failed (${audit.issues.length} issue(s)):`);
+            for (const issue of audit.issues) console.log(`  ✗ ${sanitizeTerminalText(issue)}`);
+          }
+          return audit.status === "damaged" ? 2 : 0;
+        }
         if (parsed.restore) {
           if (parsed.apply) {
             console.error("Error: --apply and --restore cannot be combined");

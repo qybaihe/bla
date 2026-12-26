@@ -571,6 +571,89 @@ function restoreAppliedOriginalsLocked(
   };
 }
 
+export interface HardenApplyBackupAuditReport {
+  readonly status: "clean" | "damaged" | "missing";
+  readonly projectDirectory: string;
+  readonly backupDirectory?: string;
+  readonly checked: readonly {
+    readonly relativePath: string;
+    readonly originalSha256: string | null;
+    readonly ok: boolean;
+    readonly reason?: string;
+  }[];
+  readonly issues: readonly string[];
+}
+
+/**
+ * Read-only check that every backup generation entry still exists and matches
+ * the digest recorded by apply. It never acquires the transaction lock, writes
+ * files or removes anything, so it is safe to run while diagnosing a stuck
+ * apply or lock recovery.
+ */
+export function auditApplyState(
+  projectDirectory: string,
+  stateDirectory: string,
+): HardenApplyBackupAuditReport {
+  const root = resolve(projectDirectory);
+  let state: HardenApplyState | undefined;
+  try {
+    state = loadProjectApplyState(root, stateDirectory);
+  } catch (error) {
+    return {
+      status: "damaged",
+      projectDirectory: root,
+      checked: [],
+      issues: [errorMessage(error)],
+    };
+  }
+  if (state === undefined) {
+    return { status: "missing", projectDirectory: root, checked: [], issues: [] };
+  }
+  const originalsDir = originalsDirectory(stateDirectory, state.backupGeneration);
+  const checked: HardenApplyBackupAuditReport["checked"][number][] = [];
+  const issues: string[] = [];
+  for (const file of state.files) {
+    if (file.originalSha256 === null) {
+      checked.push({ relativePath: file.relativePath, originalSha256: null, ok: true });
+      continue;
+    }
+    try {
+      const backup = confinedPath(originalsDir, file.relativePath);
+      requireFile(backup);
+      const actual = sha256OfFile(backup);
+      if (actual === file.originalSha256) {
+        checked.push({ relativePath: file.relativePath, originalSha256: file.originalSha256, ok: true });
+      } else {
+        const reason = `backup digest mismatch (expected ${file.originalSha256}, got ${actual})`;
+        checked.push({
+          relativePath: file.relativePath,
+          originalSha256: file.originalSha256,
+          ok: false,
+          reason,
+        });
+        issues.push(`${file.relativePath}: ${reason}`);
+      }
+    } catch (error) {
+      const reason = errorMessage(error);
+      checked.push({
+        relativePath: file.relativePath,
+        originalSha256: file.originalSha256,
+        ok: false,
+        reason,
+      });
+      issues.push(`${file.relativePath}: ${reason}`);
+    }
+  }
+  const hasOriginals = state.files.some((file) => file.originalSha256 !== null);
+  return {
+    status: issues.length > 0 ? "damaged" : "clean",
+    projectDirectory: root,
+    ...(hasOriginals ? { backupDirectory: originalsDir } : {}),
+    checked,
+    issues,
+  };
+}
+
 /** Preferred build-output directory names, searched first under a project root. */
 export const BLA_BUILD_OUTPUT_DIR_NAMES = Object.freeze([
   "dist",
