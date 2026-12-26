@@ -573,11 +573,29 @@ export function generateSidecarAsarMainJsPreamble(
  * Prepend an ASAR main JS preamble after shebang / `"use strict"`, idempotent
  * when the marker is already present.
  */
+/**
+ * Structural recognition of the ASAR main-JS runtime preamble: the binding must
+ * be declared as a numeric flag and then assigned from the hex digest. A bare
+ * marker in a comment or string literal is not a preamble.
+ */
+export function hasAsarSidecarRuntimePreamble(
+  source: string,
+  bindingName: string = ASAR_SIDECAR_MAIN_JS_MARKER,
+): boolean {
+  const escaped = bindingName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const declared = new RegExp(`\\b(?:var|let|const)\\s+${escaped}\\s*=\\s*0\\b`);
+  if (!declared.test(source)) return false;
+  const assigned = new RegExp(
+    `\\b${escaped}\\s*=\\s*parseInt\\s*\\(\\s*hex\\s*\\.\\s*slice\\s*\\(\\s*0\\s*,\\s*8\\s*\\)\\s*,\\s*16\\s*\\)`,
+  );
+  return assigned.test(source);
+}
+
 export function prependAsarMainJsPreamble(
   entrySource: string,
   preamble: string,
 ): string {
-  if (entrySource.includes(ASAR_SIDECAR_MAIN_JS_MARKER)) return entrySource;
+  if (hasAsarSidecarRuntimePreamble(entrySource)) return entrySource;
   return prependJsPreamble(entrySource, preamble);
 }
 

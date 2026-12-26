@@ -2,8 +2,8 @@ import { dirname, resolve } from "node:path";
 import { detectArtifactFormat } from "../core/detector.js";
 import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { unpackAsarBuffer } from "../shields/formats/asar.js";
+import { hasAsarSidecarRuntimePreamble } from "../shields/runtime/sidecar-loaders/asar.js";
 import {
-  ASAR_SIDECAR_MAIN_JS_MARKER,
   BUN_SIDECAR_COMPANION_SUFFIX,
   MAX_SIDECAR_VERIFY_PART_BYTES,
   isGgufSidecarLoaderHookWired,
@@ -99,7 +99,7 @@ function asarHasRuntimePreamble(bytes: Buffer): boolean {
       (member) =>
         member.link === undefined &&
         /\.(?:[cm]?js)$/i.test(member.relativePath) &&
-        member.content.includes(ASAR_SIDECAR_MAIN_JS_MARKER),
+        hasAsarSidecarRuntimePreamble(Buffer.from(member.content).toString("utf8")),
     );
   } catch {
     return false;
