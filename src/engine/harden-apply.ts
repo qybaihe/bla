@@ -27,13 +27,15 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   constants,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { physicalPath } from "../core/output-path.js";
 import { resolveBlaStateRoot } from "../core/output-registry.js";
 import { readPackageRuntimeEntries } from "../core/dev-tooling.js";
@@ -275,12 +277,39 @@ function lockOwnerIsGone(pid: number): boolean {
 }
 
 function acquireApplyLock(lockPath: string): void {
-  mkdirSync(lockPath, { mode: 0o700 });
-  writeFileSync(
-    join(lockPath, APPLY_LOCK_OWNER),
-    JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
-    "utf8",
+  // Build the lock directory with its owner record inside a private staging
+  // directory, then rename it into place. The visible lock is therefore owned
+  // from its first instant; a crash can no longer leave an unowned lock that
+  // --clear-stale-lock refuses to recover.
+  const staging = join(
+    dirname(lockPath),
+    `.${basename(lockPath)}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`,
   );
+  mkdirSync(staging, { mode: 0o700 });
+  try {
+    writeFileSync(
+      join(staging, APPLY_LOCK_OWNER),
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
+      { encoding: "utf8", mode: 0o600 },
+    );
+    if (existsSync(lockPath)) {
+      const exists = new Error(`Lock already exists: ${lockPath}`) as NodeJS.ErrnoException;
+      exists.code = "EEXIST";
+      throw exists;
+    }
+    try {
+      renameSync(staging, lockPath);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      // Windows reports a rename onto an existing directory as EPERM/EACCES;
+      // treat it as contention so the caller reads the existing owner record.
+      if (err.code !== "EEXIST" && existsSync(lockPath)) err.code = "EEXIST";
+      throw err;
+    }
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function acquireApplyTransactionGuard(
