@@ -76,6 +76,12 @@ export interface BrowserBundleClassification {
   readonly htmlFilesScanned: number;
   /** True when more HTML pages exist than the walk reads, so the verdicts may be incomplete. */
   readonly htmlScanTruncated: boolean;
+  /**
+   * Project-relative paths of candidate scripts that could not be read
+   * (unreadable, non-regular or above `MAX_SCAN_BYTES`), so their browser/Node
+   * verdict rests on no source evidence.
+   */
+  readonly unscannedScripts: readonly string[];
 }
 
 /**
@@ -91,7 +97,7 @@ export function classifyBrowserBundlesWithStatus(
 ): BrowserBundleClassification {
   const verdicts = new Map<string, string>();
   if (candidates.length === 0) {
-    return { verdicts, htmlFilesScanned: 0, htmlScanTruncated: false };
+    return { verdicts, htmlFilesScanned: 0, htmlScanTruncated: false, unscannedScripts: [] };
   }
   const scripts = candidates.filter((candidate) => {
     if (candidate.format !== "html-bundle" && !/\.html?$/i.test(candidate.path)) return true;
@@ -139,6 +145,12 @@ export function classifyBrowserBundlesWithStatus(
     }
   }
   const queue: string[] = [];
+  const unscanned = new Set<string>();
+  const noteUnscanned = (path: string): void => {
+    if (!byPath.has(path)) return;
+    const rel = relative(root, path).split(sep).join("/");
+    unscanned.add(rel || basename(path));
+  };
   const mark = (path: string, reason: string): void => {
     if (verdicts.has(path)) return;
     verdicts.set(path, reason);
@@ -191,7 +203,10 @@ export function classifyBrowserBundlesWithStatus(
     while (queue.length > 0) {
       const current = queue.shift()!;
       const source = readText(current);
-      if (source === undefined) continue;
+      if (source === undefined) {
+        noteUnscanned(current);
+        continue;
+      }
       markImports(source, current, `imported by ${basename(current)}, ${context}`);
     }
   };
@@ -204,7 +219,10 @@ export function classifyBrowserBundlesWithStatus(
     const path = resolve(candidate.path);
     if (verdicts.has(path)) continue;
     const source = readText(path);
-    if (source === undefined) continue;
+    if (source === undefined) {
+      noteUnscanned(path);
+      continue;
+    }
     if (BROWSER_GLOBAL_RE.test(source) && !NODE_MARKER_RE.test(source)) {
       mark(path, "uses browser globals (document / window / navigator) and no Node API");
     }
@@ -214,6 +232,7 @@ export function classifyBrowserBundlesWithStatus(
     verdicts,
     htmlFilesScanned: htmlFiles.size,
     htmlScanTruncated: htmlFilesSkipped > 0,
+    unscannedScripts: [...unscanned].sort(),
   };
 }
 
