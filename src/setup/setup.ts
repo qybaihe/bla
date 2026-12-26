@@ -18,7 +18,7 @@ import {
   type Stats,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLA_IDENTITY } from "../identity.js";
 import {
@@ -228,8 +228,11 @@ function writeFileAtomicSync(
 ): void {
   const dir = dirname(targetPath);
   mkdirSync(dir, { recursive: true });
+  const existing = lstatSync(targetPath, { throwIfNoEntry: false });
+  // Only a regular file carries a meaningful permission mode. A symlink's
+  // lstat mode is 0o777 and must not become the new file's mode.
   const mode = options.mode ??
-    (lstatSync(targetPath, { throwIfNoEntry: false })?.mode ?? (0o666 & ~process.umask()));
+    (existing?.isFile() ? existing.mode : (0o666 & ~process.umask()));
   const tmpPath = `${targetPath}.bla-tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
   const fd = openSync(tmpPath, "wx", 0o600);
   try {
@@ -254,6 +257,31 @@ function writeFileAtomicSync(
     }
     throw err;
   }
+}
+
+/**
+ * Returns the first symlinked ancestor or non-regular leaf on the way to a
+ * skill file, so setup never writes skill content through a hostile link.
+ */
+function unsafeSkillWritePath(homeDir: string, targetPath: string): string | undefined {
+  const root = resolve(homeDir);
+  const abs = resolve(targetPath);
+  const rel = relative(root, abs);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    const st = lstatSync(abs, { throwIfNoEntry: false });
+    return st && (st.isSymbolicLink() || !st.isFile()) ? abs : undefined;
+  }
+  const parts = rel.split(sep);
+  let current = root;
+  for (let i = 0; i < parts.length; i += 1) {
+    current = join(current, parts[i]!);
+    const st = lstatSync(current, { throwIfNoEntry: false });
+    if (!st) break;
+    if (st.isSymbolicLink()) return current;
+    const leaf = i === parts.length - 1;
+    if (leaf ? !st.isFile() : !st.isDirectory()) return current;
+  }
+  return undefined;
 }
 
 export function getInstallManifestPath(home: string = homedir()): string {
@@ -505,6 +533,35 @@ export function runSetup(options: SetupRunOptions = {}): SetupRunResult {
     const backupPathCandidate = `${client.configPath}.bla-backup`;
     const skillDirectoryExistedBefore = existsSync(client.skillDirectory);
     const skillExistedBefore = existsSync(skillPath);
+
+    const skillTargets = [
+      skillPath,
+      ...supportSkillFiles.map((file) =>
+        join(client.skillDirectory, ...file.relativePath.split("/")),
+      ),
+    ];
+    const unsafeSkillTarget = skillTargets
+      .map((target) => unsafeSkillWritePath(home, target))
+      .find((hit) => hit !== undefined);
+    if (unsafeSkillTarget !== undefined) {
+      anyError = true;
+      completedActions.push({
+        clientId: client.id,
+        displayName: client.displayName,
+        format: client.format,
+        configPath: client.configPath,
+        backupPath: null,
+        skillPath,
+        mcpCommand,
+        mcpArgs,
+        clientDetected: client.detected,
+        selectionSource,
+        status: "error",
+        applied: false,
+        error: `Refusing to write skill through a symlink or non-regular path '${unsafeSkillTarget}'`,
+      });
+      continue;
+    }
 
     let configSnapshot: ConfigSnapshot | null;
     try {
