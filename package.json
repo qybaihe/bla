@@ -114,7 +114,7 @@
   "devDependencies": {
     "@types/node": "^25.9.12",
     "@vitest/coverage-v8": "^5.1.2",
-    "rollup": "^4.70.0",
+    "rollup": "^5.2.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"
