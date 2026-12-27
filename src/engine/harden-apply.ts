@@ -1161,12 +1161,29 @@ export async function runSmokeCommand(params: {
   const { env: smokeEnv, scrubbedCount } = scrubSmokeEnvWithCount();
   const scrubbedField = scrubbedCount > 0 ? { scrubbedEnvCount: scrubbedCount } : {};
   const smokePathEnv = smokeEnv.PATH ?? smokeEnv.Path;
-  const spawnTarget = isWindows
-    ? (resolveBareExecutableOnPath(argv[0]!, {
-        cwd: params.cwd,
-        ...(smokePathEnv !== undefined ? { pathEnv: smokePathEnv } : {}),
-      }) ?? argv[0]!)
-    : argv[0]!;
+  let spawnTarget = argv[0]!;
+  if (isWindows) {
+    try {
+      spawnTarget =
+        resolveBareExecutableOnPath(argv[0]!, {
+          cwd: params.cwd,
+          ...(smokePathEnv !== undefined ? { pathEnv: smokePathEnv } : {}),
+        }) ?? argv[0]!;
+    } catch (error) {
+      // PATH resolution can throw on a junction/symlink component or an
+      // unreadable entry. Report it as a failed smoke run (not a rejected
+      // promise) so the caller still rolls promoted files back.
+      return {
+        argv,
+        timeoutMs,
+        durationMs: Date.now() - startedAt,
+        exitCode: null,
+        timedOut: false,
+        error: `Could not resolve smoke command '${argv[0]}': ${errorMessage(error)}`,
+        ...scrubbedField,
+      };
+    }
+  }
 
   return new Promise<SmokeCommandResult>((resolveResult) => {
     let child: ReturnType<typeof spawn>;
