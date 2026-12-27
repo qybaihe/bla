@@ -134,7 +134,8 @@ export function inspectProductionDebugPosture(
           for (const [name, cmd] of Object.entries(pkg.scripts)) {
             if (typeof cmd !== "string") continue;
             // Focus on production/start/serve/pack scripts or all scripts
-            if (/(^|[\s"'])(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE=1)\b/.test(cmd)) {
+            // Also catch `NODE_OPTIONS=--inspect...` (the `=` is the boundary).
+            if (/(^|[\s"'=])(--inspect(?:-brk|-port)?|ELECTRON_RUN_AS_NODE=1)\b/.test(cmd)) {
               exposedFlags.push(`package.json#scripts.${name}: "${cmd}"`);
             }
           }
