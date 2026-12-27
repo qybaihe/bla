@@ -317,8 +317,12 @@ export function generateProjectSeed(): string {
   return `bla-${randomBytes(16).toString("hex")}`;
 }
 
-function isUsableSeed(seed: unknown): seed is string {
-  return typeof seed === "string" && seed.length > 0 && !LEGACY_FIXED_SEEDS.has(seed);
+export function isUsableSeed(seed: unknown): seed is string {
+  return (
+    typeof seed === "string" &&
+    seed.trim().length > 0 &&
+    !LEGACY_FIXED_SEEDS.has(seed)
+  );
 }
 
 /**

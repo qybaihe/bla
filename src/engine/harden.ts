@@ -11,6 +11,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { detectArtifactFormat, isTypeScriptDeclarationPath } from "../core/detector.js";
 import {
   generateProjectSeed,
+  isUsableSeed,
   loadBlaConfig,
   resolveProjectSeed,
   type BlaProjectConfig,
@@ -2674,7 +2675,7 @@ function hardenProjectCore(
   const resolvedSeed: string | number =
     rawOptions.seed !== undefined && String(rawOptions.seed).length > 0
       ? rawOptions.seed
-      : projectCfg?.seed && projectCfg.seed.length > 0
+      : projectCfg?.seed !== undefined && isUsableSeed(projectCfg.seed)
         ? projectCfg.seed
         : rawOptions.dryRun === true
           ? generateProjectSeed()
