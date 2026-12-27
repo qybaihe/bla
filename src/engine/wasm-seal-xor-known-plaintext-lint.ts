@@ -365,6 +365,24 @@ export function lintWasmSealXorKnownPlaintextFile(
   const { buf, truncated } = readWasmScanPrefix(abs);
   const sealPaths = listSiblingSealCandidates(abs, sealPathExplicit);
   if (sealPaths.length === 0) {
+    if (sealPathExplicit !== undefined) {
+      // An explicit `seal_path` that is missing or not a regular file means
+      // the requested scan could not run; say so with `truncated` instead of
+      // returning the same clean-looking skip as a module with no seal.json.
+      const explicitAbs = resolve(sealPathExplicit);
+      const advice = !existsSync(explicitAbs)
+        ? `Explicit seal file not found: ${explicitAbs} — seal XOR known-plaintext lint did not run.`
+        : `Explicit seal path is not a regular file: ${explicitAbs} — seal XOR known-plaintext lint did not run.`;
+      return {
+        ...emptyReport(
+          abs,
+          explicitAbs,
+          createHash("sha256").update(buf).digest("hex").slice(0, 12),
+          advice,
+        ),
+        truncated: true,
+      };
+    }
     return lintWasmSealXorKnownPlaintextBuffer(buf, {
       path: abs,
       sealPath: null,
