@@ -22,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { assertSafeChallengeOutDir } from "./out-dir.mjs";
+import { npmInvocation } from "./npm-run.mjs";
 
 export const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const V6_DIR = join(ROOT, "challenge", "v6");
@@ -127,10 +128,10 @@ export function materializeVault({ key, flag, seed = SEED }) {
 
 export function ensureDistBuilt() {
   if (!existsSync(join(ROOT, "dist", "engine", "harden.js"))) {
-    execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
+    const npm = npmInvocation(["run", "build"]);
+    execFileSync(npm.command, npm.args, {
       cwd: ROOT,
       stdio: "inherit",
-      shell: process.platform === "win32",
     });
   }
 }
