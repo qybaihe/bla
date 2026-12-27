@@ -388,6 +388,7 @@ export interface HardenArtifactSummary {
 export type PlaintextSurvivorScanSkip =
   | "skipped-input-too-large"
   | "skipped-output-too-large"
+  | "skipped-scan-window-truncated"
   | "skipped-unreadable";
 
 export interface HardenProjectOptions {
@@ -1187,10 +1188,19 @@ function findPlaintextSurvivors(
     if (statSync(outputPath).size > MAX_SURVIVOR_OUTPUT_BYTES) {
       return { skipped: "skipped-output-too-large" };
     }
-    const flagged = lintPlaintextSecretsFile(artifact.path, {
+    const lintReport = lintPlaintextSecretsFile(artifact.path, {
       allowPlaintextString: true,
-    }).findings.filter((f) => f.severity === "error");
-    if (flagged.length === 0) return {};
+    });
+    // The scanner stops at its character window and emits only a warning for
+    // the uninspected tail. Keeping only error findings turned an incomplete
+    // scan into an empty "no survivors" verdict, so carry the gap explicitly.
+    const scanWindowTruncated = lintReport.findings.some(
+      (f) => f.id === "plaintext-scan-truncated",
+    );
+    const flagged = lintReport.findings.filter((f) => f.severity === "error");
+    if (flagged.length === 0) {
+      return scanWindowTruncated ? { skipped: "skipped-scan-window-truncated" } : {};
+    }
     const hardened = readFileSync(outputPath, "utf8");
     const seen = new Set<string>();
     const samples: NonNullable<HardenArtifactSummary["plaintextSurvivors"]>["samples"][number][] = [];
@@ -1218,7 +1228,10 @@ function findPlaintextSurvivors(
         });
       }
     }
-    return count > 0 ? { survivors: { count, samples } } : {};
+    return {
+      ...(count > 0 ? { survivors: { count, samples } } : {}),
+      ...(scanWindowTruncated ? { skipped: "skipped-scan-window-truncated" as const } : {}),
+    };
   } catch {
     return { skipped: "skipped-unreadable" };
   }
