@@ -135,33 +135,38 @@ function emptyReport(pathLabel: string, sha256Prefix: string, advice: string): W
   };
 }
 
-function readUleb(buf: Buffer, off: number): [number, number] {
+const MAX_LEB_BYTES = 5;
+
+function readUleb(buf: Buffer, off: number, end = buf.length): [number, number] {
   let r = 0;
   let s = 0;
-  let b = 0;
   let o = off;
-  do {
-    if (o >= buf.length) throw new Error("uleb truncated");
-    b = buf[o++]!;
+  for (let i = 0; i < MAX_LEB_BYTES; i += 1) {
+    if (o >= end) throw new Error("uleb truncated");
+    const b = buf[o++]!;
     r |= (b & 0x7f) << s;
     s += 7;
-  } while (b & 0x80);
-  return [r >>> 0, o];
+    if ((b & 0x80) === 0) return [r >>> 0, o];
+  }
+  throw new Error("uleb too long");
 }
 
-function readI32Leb(buf: Buffer, off: number): [number, number] {
+function readI32Leb(buf: Buffer, off: number, end = buf.length): [number, number] {
   let r = 0;
   let s = 0;
   let b = 0;
   let o = off;
-  do {
-    if (o >= buf.length) throw new Error("ileb truncated");
+  for (let i = 0; i < MAX_LEB_BYTES; i += 1) {
+    if (o >= end) throw new Error("ileb truncated");
     b = buf[o++]!;
     r |= (b & 0x7f) << s;
     s += 7;
-  } while (b & 0x80);
-  if (s < 32 && (b & 0x40)) r |= (~0 << s);
-  return [r | 0, o];
+    if ((b & 0x80) === 0) {
+      if (s < 32 && (b & 0x40)) r |= ~0 << s;
+      return [r | 0, o];
+    }
+  }
+  throw new Error("ileb too long");
 }
 
 function uleb(v: number): number[] {
@@ -215,7 +220,7 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
       let p = start;
       try {
         let count = 0;
-        [count, p] = readUleb(buffer, p);
+        [count, p] = readUleb(buffer, p, end);
         for (let i = 0; i < count; i++) {
           if (p >= end) break;
           const flags = buffer[p++]!;
@@ -224,11 +229,11 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
             if (flags === 2) {
               // memory index
               let _memIdx = 0;
-              [_memIdx, p] = readUleb(buffer, p);
+              [_memIdx, p] = readUleb(buffer, p, end);
             }
             if (buffer[p] === 0x41) {
               p++;
-              [memOff, p] = readI32Leb(buffer, p);
+              [memOff, p] = readI32Leb(buffer, p, end);
               if (buffer[p] === 0x0b) p++;
             } else {
               while (p < end && buffer[p] !== 0x0b) p++;
@@ -237,12 +242,12 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
           } else {
             // passive / declarative — skip body length only
             let dlen = 0;
-            [dlen, p] = readUleb(buffer, p);
+            [dlen, p] = readUleb(buffer, p, end);
             p += dlen;
             continue;
           }
           let dlen = 0;
-          [dlen, p] = readUleb(buffer, p);
+          [dlen, p] = readUleb(buffer, p, end);
           if (p + dlen > end) break;
           out.push({ memOff, payload: Buffer.from(buffer.subarray(p, p + dlen)) });
           p += dlen;
