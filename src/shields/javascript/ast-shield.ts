@@ -3988,6 +3988,7 @@ function transformJavaScriptWithBlaShieldInner(
           progPath.scope.hasBinding(fresh) ||
           generatedNames.has(fresh) ||
           exportedNameSet.has(fresh) ||
+          customerProgramLevelNames.has(fresh) ||
           RENAME_RESERVED.has(fresh)
         ) {
           fresh = prng.identifier({
