@@ -34,6 +34,17 @@ describe("joined runtime assembly", () => {
     ).toThrow(/deception runtime .*not valid JavaScript/);
   });
 
+  it.each([
+    ["exhaustion", assembleExhaustionRuntime],
+    ["deception", assembleDeceptionRuntime],
+  ])("judges the %s runtime by the joined text, not by each fragment", (_suite, assemble) => {
+    const fragments = [
+      { owner: "a", code: "const value =" },
+      { owner: "b", code: "42;" },
+    ];
+    expect(assemble(fragments)).toBe("const value =\n\n42;");
+  });
+
   it("ships a deception concatenation that parses", () => {
     expect(assembleDeceptionRuntime([{ owner: "a", code: "const a = 1;" }, { owner: "b", code: "const b = 2;" }])).toContain(
       "const b = 2;",

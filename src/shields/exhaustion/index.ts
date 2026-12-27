@@ -96,29 +96,30 @@ export interface CounterReaExhaustionSuiteResult {
  *
  * Mirrors `assembleDeceptionRuntime` in the deception suite: each generator is
  * unit-tested on the text it emits, but the concatenation is what reaches the
- * AST shield. Parsing fragments one at a time names the generator that
- * produced broken code instead of a load-time SyntaxError in every build.
+ * AST shield. A failure names the generator that produced broken code instead of
+ * a load-time SyntaxError in every build.
  */
 export function assembleExhaustionRuntime(
   fragments: readonly { readonly owner: string; readonly code: string }[],
 ): string {
-  for (const fragment of fragments) {
-    try {
-      parse(fragment.code, { sourceType: "script", allowReturnOutsideFunction: true });
-    } catch (error) {
-      throw new Error(
-        `exhaustion runtime fragment ${fragment.owner} is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-  }
   const joined = fragments.map((fragment) => fragment.code).join("\n\n");
-  // Each fragment can be valid on its own and still collide once joined (a
-  // duplicate top-level declaration, for example). The concatenation is what
-  // ships, so it is the text that must parse.
+  // The concatenation is what ships, so it is the text that must parse. Only
+  // when it does not are the fragments parsed one at a time, to name the
+  // generator at fault; each can also be valid on its own and still collide
+  // once joined (a duplicate top-level declaration, for example).
   try {
     parse(joined, { sourceType: "script", allowReturnOutsideFunction: true });
   } catch (error) {
+    for (const fragment of fragments) {
+      try {
+        parse(fragment.code, { sourceType: "script", allowReturnOutsideFunction: true });
+      } catch (fragmentError) {
+        throw new Error(
+          `exhaustion runtime fragment ${fragment.owner} is not valid JavaScript: ${fragmentError instanceof Error ? fragmentError.message : String(fragmentError)}`,
+          { cause: fragmentError },
+        );
+      }
+    }
     throw new Error(
       `exhaustion runtime concatenation is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
