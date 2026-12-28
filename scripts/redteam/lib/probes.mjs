@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import {
+  importSpecifierFor,
   resolveReaDist,
   resolveTsharkEnv,
   resolveWabtEnv,
@@ -198,45 +199,37 @@ export async function loadReaProbes() {
   // Helper: try importing, return null on failure
   async function tryImport(rel) {
     try {
-      return await import(resolveReaDist(rel));
+      return await import(importSpecifierFor(resolveReaDist(rel)));
     } catch {
       return null;
     }
   }
 
-  const goMod = await import(resolveReaDist("go/GoBinaryImage.js"));
+  const goMod = await import(importSpecifierFor(resolveReaDist("go/GoBinaryImage.js")));
   const { readGoBinaryImage } = goMod;
 
-  const beamMod = await import(resolveReaDist("erlang/BeamParser.js"));
+  const beamMod = await import(importSpecifierFor(resolveReaDist("erlang/BeamParser.js")));
   const { parseErlangBeam, BeamCapacityFailure } = beamMod;
 
   // EVM: EVM_INTERFACE_LIMITS removed from EvmoleRelease in REA HEAD.
   // The real limits now live in domain/evm/evmInterface.js as EVM_PRODUCER_LIMIT_DEFAULTS.
   let EVM_PRODUCER_LIMIT_DEFAULTS = null;
   try {
-    const evmMod = await import(resolveReaDist("domain/evm/evmInterface.js"));
+    const evmMod = await import(importSpecifierFor(resolveReaDist("domain/evm/evmInterface.js")));
     EVM_PRODUCER_LIMIT_DEFAULTS = evmMod.EVM_PRODUCER_LIMIT_DEFAULTS;
   } catch {
     recordHarnessError("evm_bytecode", "domain/evm/evmInterface.js not loadable");
   }
 
-  const { decodeEvmBytecodeCarrier } = await import(
-    resolveReaDist("evm/EvmBytecodeCarrier.js")
-  );
-  const { inspectSolidityMetadata } = await import(
-    resolveReaDist("evm/SolidityMetadata.js")
-  );
-  const { TSHARK_JSON_MAX_BYTES, parseTsharkJsonOutput } = await import(
-    resolveReaDist("pcap/PcapOutput.js")
-  );
+  const { decodeEvmBytecodeCarrier } = await import(importSpecifierFor(resolveReaDist("evm/EvmBytecodeCarrier.js")));
+  const { inspectSolidityMetadata } = await import(importSpecifierFor(resolveReaDist("evm/SolidityMetadata.js")));
+  const { TSHARK_JSON_MAX_BYTES, parseTsharkJsonOutput } = await import(importSpecifierFor(resolveReaDist("pcap/PcapOutput.js")));
   // REA analyses captures only where it can bound tshark's memory (Linux,
   // Windows), so the harness runs REA's two tshark passes itself — with the
   // arguments read from REA's own provider, so a change there is noticed.
   let PCAP_TSHARK_PASSES = null;
   try {
-    const { PCAP_HTTP_URI_FIELDS } = await import(
-      resolveReaDist("pcap/PcapHttpUri.js")
-    );
+    const { PCAP_HTTP_URI_FIELDS } = await import(importSpecifierFor(resolveReaDist("pcap/PcapHttpUri.js")));
     PCAP_TSHARK_PASSES = readReaTsharkPasses(
       readFileSync(resolveReaDist("pcap/PcapProvider.js"), "utf8"),
       PCAP_HTTP_URI_FIELDS,
@@ -250,48 +243,38 @@ export async function loadReaProbes() {
 
   // Model: ModelFormatFailure removed; errors now use ParseFailureError with
   // failure.limit.name === "json-nesting" / "metadata-nesting".
-  const modelMod = await import(resolveReaDist("model/ModelFormat.js"));
+  const modelMod = await import(importSpecifierFor(resolveReaDist("model/ModelFormat.js")));
   const { MODEL_JSON_NESTING, MODEL_METADATA_NESTING } = modelMod;
 
-  const { readSafetensorsHeader } = await import(
-    resolveReaDist("model/SafetensorsHeader.js")
-  );
-  const { ModelHeaderReader } = await import(
-    resolveReaDist("model/ModelHeaderReader.js")
-  );
-  const { GgufHeader } = await import(resolveReaDist("model/GgufHeader.js"));
+  const { readSafetensorsHeader } = await import(importSpecifierFor(resolveReaDist("model/SafetensorsHeader.js")));
+  const { ModelHeaderReader } = await import(importSpecifierFor(resolveReaDist("model/ModelHeaderReader.js")));
+  const { GgufHeader } = await import(importSpecifierFor(resolveReaDist("model/GgufHeader.js")));
 
   // ASAR: moved from artifacts/ to resources/.
   let admitAsarHeader = null;
   try {
-    const asarMod = await import(resolveReaDist("resources/AsarHeader.js"));
+    const asarMod = await import(importSpecifierFor(resolveReaDist("resources/AsarHeader.js")));
     admitAsarHeader = asarMod.admitAsarHeader;
   } catch {
     // Fallback: try old path
     try {
-      const asarMod = await import(resolveReaDist("artifacts/AsarHeader.js"));
+      const asarMod = await import(importSpecifierFor(resolveReaDist("artifacts/AsarHeader.js")));
       admitAsarHeader = asarMod.admitAsarHeader;
     } catch {
       recordHarnessError("electron_asar", "AsarHeader.js not found at resources/ or artifacts/");
     }
   }
 
-  const { readAsarListing } = await import(
-    resolveReaDist("artifacts/AsarListing.js")
-  );
+  const { readAsarListing } = await import(importSpecifierFor(resolveReaDist("artifacts/AsarListing.js")));
 
   // WASM: WasmInterfaceBudget moved from wasm/ to domain/wasm/wasmInterfaceBudget.
   let WasmInterfaceBudget = null;
   try {
-    const wasmBudgetMod = await import(
-      resolveReaDist("domain/wasm/wasmInterfaceBudget.js")
-    );
+    const wasmBudgetMod = await import(importSpecifierFor(resolveReaDist("domain/wasm/wasmInterfaceBudget.js")));
     WasmInterfaceBudget = wasmBudgetMod.WasmInterfaceBudget;
   } catch {
     try {
-      const wasmBudgetMod = await import(
-        resolveReaDist("wasm/WasmInterfaceBudget.js")
-      );
+      const wasmBudgetMod = await import(importSpecifierFor(resolveReaDist("wasm/WasmInterfaceBudget.js")));
       WasmInterfaceBudget = wasmBudgetMod.WasmInterfaceBudget;
     } catch {
       recordHarnessError("wasm_module", "WasmInterfaceBudget not found");
@@ -299,33 +282,27 @@ export async function loadReaProbes() {
   }
 
   // WASM interface: WASM_INTERFACE_REPRESENTATION_BYTES renamed to DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES.
-  const wasmIfaceMod = await import(
-    resolveReaDist("domain/wasm/wasmInterface.js")
-  );
+  const wasmIfaceMod = await import(importSpecifierFor(resolveReaDist("domain/wasm/wasmInterface.js")));
   const { wasmInterfaceEntryRepresentationBytes } = wasmIfaceMod;
   const WASM_INTERFACE_REPRESENTATION_BYTES =
     wasmIfaceMod.DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES ??
     wasmIfaceMod.WASM_INTERFACE_REPRESENTATION_BYTES;
 
   const { readElectronFuseImage, ELECTRON_FUSE_LIMITS, ElectronFuseResourceFailure } =
-    await import(resolveReaDist("electron/ElectronFuseReader.js"));
+    await import(importSpecifierFor(resolveReaDist("electron/ElectronFuseReader.js")));
 
   let inspectSqliteDatabaseSnapshot = null;
   let SqliteInspectionFailure = null;
   let SqliteColumnEvaluationFailure = null;
   try {
-    const sqliteMod = await import(
-      resolveReaDist("sqlite/SqliteDatabaseInspection.js")
-    );
+    const sqliteMod = await import(importSpecifierFor(resolveReaDist("sqlite/SqliteDatabaseInspection.js")));
     inspectSqliteDatabaseSnapshot = sqliteMod.inspectSqliteDatabaseSnapshot;
     SqliteInspectionFailure = sqliteMod.SqliteInspectionFailure;
   } catch {
     /* optional */
   }
   try {
-    const limitsMod = await import(
-      resolveReaDist("sqlite/SqliteDatabaseLimits.js")
-    );
+    const limitsMod = await import(importSpecifierFor(resolveReaDist("sqlite/SqliteDatabaseLimits.js")));
     SqliteColumnEvaluationFailure = limitsMod.SqliteColumnEvaluationFailure;
     SqliteInspectionFailure =
       SqliteInspectionFailure ?? limitsMod.SqliteInspectionFailure;
@@ -334,9 +311,7 @@ export async function loadReaProbes() {
   }
   let WabtArtifactProvider = null;
   try {
-    ({ WabtArtifactProvider } = await import(
-      resolveReaDist("wasm/WabtArtifactProvider.js")
-    ));
+    ({ WabtArtifactProvider } = await import(importSpecifierFor(resolveReaDist("wasm/WabtArtifactProvider.js"))));
   } catch {
     /* optional */
   }
@@ -347,26 +322,20 @@ export async function loadReaProbes() {
   let analyzeParsedJavaScriptStaticSourceSteps = null;
   let analyzeJavaScriptSemantics = null;
   try {
-    const parserMod = await import(
-      resolveReaDist("domain/javascript/javascriptSourceParser.js")
-    );
+    const parserMod = await import(importSpecifierFor(resolveReaDist("domain/javascript/javascriptSourceParser.js")));
     parseJavaScriptSource = parserMod.parseJavaScriptSource;
   } catch (err) {
     recordHarnessError("javascript", `javascriptSourceParser.js: ${String(err?.message ?? err).slice(0, 120)}`);
   }
   try {
-    const staticMod = await import(
-      resolveReaDist("domain/javascript/javascriptStaticAnalysis.js")
-    );
+    const staticMod = await import(importSpecifierFor(resolveReaDist("domain/javascript/javascriptStaticAnalysis.js")));
     analyzeParsedJavaScriptStaticSourceSteps =
       staticMod.analyzeParsedJavaScriptStaticSourceSteps;
   } catch (err) {
     recordHarnessError("javascript", `javascriptStaticAnalysis.js: ${String(err?.message ?? err).slice(0, 120)}`);
   }
   try {
-    const semMod = await import(
-      resolveReaDist("domain/javascript/javascriptSemanticAnalysis.js")
-    );
+    const semMod = await import(importSpecifierFor(resolveReaDist("domain/javascript/javascriptSemanticAnalysis.js")));
     analyzeJavaScriptSemantics = semMod.analyzeJavaScriptSemantics;
   } catch (err) {
     recordHarnessError("javascript", `javascriptSemanticAnalysis.js: ${String(err?.message ?? err).slice(0, 120)}`);
@@ -375,9 +344,7 @@ export async function loadReaProbes() {
   // The defaults of REA's per-call JavaScript budgets (`semantic_precision`).
   let JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS = null;
   try {
-    const precisionMod = await import(
-      resolveReaDist("domain/javascript/javascriptSemanticPrecision.js")
-    );
+    const precisionMod = await import(importSpecifierFor(resolveReaDist("domain/javascript/javascriptSemanticPrecision.js")));
     JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS =
       precisionMod.JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS ?? null;
   } catch {

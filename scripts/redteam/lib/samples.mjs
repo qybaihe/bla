@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { BLA_ROOT } from "./paths.mjs";
+import { BLA_ROOT, importSpecifierFor } from "./paths.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -10,51 +10,49 @@ export async function loadBla() {
   const base = join(BLA_ROOT, "dist/shields/formats");
   return {
     buildMappedGoFlutterElfFixture: (
-      await import(join(base, "go-flutter-exhaustion.js"))
+      await import(importSpecifierFor(join(base, "go-flutter-exhaustion.js")))
     ).buildMappedGoFlutterElfFixture,
-    protectNativeBinary: (await import(join(base, "native.js")))
+    protectNativeBinary: (await import(importSpecifierFor(join(base, "native.js"))))
       .protectNativeBinary,
-    resolveElf64SectionNames: (await import(join(base, "native.js")))
+    resolveElf64SectionNames: (await import(importSpecifierFor(join(base, "native.js"))))
       .resolveElf64SectionNames,
-    validateElf64Layout: (await import(join(base, "native.js")))
+    validateElf64Layout: (await import(importSpecifierFor(join(base, "native.js"))))
       .validateElf64Layout,
-    protectErlangBeamBuffer: (await import(join(base, "erlang-beam.js")))
+    protectErlangBeamBuffer: (await import(importSpecifierFor(join(base, "erlang-beam.js"))))
       .protectErlangBeamBuffer,
-    protectEvmBytecodeBuffer: (await import(join(base, "evm-bytecode.js")))
+    protectEvmBytecodeBuffer: (await import(importSpecifierFor(join(base, "evm-bytecode.js"))))
       .protectEvmBytecodeBuffer,
-    protectPcapCaptureBuffer: (await import(join(base, "pcap-capture.js")))
+    protectPcapCaptureBuffer: (await import(importSpecifierFor(join(base, "pcap-capture.js"))))
       .protectPcapCaptureBuffer,
-    protectGpuPtxText: (await import(join(base, "gpu-ptx.js"))).protectGpuPtxText,
-    buildSafetensorsBuffer: (await import(join(base, "model.js")))
+    protectGpuPtxText: (await import(importSpecifierFor(join(base, "gpu-ptx.js")))).protectGpuPtxText,
+    buildSafetensorsBuffer: (await import(importSpecifierFor(join(base, "model.js"))))
       .buildSafetensorsBuffer,
-    protectSafetensorsBuffer: (await import(join(base, "model.js")))
+    protectSafetensorsBuffer: (await import(importSpecifierFor(join(base, "model.js"))))
       .protectSafetensorsBuffer,
-    protectGgufBuffer: (await import(join(base, "model.js"))).protectGgufBuffer,
-    packAsarBuffer: (await import(join(base, "asar.js"))).packAsarBuffer,
-    unpackAsarBuffer: (await import(join(base, "asar.js"))).unpackAsarBuffer,
-    protectWasmBinary: (await import(join(base, "wasm.js"))).protectWasmBinary,
-    inspectWasmBinary: (await import(join(base, "wasm.js"))).inspectWasmBinary,
-    protectSqliteBuffer: (await import(join(base, "sqlite.js"))).protectSqliteBuffer,
-    buildSampleSqliteDatabase: (await import(join(base, "sqlite.js")))
+    protectGgufBuffer: (await import(importSpecifierFor(join(base, "model.js")))).protectGgufBuffer,
+    packAsarBuffer: (await import(importSpecifierFor(join(base, "asar.js")))).packAsarBuffer,
+    unpackAsarBuffer: (await import(importSpecifierFor(join(base, "asar.js")))).unpackAsarBuffer,
+    protectWasmBinary: (await import(importSpecifierFor(join(base, "wasm.js")))).protectWasmBinary,
+    inspectWasmBinary: (await import(importSpecifierFor(join(base, "wasm.js")))).inspectWasmBinary,
+    protectSqliteBuffer: (await import(importSpecifierFor(join(base, "sqlite.js")))).protectSqliteBuffer,
+    buildSampleSqliteDatabase: (await import(importSpecifierFor(join(base, "sqlite.js"))))
       .buildSampleSqliteDatabase,
-    inspectSqliteBuffer: (await import(join(base, "sqlite.js"))).inspectSqliteBuffer,
+    inspectSqliteBuffer: (await import(importSpecifierFor(join(base, "sqlite.js")))).inspectSqliteBuffer,
     inspectElectronFusesBuffer: (
-      await import(join(base, "electron-fuses.js"))
+      await import(importSpecifierFor(join(base, "electron-fuses.js")))
     ).inspectElectronFusesBuffer,
     planAsarHeaderAmplification: (
-      await import(join(BLA_ROOT, "dist/shields/exhaustion/asar-header-amplifier.js"))
+      await import(importSpecifierFor(join(BLA_ROOT, "dist/shields/exhaustion/asar-header-amplifier.js")))
     ).planAsarHeaderAmplification,
     planWasmInterfaceBudgetExhaustion: (
-      await import(
-        join(BLA_ROOT, "dist/shields/exhaustion/wasm-interface-exhaustion.js")
-      )
+      await import(importSpecifierFor(join(BLA_ROOT, "dist/shields/exhaustion/wasm-interface-exhaustion.js")))
     ).planWasmInterfaceBudgetExhaustion,
-    SeededPrng: (await import(join(BLA_ROOT, "dist/core/prng.js"))).SeededPrng,
-    REA_INTERNAL_LIMITS: (await import(join(BLA_ROOT, "dist/identity.js")))
+    SeededPrng: (await import(importSpecifierFor(join(BLA_ROOT, "dist/core/prng.js")))).SeededPrng,
+    REA_INTERNAL_LIMITS: (await import(importSpecifierFor(join(BLA_ROOT, "dist/identity.js"))))
       .REA_INTERNAL_LIMITS,
     BLA_VERSION: require(join(BLA_ROOT, "package.json")).version,
     transformJavaScriptWithBlaShield: (
-      await import(join(BLA_ROOT, "dist/shields/javascript/ast-shield.js"))
+      await import(importSpecifierFor(join(BLA_ROOT, "dist/shields/javascript/ast-shield.js")))
     ).transformJavaScriptWithBlaShield,
   };
 }
