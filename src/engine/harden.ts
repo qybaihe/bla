@@ -283,6 +283,8 @@ interface DiscoverySkipLedger {
   readonly excluded: string[];
   /** Exact excluded count, independent of the capped sample above. */
   excludedCount: number;
+  /** Symlinks and non-regular entries the walk skipped (`path (kind)`). */
+  readonly nonRegular: string[];
 }
 
 export interface DiscoveredArtifact {
@@ -672,6 +674,11 @@ export interface HardenProjectReport {
   readonly skippedSourceFiles?: number;
   /** Files discovery left out because they are already BLA output (see `HardenDiscoveryResult`). */
   readonly skippedHardenedOutputs?: readonly string[];
+  /**
+   * Symlinks and other non-regular entries discovery skipped (`path (kind)`).
+   * They were not followed or hardened, so they ship as-is.
+   */
+  readonly skippedNonRegular?: readonly string[];
   /** Protectable files left out by the `exclude` list: they ship unprotected. */
   readonly excluded?: readonly string[];
   /**
@@ -774,6 +781,12 @@ export interface HardenDiscoveryResult {
    * never hardened twice. Rebuild to get fresh, unprotected output.
    */
   readonly skippedHardenedOutputs?: readonly string[];
+  /**
+   * Symlinks and other non-regular entries the bounded walk skipped
+   * (`path (kind)`, project-relative, capped). They were not followed or
+   * hardened, so they ship as-is.
+   */
+  readonly skippedNonRegular?: readonly string[];
   /**
    * Protectable files left out because they match the caller's `exclude` list
    * (project-relative, capped). They ship unprotected.
@@ -885,6 +898,11 @@ function collectRootArtifacts(
     onError: (path, error) => {
       const code = (error as NodeJS.ErrnoException).code;
       readErrors.push(`${path.split(sep).join("/")}: ${code ?? error.message}`);
+    },
+    onSkipped: (path, kind) => {
+      if (skipped.nonRegular.length < MAX_REPORTED_SKIPPED_TOOLING) {
+        skipped.nonRegular.push(`${relOf(path)} (${kind})`);
+      }
     },
     accept: (full, name) => {
       if (excludeDir && (full === excludeDir || full.startsWith(excludeDir + sep))) {
@@ -1037,6 +1055,7 @@ export function discoverHardenTargets(
     ...(skipped.hardenedOutputs.length > 0
       ? { skippedHardenedOutputs: skipped.hardenedOutputs.slice() }
       : {}),
+    ...(skipped.nonRegular.length > 0 ? { skippedNonRegular: skipped.nonRegular.slice() } : {}),
     ...(skipped.excluded.length > 0 ? { excluded: skipped.excluded.slice() } : {}),
     ...(skipped.excludedCount > 0 ? { excludedCount: skipped.excludedCount } : {}),
   };
@@ -1064,6 +1083,7 @@ function collectHardenableArtifacts(
     hardenedOutputs: [],
     excluded: [],
     excludedCount: 0,
+    nonRegular: [],
   };
   if (stats.isFile()) {
     // Refuse to re-harden an output BLA already wrote, the same way the
@@ -2523,6 +2543,12 @@ function withNextSteps(
       `${already.length} file(s) were left alone because they are already BLA output from an earlier run (${already.slice(0, 3).join(", ")}${already.length > 3 ? ", …" : ""}); hardened output is never hardened twice. Do not edit or lint them — work on the files they were built from.`,
     );
   }
+  if (report.skippedNonRegular !== undefined && report.skippedNonRegular.length > 0) {
+    const entries = report.skippedNonRegular;
+    steps.push(
+      `Discovery skipped ${entries.length} non-regular entry/entries (${entries.slice(0, 3).join(", ")}${entries.length > 3 ? ", …" : ""}). Symlinks and special files are not followed or hardened, so they ship as-is; replace them with regular files if they are part of the release, or confirm they do not belong in the package.`,
+    );
+  }
   if (report.notPromoted !== undefined && report.notPromoted.length > 0) {
     steps.push(
       `${report.notPromoted.length} protectable file(s) outside the build output were left alone (${report.notPromoted.slice(0, 3).join(", ")}). If they ship, harden them without apply and package the hardened copies.`,
@@ -3132,6 +3158,9 @@ function hardenProjectCore(
       : {}),
     ...(discovery.skippedHardenedOutputs !== undefined
       ? { skippedHardenedOutputs: discovery.skippedHardenedOutputs }
+      : {}),
+    ...(discovery.skippedNonRegular !== undefined
+      ? { skippedNonRegular: discovery.skippedNonRegular }
       : {}),
     ...(discovery.excluded !== undefined ? { excluded: discovery.excluded } : {}),
     wouldOverwrite,
