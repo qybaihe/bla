@@ -2932,6 +2932,16 @@ export async function handleMcpRequest(
           };
         }
         const uri = req.params.uri;
+        if (uri.length > MAX_STRING_ARG_CHARS) {
+          return {
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32602,
+              message: `Invalid params: resource URI exceeds the ${MAX_STRING_ARG_CHARS}-character limit (received ${uri.length})`,
+            },
+          };
+        }
         const skillBody = skillResources().bodies.get(uri);
         const known = BLA_MCP_RESOURCES.find((r) => r.uri === uri);
         if (!known && skillBody === undefined) {
@@ -3014,6 +3024,21 @@ export async function handleMcpRequest(
         const promptArgs: Record<string, unknown> = isPlainObject(req.params.arguments)
           ? req.params.arguments
           : {};
+        // Prompt arguments are interpolated into the returned prompt text, so
+        // bound them like tool arguments instead of letting one call push an
+        // unbounded string into the model's context.
+        for (const [key, value] of Object.entries(promptArgs)) {
+          if (typeof value === "string" && value.length > MAX_STRING_ARG_CHARS) {
+            return {
+              jsonrpc: "2.0",
+              id: req.id,
+              error: {
+                code: -32602,
+                message: `Invalid params: prompt '${promptDef.name}' argument '${key}' exceeds the ${MAX_STRING_ARG_CHARS}-character limit (received ${value.length})`,
+              },
+            };
+          }
+        }
         for (const argSpec of promptDef.arguments) {
           if (argSpec.required) {
             const val = promptArgs[argSpec.name];
