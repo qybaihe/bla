@@ -39,6 +39,18 @@ export function linkSelfBins({
     try {
       if (platform === "win32") {
         const cmdPath = `${link}.cmd`;
+        // Never write through a pre-planted symlink at the shim path: the POSIX
+        // branch below refuses non-own links for the same reason.
+        let cmdState;
+        try {
+          cmdState = lstatSync(cmdPath);
+        } catch {
+          cmdState = undefined;
+        }
+        if (cmdState?.isSymbolicLink()) {
+          warn(`link-self-bin: left ${cmdPath} alone (symlinked path, not this build's shim)`);
+          continue;
+        }
         if (existsSync(cmdPath) && readFileSync(cmdPath, "utf8") !== cmdShim) {
           warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
           continue;

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,5 +57,32 @@ describe("self-bin linking on Windows", () => {
     expect(linked).toBe(1);
     expect(existsSync(join(binDir, "bla.cmd"))).toBe(true);
     expect(readFileSync(join(binDir, "bla.cmd"), "utf8")).toContain("dist\\cli.js");
+  });
+
+  it("leaves a symlinked .cmd alone instead of writing through the link", () => {
+    const { root, binDir, cliPath } = fixture();
+    mkdirSync(binDir, { recursive: true });
+    const victim = join(root, "victim.txt");
+    writeFileSync(victim, "do not touch", "utf8");
+    const cmdPath = join(binDir, "bla.cmd");
+    try {
+      symlinkSync(victim, cmdPath);
+    } catch {
+      return; // symlink creation not permitted on this host
+    }
+    const warnings: string[] = [];
+
+    const linked = linkSelfBins({
+      root,
+      binDir,
+      cliPath,
+      platform: "win32",
+      binNames: ["bla"],
+      warn: (message: string) => warnings.push(message),
+    });
+
+    expect(linked).toBe(0);
+    expect(readFileSync(victim, "utf8")).toBe("do not touch");
+    expect(warnings.join("\n")).toMatch(/left .* alone|symlink/i);
   });
 });
