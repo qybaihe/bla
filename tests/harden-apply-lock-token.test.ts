@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withApplyTransaction } from "../src/engine/harden-apply.js";
 
@@ -179,50 +179,88 @@ describe("apply transaction lock ownership token", () => {
     const workerDir = scratch();
     const worker = join(workerDir, "clearer.mts");
     const logPath = join(stateDir, "critical.log");
+    const workers = 4;
+    const moduleUrl = pathToFileURL(HARDEN_APPLY_MODULE).href;
     writeFileSync(
       worker,
       [
         `import { appendFileSync, readFileSync } from "node:fs";`,
         `import { join } from "node:path";`,
-        `import { withApplyTransaction } from ${JSON.stringify(HARDEN_APPLY_MODULE)};`,
+        // Import via a file:// URL: on Windows a bare `D:\...` specifier fails
+        // with ERR_UNSUPPORTED_ESM_URL_SCHEME in the ESM loader.
+        `import { withApplyTransaction } from ${JSON.stringify(moduleUrl)};`,
         `const [stateDir, id, logPath] = process.argv.slice(2);`,
         `const ownerPath = join(stateDir, ${JSON.stringify(LOCK)}, "owner.json");`,
-        `try {`,
-        `  withApplyTransaction(stateDir, () => {`,
-        `    const mine = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
-        `    appendFileSync(logPath, "ENTER " + id + "\\n");`,
-        `    const until = Date.now() + 150;`,
-        `    while (Date.now() < until) {}`,
-        `    const still = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
-        `    appendFileSync(logPath, "EXIT " + id + " " + (still === mine ? "mine" : "lost") + "\\n");`,
-        `  }, { clearStaleLock: true });`,
-        `  console.log("OK " + id);`,
-        `} catch (error) {`,
-        `  console.log("ERR " + id + " " + (error instanceof Error ? error.message : String(error)));`,
-        `}`,
+        // Start barrier: finish module loading first, then wait for the parent
+        // to release every worker at once so slow CI process spawns cannot let
+        // the winner release its lock before later workers even start.
+        `process.stdout.write("READY " + id + "\\n");`,
+        `process.stdin.once("data", () => {`,
+        `  try {`,
+        `    withApplyTransaction(stateDir, () => {`,
+        `      const mine = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
+        `      appendFileSync(logPath, "ENTER " + id + "\\n");`,
+        `      const until = Date.now() + 250;`,
+        `      while (Date.now() < until) {}`,
+        `      const still = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
+        `      appendFileSync(logPath, "EXIT " + id + " " + (still === mine ? "mine" : "lost") + "\\n");`,
+        `    }, { clearStaleLock: true });`,
+        `    console.log("OK " + id);`,
+        `  } catch (error) {`,
+        `    console.log("ERR " + id + " " + (error instanceof Error ? error.message : String(error)));`,
+        `  }`,
+        `});`,
       ].join("\n"),
       "utf8",
     );
 
-    const workers = 4;
-    const outputs = await Promise.all(
-      Array.from({ length: workers }, (_, i) =>
-        new Promise<string>((resolveOut, rejectOut) => {
-          const child = spawn(process.execPath, [TSX_CLI, worker, stateDir, String(i), logPath], {
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          let out = "";
-          child.stdout.on("data", (chunk) => {
-            out += String(chunk);
-          });
-          child.stderr.on("data", (chunk) => {
-            out += String(chunk);
-          });
-          child.once("error", rejectOut);
-          child.once("close", () => resolveOut(out.trim()));
-        }),
-      ),
-    );
+    const children = Array.from({ length: workers }, (_, i) => {
+      const child = spawn(process.execPath, [TSX_CLI, worker, stateDir, String(i), logPath], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let out = "";
+      let markReady!: () => void;
+      let failReady!: (error: Error) => void;
+      const ready = new Promise<void>((resolveReady, rejectReady) => {
+        markReady = resolveReady;
+        failReady = rejectReady;
+      });
+      const done = new Promise<string>((resolveOut, rejectOut) => {
+        child.stdout.on("data", (chunk) => {
+          out += String(chunk);
+          if (out.includes(`READY ${i}\n`)) markReady();
+        });
+        child.stderr.on("data", (chunk) => {
+          out += String(chunk);
+        });
+        child.once("error", (error) => {
+          failReady(error);
+          rejectOut(error);
+        });
+        child.once("close", () => {
+          failReady(new Error(`worker ${i} exited before ready:\n${out.trim()}`));
+          resolveOut(
+            out
+              .split(/\r?\n/)
+              .filter((line) => !line.startsWith("READY "))
+              .join("\n")
+              .trim(),
+          );
+        });
+      });
+      return { child, ready, done };
+    });
+
+    try {
+      await Promise.all(children.map((entry) => entry.ready));
+    } catch (error) {
+      for (const { child } of children) child.kill();
+      throw error;
+    }
+    // `end` (not `write`) closes each child's stdin so the open pipe cannot
+    // keep the worker's event loop alive after the transaction finishes.
+    for (const { child } of children) child.stdin.end("go\n");
+    const outputs = await Promise.all(children.map((entry) => entry.done));
 
     const winners = outputs.filter((line) => line.startsWith("OK "));
     const losers = outputs.filter((line) => line.startsWith("ERR "));

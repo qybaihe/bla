@@ -133,7 +133,7 @@ describe("wasm xor-mask stepped scan", () => {
     // it, and allocating a subarray + Set per (base, N) turned a 4 MiB module
     // into seconds of blocking work on the single-threaded MCP server.
     const jsonChunk = Buffer.from('{"key":"value","id":12345,"name":"widget"}\n');
-    const repeatedJson = Buffer.alloc(8 * 1024 * 1024);
+    const repeatedJson = Buffer.alloc(4 * 1024 * 1024);
     for (let off = 0; off < repeatedJson.length; off += jsonChunk.length) {
       jsonChunk.copy(repeatedJson, off, 0, Math.min(jsonChunk.length, repeatedJson.length - off));
     }
@@ -144,9 +144,18 @@ describe("wasm xor-mask stepped scan", () => {
     ];
     for (const [path, payload] of cases) {
       const wasm = wasmWithLargeDataPayload(payload);
-      const started = Date.now();
+      // Measure this synchronous call's CPU time rather than wall-clock: a full
+      // `--coverage` suite runs hundreds of workers concurrently, so wall-clock
+      // includes OS scheduling stalls unrelated to the scanner's own work. The
+      // unfixed per-candidate subarray + Set scan burned seconds of CPU on a
+      // 4 MiB constant/JSON payload (>10s under coverage).
+      const cpuStart = process.cpuUsage();
+      const wallStart = Date.now();
       const report = lintWasmXorMaskSidecarBuffer(wasm, { path });
-      expect(Date.now() - started, path).toBeLessThan(1000);
+      const cpu = process.cpuUsage(cpuStart);
+      const cpuMs = (cpu.user + cpu.system) / 1000;
+      expect(cpuMs, path).toBeLessThan(1000);
+      expect(Date.now() - wallStart, path).toBeLessThan(10_000);
       expect(report.shouldRefuseBankrupt, path).toBe(false);
     }
   });

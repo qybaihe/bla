@@ -367,21 +367,29 @@ export function looksLikeXorMaskedEntitlementPack(
   let leadingZeros = 0;
   while (leadingZeros < 16 && payload[base + leadingZeros] === 0) leadingZeros += 1;
   if (leadingZeros >= 16) return { ok: false };
+  // Hoist the fixed header bytes so the 81-length inner loop only reads mask
+  // bytes. Beyond the zero pad at plain[5..7], a valid pack requires
+  // plain[4] = rounds in [8, 200] and plain[24..25] = clen = N - 26 (14..94,
+  // so plain[25] === 0). Checking those scalars before maskEntropyOkAt /
+  // Buffer.alloc keeps constant-filled and periodic data segments cheap even
+  // under coverage instrumentation, where per-candidate calls dominate.
+  // maxN <= payload.length - base - MASK_LEN guarantees maskOff + 8 <=
+  // payload.length - 24, so the 4-byte read at maskOff + 4 is always in bounds.
+  const b4 = payload[base + 4]!;
+  const header3 =
+    payload[base + 5]! | (payload[base + 6]! << 8) | (payload[base + 7]! << 16);
+  const b24 = payload[base + 24]!;
+  const b25 = payload[base + 25]!;
   let prefixReady = false;
   for (let N = MIN_BLOB; N <= maxN; N++) {
     const maskOff = base + N;
-    // Cheap constant-time pre-filter before allocating/XORing candidates: the
-    // pack's plaintext header bytes 5..7 are zero, so the ciphertext bytes at
-    // base+5..7 must equal the first mask bytes (mask[5..7] = payload[maskOff+5..7]).
-    // On high-entropy data this rejects 1 - 2^-24 of candidates, which makes a
-    // stepped 16-byte base scan cheap (see lintWasmXorMaskSidecarBuffer).
-    if (
-      payload[base + 5] !== payload[maskOff + 5] ||
-      payload[base + 6] !== payload[maskOff + 6] ||
-      payload[base + 7] !== payload[maskOff + 7]
-    ) {
-      continue;
-    }
+    const w4 = payload.readUInt32LE(maskOff + 4);
+    if (w4 >>> 8 !== header3) continue;
+    const rounds = b4 ^ (w4 & 0xff);
+    if (rounds < 8 || rounds > 200) continue;
+    if (payload[maskOff + 25] !== b25) continue;
+    const clen = b24 ^ payload[maskOff + 24]!;
+    if (26 + clen !== N) continue;
     if (!maskEntropyOkAt(payload, maskOff, badMaskCache)) continue;
     if (!prefixReady) {
       fillBlobEntropyPrefix(payload, base, maxN);
@@ -391,11 +399,6 @@ export function looksLikeXorMaskedEntitlementPack(
     const plain = Buffer.alloc(N);
     for (let i = 0; i < N; i++) plain[i] = payload[base + i]! ^ payload[maskOff + (i % MASK_LEN)]!;
     if (plain[5] || plain[6] || plain[7]) continue;
-    const rounds = plain[4]!;
-    if (rounds < 8 || rounds > 200) continue;
-    const clen = plain.readUInt16LE(24);
-    if (clen < 8 || clen > 200) continue;
-    if (26 + clen !== N) continue;
     const words = [8, 12, 16, 20].map((o) => plain.readInt32LE(o));
     const nonzero = words.filter((w) => w !== 0).length;
     if (nonzero < 2) continue;
