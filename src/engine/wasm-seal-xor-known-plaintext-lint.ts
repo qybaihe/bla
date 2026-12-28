@@ -365,7 +365,7 @@ export function lintWasmSealXorKnownPlaintextFile(
   const { buf, truncated } = readWasmScanPrefix(abs);
   const sealPaths = listSiblingSealCandidates(abs, sealPathExplicit);
   if (sealPaths.length === 0) {
-    if (sealPathExplicit !== undefined) {
+    if (sealPathExplicit) {
       // An explicit `seal_path` that is missing or not a regular file means
       // the requested scan could not run; say so with `truncated` instead of
       // returning the same clean-looking skip as a module with no seal.json.

@@ -44,4 +44,18 @@ describe("wasm seal-XOR lint explicit seal_path honesty", () => {
     const report = lintWasmSealXorKnownPlaintextFile(wasm);
     expect(report.truncated).toBeUndefined();
   });
+
+  it("treats an empty explicit seal_path like no explicit path instead of resolving cwd", () => {
+    // `listSiblingSealCandidates` treats "" as "no explicit path" and searches
+    // siblings; the guard must use the same truthy check so "" does not resolve
+    // to process.cwd() and report the working directory as a non-regular seal.
+    const { wasm } = fixture();
+
+    const report = lintWasmSealXorKnownPlaintextFile(wasm, "");
+
+    expect(report.truncated).toBeUndefined();
+    expect(report.sealPath).toBeNull();
+    expect(report.oneLineAdvice).not.toContain(process.cwd());
+    expect(report.oneLineAdvice).toMatch(/No seal\.json revision available/i);
+  });
 });
