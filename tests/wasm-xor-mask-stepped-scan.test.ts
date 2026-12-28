@@ -147,15 +147,17 @@ describe("wasm xor-mask stepped scan", () => {
       // Measure this synchronous call's CPU time rather than wall-clock: a full
       // `--coverage` suite runs hundreds of workers concurrently, so wall-clock
       // includes OS scheduling stalls unrelated to the scanner's own work. The
-      // unfixed per-candidate subarray + Set scan burned seconds of CPU on a
-      // 4 MiB constant/JSON payload (>10s under coverage).
+      // 5s CPU budget leaves >3x headroom over v8-covered x86_64 CI runners
+      // (~1.2-1.6s) while still failing on the unfixed per-candidate subarray +
+      // Set scan, which burns 6.8-11.3s CPU even uninstrumented on fast hosts
+      // (and >30s on covered CI runners).
       const cpuStart = process.cpuUsage();
       const wallStart = Date.now();
       const report = lintWasmXorMaskSidecarBuffer(wasm, { path });
       const cpu = process.cpuUsage(cpuStart);
       const cpuMs = (cpu.user + cpu.system) / 1000;
-      expect(cpuMs, path).toBeLessThan(1000);
-      expect(Date.now() - wallStart, path).toBeLessThan(10_000);
+      expect(cpuMs, path).toBeLessThan(5_000);
+      expect(Date.now() - wallStart, path).toBeLessThan(15_000);
       expect(report.shouldRefuseBankrupt, path).toBe(false);
     }
   });

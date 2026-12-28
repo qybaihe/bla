@@ -383,6 +383,10 @@ export function looksLikeXorMaskedEntitlementPack(
   let prefixReady = false;
   for (let N = MIN_BLOB; N <= maxN; N++) {
     const maskOff = base + N;
+    // plain[4] = rounds must be in [8, 200], so mask[4] === b4 (rounds === 0)
+    // is always invalid; this single byte check rejects constant-filled data
+    // before the wider header read.
+    if (payload[maskOff + 4] === b4) continue;
     const w4 = payload.readUInt32LE(maskOff + 4);
     if (w4 >>> 8 !== header3) continue;
     const rounds = b4 ^ (w4 & 0xff);
