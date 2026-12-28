@@ -297,7 +297,20 @@ export function looksLikeXorMaskedEntitlementPack(
   base = 0,
 ): { ok: true; blobLen: number; rounds: number; clen: number; salt: number } | { ok: false } {
   for (let N = MIN_BLOB; N <= Math.min(MAX_BLOB, payload.length - base - MASK_LEN); N++) {
-    const mask = payload.subarray(base + N, base + N + MASK_LEN);
+    const maskOff = base + N;
+    // Cheap constant-time pre-filter before allocating/XORing candidates: the
+    // pack's plaintext header bytes 5..7 are zero, so the ciphertext bytes at
+    // base+5..7 must equal the first mask bytes (mask[5..7] = payload[maskOff+5..7]).
+    // On high-entropy data this rejects 1 - 2^-24 of candidates, which makes a
+    // stepped 16-byte base scan cheap (see lintWasmXorMaskSidecarBuffer).
+    if (
+      payload[base + 5] !== payload[maskOff + 5] ||
+      payload[base + 6] !== payload[maskOff + 6] ||
+      payload[base + 7] !== payload[maskOff + 7]
+    ) {
+      continue;
+    }
+    const mask = payload.subarray(maskOff, maskOff + MASK_LEN);
     if (!maskEntropyOk(mask)) continue;
     if (!maskedBlobEntropyOk(payload.subarray(base, base + N))) continue;
     const plain = Buffer.alloc(N);
@@ -342,9 +355,11 @@ export function lintWasmXorMaskSidecarBuffer(
   const findings: WasmXorMaskSidecarFinding[] = [];
   const payloads = extractWasmDataPayloads(scanned);
   for (const { memOff, payload } of payloads) {
-    // Scan a few bases inside the payload (data@0 is the common case).
-    const bases = [0];
-    if (payload.length > 256) bases.push(64, 128, 256);
+    // Step every 16 bytes across the payload (the seal-XOR sibling lint's
+    // coverage rule; the old [0,64,128,256] list missed offset 96). The
+    // recognizer's byte pre-filter keeps this cheap on high-entropy data.
+    const bases: number[] = [0];
+    for (let b = 16; b + MIN_BLOB + MASK_LEN <= payload.length; b += 16) bases.push(b);
     for (const base of bases) {
       if (base >= payload.length) continue;
       const hit = looksLikeXorMaskedEntitlementPack(payload, base);
