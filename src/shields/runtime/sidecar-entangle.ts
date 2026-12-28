@@ -423,8 +423,14 @@ export function collectSidecarVerifyParts(options: {
 }): SidecarPartsCollection {
   const parts: SidecarBindingPart[] = [];
   for (const label of options.sidecarPaths) {
-    const override = options.overrides?.[label];
-    if (override) {
+    // `label` comes from a parsed sidecar note (attacker-controlled). Read
+    // only own properties: a plain object exposes `constructor`/`__proto__`/
+    // `toString` on the prototype chain, and trusting one as `bytes` blew up
+    // later inside `crypto.createHash`.
+    const override = Object.hasOwn(options.overrides ?? {}, label)
+      ? options.overrides?.[label]
+      : undefined;
+    if (override instanceof Uint8Array) {
       parts.push({ pathLabel: label, bytes: override });
       continue;
     }
