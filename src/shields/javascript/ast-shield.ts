@@ -848,6 +848,30 @@ const PLAIN_WORD_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
  */
 const MASK_DECODER_FUNCTIONS = new WeakSet<t.Node>();
 
+/**
+ * Roots of the expressions the string / integer / predicate builders return.
+ *
+ * At `bankrupt` they are most of the tree (about ten nodes for every customer
+ * node), and the passes that run after the literal pass have nothing to do in
+ * them: they hold no customer node, their only functions are the decoders above,
+ * and every free name in them is `Math` (never a customer binding where a
+ * predicate is placed) or a name the shield generated and does not rename. A
+ * walk that only looks for customer code skips them.
+ *
+ * A builder result that is given a customer node must not be registered here.
+ */
+const GENERATED_EXPRESSIONS = new WeakSet<t.Node>();
+
+function markGenerated<T extends t.Expression>(expression: T): T {
+  GENERATED_EXPRESSIONS.add(expression);
+  return expression;
+}
+
+/** `enter` visitor for passes that only concern customer code. */
+function skipGeneratedExpression(path: NodePath): void {
+  if (GENERATED_EXPRESSIONS.has(path.node)) path.skip();
+}
+
 function wantsMask(value: string): boolean {
   if (value.length < MASK_MIN_LENGTH) return false;
   return value.length > MASK_PLAIN_WORD_MAX_LENGTH || !PLAIN_WORD_RE.test(value);
@@ -1339,7 +1363,7 @@ function buildCombinatorialStringAst(
     return t.binaryExpression("+", join(from, middle), join(middle, to));
   };
   const pieces = join(0, terms.length);
-  return mask
+  return markGenerated(mask
     ? buildMaskDecodeCall(
         pieces,
         width,
@@ -1351,7 +1375,7 @@ function buildCombinatorialStringAst(
         options.heapLatch,
         options.moduleSeed,
       )
-    : pieces;
+    : pieces);
 }
 
 function buildOpaqueFalseAst(
@@ -1371,9 +1395,11 @@ function buildOpaqueFalseAst(
   );
   const bitAnd = t.binaryExpression("&", imulCall, t.numericLiteral(7));
   const evenCond = t.binaryExpression("===", bitAnd, t.numericLiteral(0));
-  return moduleSeed
-    ? t.logicalExpression("||", evenCond, buildSeedBucketConds(prng, moduleSeed).inverted)
-    : evenCond;
+  return markGenerated(
+    moduleSeed
+      ? t.logicalExpression("||", evenCond, buildSeedBucketConds(prng, moduleSeed).inverted)
+      : evenCond,
+  );
 }
 
 /**
@@ -1399,9 +1425,11 @@ function buildOpaqueTrueAst(
   );
   const bitAnd = t.binaryExpression("&", imulCall, t.numericLiteral(7));
   const oddCond = t.binaryExpression("===", bitAnd, t.numericLiteral(1));
-  return moduleSeed
-    ? t.logicalExpression("&&", oddCond, buildSeedBucketConds(prng, moduleSeed).cond)
-    : oddCond;
+  return markGenerated(
+    moduleSeed
+      ? t.logicalExpression("&&", oddCond, buildSeedBucketConds(prng, moduleSeed).cond)
+      : oddCond,
+  );
 }
 
 /**
@@ -1457,16 +1485,20 @@ function buildOpaqueIntegerAst(
   void deriveParameterizedMbaParams;
   const decoy = value ^ (prng.nextInt(1, 0x7fff) | 1);
   if (prng.nextInt(0, 1) === 0) {
-    return t.conditionalExpression(
-      buildOpaqueTrueAst(prng, seedIdentifierName),
-      sum,
-      toNumericExpr(decoy),
+    return markGenerated(
+      t.conditionalExpression(
+        buildOpaqueTrueAst(prng, seedIdentifierName),
+        sum,
+        toNumericExpr(decoy),
+      ),
     );
   }
-  return t.conditionalExpression(
-    buildOpaqueFalseAst(prng, seedIdentifierName),
-    toNumericExpr(decoy),
-    sum,
+  return markGenerated(
+    t.conditionalExpression(
+      buildOpaqueFalseAst(prng, seedIdentifierName),
+      toNumericExpr(decoy),
+      sum,
+    ),
   );
 }
 
@@ -1831,6 +1863,7 @@ function collectRenameSites(
     collectLValIdentifiers(path.node, path.scope, path.isScope());
   };
   traverse(ast, {
+    enter: skipGeneratedExpression,
     ReferencedIdentifier(path) {
       const binding = path.scope.getBinding(path.node.name);
       if (binding === undefined) return;
@@ -1872,6 +1905,40 @@ function collectRenameSites(
     Declaration: collectDeclaredOrAssigned,
     VariableDeclarator: collectDeclaredOrAssigned,
   });
+  return index;
+}
+
+/**
+ * {@link collectRenameSites} for a few bindings of a tree nothing has edited
+ * yet: there the references Babel recorded while crawling are complete, so the
+ * sites are read off each binding instead of walking (and resolving every name
+ * of) the whole program again.
+ */
+function renameSitesOfCrawledBindings(bindings: Iterable<Binding>): RenameSiteIndex {
+  const index: RenameSiteIndex = new Map();
+  for (const binding of bindings) {
+    const { name } = binding.identifier;
+    const identifiers: Array<t.Identifier | t.JSXIdentifier> = [binding.identifier];
+    const shorthandProperties: t.ObjectProperty[] = [];
+    let namesJsxElement = false;
+    for (const reference of binding.referencePaths) {
+      const { node, parent } = reference;
+      if (t.isIdentifier(node) || t.isJSXIdentifier(node)) identifiers.push(node);
+      if (t.isObjectProperty(parent) && parent.shorthand) shorthandProperties.push(parent);
+      if (t.isJSXOpeningElement(parent) || t.isJSXClosingElement(parent)) namesJsxElement = true;
+    }
+    for (const { node } of binding.constantViolations) {
+      const target = t.isForXStatement(node) ? node.left : node;
+      const written = t.getBindingIdentifiers(target, true) as Record<string, t.Identifier[]>;
+      identifiers.push(...(written[name] ?? []));
+      t.traverseFast(target, (inner) => {
+        if (t.isObjectProperty(inner) && inner.shorthand && t.isIdentifier(inner.key, { name })) {
+          shorthandProperties.push(inner);
+        }
+      });
+    }
+    index.set(binding.identifier, { identifiers, shorthandProperties, namesJsxElement });
+  }
   return index;
 }
 
@@ -3384,6 +3451,7 @@ function transformJavaScriptWithBlaShieldInner(
       effectiveCarrier !== "module" &&
       !ast.program.directives.some((d) => d.value.value === "use strict");
     traverse(ast, {
+      enter: skipGeneratedExpression,
       Scope(path) {
         for (const binding of Object.values(path.scope.bindings)) {
           if (binding.scope !== path.scope) continue;
@@ -3405,9 +3473,14 @@ function transformJavaScriptWithBlaShieldInner(
 
   let sourceHasJsx = false;
   t.traverseFast(ast, (node) => {
-    if (t.isJSXElement(node) || t.isJSXFragment(node)) sourceHasJsx = true;
+    if (t.isJSXElement(node) || t.isJSXFragment(node)) {
+      sourceHasJsx = true;
+      return t.traverseFast.stop;
+    }
+    return GENERATED_EXPRESSIONS.has(node) ? t.traverseFast.skip : undefined;
   });
   traverse(ast, {
+    enter: skipGeneratedExpression,
     Scope(path) {
       // The parameters and locals of a string decoder: written at every use,
       // so they stay one letter.
@@ -3599,6 +3672,10 @@ function transformJavaScriptWithBlaShieldInner(
     traverse(ast, {
       enter(path) {
         const node = path.node;
+        if (GENERATED_EXPRESSIONS.has(node)) {
+          path.skip();
+          return;
+        }
         const declaration = declarationTargets.get(node);
         if (declaration !== undefined) {
           const statementPath = path.parentPath?.isExportDeclaration()
@@ -3692,47 +3769,52 @@ function transformJavaScriptWithBlaShieldInner(
   traverse(ast, {
     Program(path) {
       for (const name of Object.keys(path.scope.bindings)) customerProgramLevelNames.add(name);
+      path.skip();
     },
-    BlockStatement(path) {
-      // Skip injected blocks that don't exist yet; only original function bodies
-      if (!functionBodies.includes(path.node)) return;
-      const stmts = path.node.body;
-      if (stmts.length === 0) return;
-      const blockSeed =
-        fnLocalSeedByBody.get(path.node)?.localSeedName ??
-        resolveSeedForPath(path);
-      const next: t.Statement[] = [];
-      for (let i = 0; i < stmts.length; i++) {
-        const stmt = stmts[i]!;
-        // Don't wrap returns/throws/declarations/directives — wrap expression & if stmts
-        // NEVER wrap VariableDeclaration / FunctionDeclaration / Return / Throw —
-        // that would change block scoping and break the program under our own shield.
-        // `super(...)` stays a root-level statement: TypeScript only emits
-        // parameter-property / field initializers after a root-level super
-        // call, so `if (opaque) { super(); }` compiles to `this.x = x` running
-        // before the base constructor — a ReferenceError in every derived
-        // class with `constructor(private x)`.
-        const isSuperCall =
-          t.isExpressionStatement(stmt) &&
-          t.isCallExpression(stmt.expression) &&
-          t.isSuper(stmt.expression.callee);
-        const wrappable =
-          !isSuperCall &&
-          (t.isExpressionStatement(stmt) ||
-            (t.isIfStatement(stmt) && !t.isVariableDeclaration(stmt.consequent)));
-        if (wrappable && i % 2 === 0) {
-          next.push(
-            t.ifStatement(
-              buildOpaqueTrueAst(prng, blockSeed, moduleSeedCoupling),
-              t.blockStatement([stmt]),
-            ),
-          );
-        } else {
-          next.push(stmt);
-        }
+  });
+  // No scope or parent is needed here, so this is a plain walk: a full traversal
+  // would build a path and a scope for everything the passes above inserted.
+  // Pre-order matters — the predicates draw from `prng` as blocks are met.
+  t.traverseFast(ast.program, (node) => {
+    if (GENERATED_EXPRESSIONS.has(node)) return t.traverseFast.skip;
+    if (!t.isBlockStatement(node)) return undefined;
+    // Only original function bodies: they are the ones given a frame seed.
+    const blockSeed = fnLocalSeedByBody.get(node)?.localSeedName;
+    if (blockSeed === undefined) return undefined;
+    const stmts = node.body;
+    if (stmts.length === 0) return undefined;
+    const next: t.Statement[] = [];
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i]!;
+      // Don't wrap returns/throws/declarations/directives — wrap expression & if stmts
+      // NEVER wrap VariableDeclaration / FunctionDeclaration / Return / Throw —
+      // that would change block scoping and break the program under our own shield.
+      // `super(...)` stays a root-level statement: TypeScript only emits
+      // parameter-property / field initializers after a root-level super
+      // call, so `if (opaque) { super(); }` compiles to `this.x = x` running
+      // before the base constructor — a ReferenceError in every derived
+      // class with `constructor(private x)`.
+      const isSuperCall =
+        t.isExpressionStatement(stmt) &&
+        t.isCallExpression(stmt.expression) &&
+        t.isSuper(stmt.expression.callee);
+      const wrappable =
+        !isSuperCall &&
+        (t.isExpressionStatement(stmt) ||
+          (t.isIfStatement(stmt) && !t.isVariableDeclaration(stmt.consequent)));
+      if (wrappable && i % 2 === 0) {
+        next.push(
+          t.ifStatement(
+            buildOpaqueTrueAst(prng, blockSeed, moduleSeedCoupling),
+            t.blockStatement([stmt]),
+          ),
+        );
+      } else {
+        next.push(stmt);
       }
-      path.node.body = next;
-    },
+    }
+    node.body = next;
+    return undefined;
   });
 
   // 4. Build Decoy IPC Ambiguity & Route Mirage block + Cognitive-Armor seed entanglement
@@ -4016,11 +4098,15 @@ function transformJavaScriptWithBlaShieldInner(
   // prompt-completion-poison emits `$<2hex><PascalName>_<2hex><index>` with no shared
   // stem; match the structural shape instead (safe — injected AST only).
   const INJECTED_DOLLAR_DECOY_RE = /^\$[0-9a-f]{2}[A-Z][A-Za-z0-9]*_[0-9a-f]{2}\d+$/;
-  const injectedRenameSites = collectRenameSites(combinedInjectedAst);
   traverse(combinedInjectedAst, {
     Program(progPath) {
-      for (const [name, binding] of Object.entries(progPath.scope.bindings)) {
-        if (!INJECTED_RAW_PREFIX_RE.test(name) && !INJECTED_DOLLAR_DECOY_RE.test(name)) continue;
+      const scrubbed = Object.entries(progPath.scope.bindings).filter(
+        ([name]) => INJECTED_RAW_PREFIX_RE.test(name) || INJECTED_DOLLAR_DECOY_RE.test(name),
+      );
+      const injectedRenameSites = renameSitesOfCrawledBindings(
+        scrubbed.map(([, binding]) => binding),
+      );
+      for (const [name, binding] of scrubbed) {
         const preserveDecoyTag = /_[a-f0-9]{4}$/i.test(name);
         const idEntropy = preserveDecoyTag ? 4 : 3;
         let fresh = prng.identifier({
