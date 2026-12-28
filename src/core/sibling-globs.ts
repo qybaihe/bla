@@ -30,15 +30,19 @@ const MAX_GLOB_WILDCARDS_PER_SEGMENT = 3;
 export function globToRegExp(pattern: string): RegExp {
   let out = "";
   let chainedWildcards = 0;
+  let chainedGlobstars = 0;
+  const rejectTooComplex = (): never => {
+    // The pattern is project/config-supplied; echo only a clipped head so a
+    // pathological pattern cannot flood the tool error that reports it.
+    const shown = pattern.length > 40 ? `${pattern.slice(0, 40)}…` : pattern;
+    throw new Error(
+      `glob pattern too complex: "${shown}" chains more than ${MAX_GLOB_WILDCARDS_PER_SEGMENT} wildcards in one path segment; such a pattern backtracks exponentially instead of matching`,
+    );
+  };
   const countWildcard = (): void => {
     chainedWildcards += 1;
     if (chainedWildcards > MAX_GLOB_WILDCARDS_PER_SEGMENT) {
-      // The pattern is project/config-supplied; echo only a clipped head so a
-      // pathological pattern cannot flood the tool error that reports it.
-      const shown = pattern.length > 40 ? `${pattern.slice(0, 40)}…` : pattern;
-      throw new Error(
-        `glob pattern too complex: "${shown}" chains more than ${MAX_GLOB_WILDCARDS_PER_SEGMENT} wildcards in one path segment; such a pattern backtracks exponentially instead of matching`,
-      );
+      rejectTooComplex();
     }
   };
   for (let i = 0; i < pattern.length; i += 1) {
@@ -53,19 +57,27 @@ export function globToRegExp(pattern: string): RegExp {
         if (pattern[end] === "/") {
           out += "(?:.*/)?";
           i = end;
+          // A `**/` segment is itself a wildcard that can absorb any number of
+          // separators. Resetting the counter here let `**/**/**/**/x` chain
+          // unbounded `(?:.*/)?` fragments and backtrack exponentially.
+          chainedGlobstars += 1;
+          if (chainedGlobstars > MAX_GLOB_WILDCARDS_PER_SEGMENT) rejectTooComplex();
           chainedWildcards = 0;
         } else {
           out += ".*";
           i = end - 1;
+          chainedGlobstars = 0;
           countWildcard();
         }
       } else {
         out += "[^/]*";
         i = end - 1;
+        chainedGlobstars = 0;
         countWildcard();
       }
       continue;
     }
+    if (ch !== "?") chainedGlobstars = 0;
     if (ch === "?") {
       out += "[^/]";
       continue;

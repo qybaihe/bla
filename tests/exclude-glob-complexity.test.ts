@@ -62,6 +62,24 @@ describe("compileExcludeMatcher glob cost", () => {
     expect(compileExcludeMatcher(["a?a?a?a?a?x"])?.("a1a2a3a4a5x")).toBe(true);
   });
 
+  it("refuses a pattern that chains globstar segments", () => {
+    // A run of `**/` segments compiles to chained `(?:.*/)?` fragments that
+    // backtrack exponentially on a path that does not match. The old guard
+    // reset its per-segment counter on every `**/`, so the pattern slipped
+    // through and hung the exclude matcher.
+    expect(() => globToRegExp(`${"**/".repeat(12)}x`)).toThrow(/glob pattern too complex/);
+    expect(() => compileExcludeMatcher([`${"**/".repeat(12)}x`])).toThrow(
+      /glob pattern too complex/,
+    );
+  });
+
+  it("keeps a few globstars and normal a/**/b patterns working", () => {
+    expect(compileExcludeMatcher(["a/**/b"])?.("a/x/y/b")).toBe(true);
+    expect(compileExcludeMatcher(["a/**/b"])?.("a/b")).toBe(true);
+    expect(compileExcludeMatcher(["**/**/x"])?.("a/b/x")).toBe(true);
+    expect(compileExcludeMatcher(["**/a*b*c*x"])?.("d/a1b2c3x")).toBe(true);
+  });
+
   it("keeps trailing double-star, globstars, collapsed runs and Windows separators working", () => {
     expect(compileExcludeMatcher(["dist/**"])?.("dist/a/b/c.js")).toBe(true);
     expect(compileExcludeMatcher(["a/**/b"])?.("a/x/y/b")).toBe(true);
