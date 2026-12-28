@@ -13,6 +13,7 @@
 
 
 import { parse } from "@babel/parser";
+import * as t from "@babel/types";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
@@ -434,26 +435,69 @@ function detectAstChainedPerIndex(source: string): number | null {
     return side(node.left) || side(node.right);
   };
   let best = 0;
-  const countChain = (node: Record<string, unknown>): number => {
-    if (node.type === "LogicalExpression" && node.operator === "&&") {
-      return countChain(node.left as Record<string, unknown>) + countChain(node.right as Record<string, unknown>);
+  // Part of a chain already counted from its top, which no sub-chain exceeds.
+  const counted = new Set<unknown>();
+  const countChain = (top: Record<string, unknown>): number => {
+    let count = 0;
+    const operands: unknown[] = [top];
+    while (operands.length > 0) {
+      const node = operands.pop() as Record<string, unknown>;
+      if (node.type === "LogicalExpression" && node.operator === "&&") {
+        counted.add(node);
+        operands.push(node.left, node.right);
+      } else if (isPerIndexCompare(node)) count += 1;
     }
-    return isPerIndexCompare(node) ? 1 : 0;
+    return count;
   };
-  const visit = (node: unknown): void => {
-    if (node === null || typeof node !== "object") return;
-    const rec = node as Record<string, unknown>;
-    if (rec.type === "LogicalExpression") best = Math.max(best, countChain(rec));
-    for (const value of Object.values(rec)) {
-      if (Array.isArray(value)) for (const child of value) visit(child);
-      else if (value !== null && typeof value === "object") visit(value);
+  // The stack is explicit: bundled code nests deeper than the call stack allows.
+  const pending: unknown[] = [ast.program];
+  while (pending.length > 0) {
+    const node = pending.pop() as t.Node | null | undefined;
+    if (node == null) continue;
+    const fields = node as unknown as Record<string, unknown>;
+    if (node.type === "LogicalExpression" && !counted.has(node)) {
+      best = Math.max(best, countChain(fields));
     }
-  };
-  visit(ast.program);
+    for (const key of t.VISITOR_KEYS[node.type] ?? []) {
+      const child = fields[key];
+      if (Array.isArray(child)) for (const item of child) pending.push(item);
+      else pending.push(child);
+    }
+  }
   return best;
 }
 
+/**
+ * One harden run lints the same text three times (the project gate, the weave
+ * verifier, the per-artifact protector). The report depends on the text alone,
+ * so recent ones are kept, up to a bound on the source characters held.
+ */
+const MAX_CACHED_SOURCE_CHARS = 8_000_000;
+const reportCache = new Map<string, LaneIndependenceReport>();
+let cachedSourceChars = 0;
+
+/** Callers own what they get: editing a report must not change a later verdict. */
+function copyReport(report: LaneIndependenceReport): LaneIndependenceReport {
+  return { ...report, findings: report.findings.map((entry) => ({ ...entry })) };
+}
+
 export function lintLaneIndependence(source: string): LaneIndependenceReport {
+  const cached = reportCache.get(source);
+  if (cached !== undefined) return copyReport(cached);
+  const report = scanLaneIndependence(source);
+  if (source.length <= MAX_CACHED_SOURCE_CHARS) {
+    for (const oldest of reportCache.keys()) {
+      if (cachedSourceChars + source.length <= MAX_CACHED_SOURCE_CHARS) break;
+      reportCache.delete(oldest);
+      cachedSourceChars -= oldest.length;
+    }
+    reportCache.set(source, copyReport(report));
+    cachedSourceChars += source.length;
+  }
+  return report;
+}
+
+function scanLaneIndependence(source: string): LaneIndependenceReport {
   const findings: LaneIndependenceFinding[] = [];
   const sourceChars = source.length;
   const truncated = sourceChars > MAX_SCAN_CHARS;
