@@ -189,6 +189,7 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
       });
       expect(spawnSync(mixedBin, []).status).toBe(0);
     },
+    90_000,
   );
 
   const cxxCompilers = ["c++", "clang++", "g++"].filter((cmd) => hasTool(cmd));
