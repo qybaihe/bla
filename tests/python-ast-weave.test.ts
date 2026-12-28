@@ -88,7 +88,7 @@ describe("python structural decoy weave", () => {
     const body = extractDefBody(out.code, "calculate");
     expect(body).toBeTruthy();
     expect(body!).toMatch(/\["epoch"\]/);
-    expect(body!).toMatch(/hash\(\w+\.__name__\)/);
+    expect(body!).toMatch(/sum\(\w+\.map\(\w+\.ord, \w+\.__name__\)\)/);
     // Opaque-false guarded call should reference a decoy name as a call.
     expect(body!).toMatch(/\w+\(\d+,\s*0\)/);
 
@@ -164,6 +164,48 @@ describe("python structural decoy weave", () => {
     });
     expect(woven.customerDefsWoven).toBe(1);
     const body = extractDefBody(woven.code, "calculate");
-    expect(body!).toMatch(/hash\((alpha|beta)\.__name__\)/);
+    expect(body!).toMatch(/sum\(.*map\(.*ord,.*__name__\)\)/);
   });
+
+  it.skipIf(!PY3)(
+    "woven shared-slot epoch is stable across Python hash seeds",
+    () => {
+      const src = [
+        "SLOT = {'epoch': 0}",
+        "STATE = 1",
+        "def alpha(seed=0, depth=0):",
+        "    return seed",
+        "def beta(seed=0, depth=0):",
+        "    return seed",
+        "def calculate(x):",
+        "    return x",
+        "",
+      ].join("\n");
+      const woven = weavePythonDecoyCalls({
+        source: src,
+        skipDefNames: ["alpha", "beta"],
+        decoyFunctionNames: ["alpha", "beta"],
+        sharedSlotName: "SLOT",
+        stateVarName: "STATE",
+        prng: new SeededPrng("unit-weave-hashseed"),
+        intensity: "balanced",
+      });
+      expect(woven.customerDefsWoven).toBe(1);
+      const dir = mkdtempSync(join(tmpdir(), "bla-py-weave-hashseed-"));
+      temps.push(dir);
+      const file = join(dir, "woven.py");
+      writeFileSync(
+        file,
+        `${woven.code}\ncalculate(1)\nprint("EPOCH=" + str(SLOT["epoch"]))\n`,
+        "utf8",
+      );
+      const run = (hashSeed: string) =>
+        execFileSync(python3(), [file], {
+          encoding: "utf8",
+          env: { ...process.env, PYTHONHASHSEED: hashSeed },
+        });
+      expect(run("1")).toBe(run("2"));
+    },
+    60_000,
+  );
 });
