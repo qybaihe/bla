@@ -43,6 +43,27 @@ function wasmWithDataPayload(payload: Buffer): Buffer {
   return wasm;
 }
 
+function wasmWithLargeDataPayload(payload: Buffer): Buffer {
+  const dataBody = Buffer.concat([
+    Buffer.from([1, 0x00, 0x41, 0x00, 0x0b, ...uleb(payload.length)]),
+    payload,
+  ]);
+  const wasm = Buffer.concat([
+    Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+      ...section(1, [1, 0x60, 0, 0]),
+      ...section(3, [1, 0]),
+      ...section(5, [1, 0, 1]),
+      ...section(10, [1, 2, 0, 0x0b]),
+      11,
+      ...uleb(dataBody.length),
+    ]),
+    dataBody,
+  ]);
+  expect(WebAssembly.validate(wasm)).toBe(true);
+  return wasm;
+}
+
 function maskPack(): Buffer {
   const built = buildTestWasmWithXorMaskSidecar({
     salt: -1378167267,
@@ -90,5 +111,43 @@ describe("wasm xor-mask stepped scan", () => {
     const report = lintWasmXorMaskSidecarBuffer(wasm, { path: "random.wasm" });
     expect(Date.now() - started).toBeLessThan(2000);
     expect(report.shouldRefuseBankrupt).toBe(false);
+  });
+
+  it("detects a pack placed after a zero-filled prefix", () => {
+    // The leading-zero base skip must only skip bases whose own first 16 bytes
+    // are zero; the pack starting at base 16 must still be found.
+    const pack = maskPack();
+    const shifted = Buffer.concat([Buffer.alloc(16, 0x00), pack]);
+    expect(looksLikeXorMaskedEntitlementPack(shifted, 0).ok).toBe(false);
+    expect(looksLikeXorMaskedEntitlementPack(shifted, 16).ok).toBe(true);
+    const report = lintWasmXorMaskSidecarBuffer(wasmWithDataPayload(shifted), {
+      path: "zero-prefix.wasm",
+    });
+    expect(report.shouldRefuseBankrupt).toBe(true);
+    expect(report.findings[0]?.offset).toBe(16);
+  });
+
+  it("stays fast on zero-filled, constant-filled and repeated-text data payloads", () => {
+    // The 3-byte header pre-filter only rejects high-entropy data: on zero
+    // padding, constant fill or repeated strings nearly every candidate passes
+    // it, and allocating a subarray + Set per (base, N) turned a 4 MiB module
+    // into seconds of blocking work on the single-threaded MCP server.
+    const jsonChunk = Buffer.from('{"key":"value","id":12345,"name":"widget"}\n');
+    const repeatedJson = Buffer.alloc(8 * 1024 * 1024);
+    for (let off = 0; off < repeatedJson.length; off += jsonChunk.length) {
+      jsonChunk.copy(repeatedJson, off, 0, Math.min(jsonChunk.length, repeatedJson.length - off));
+    }
+    const cases: ReadonlyArray<readonly [string, Buffer]> = [
+      ["zeros.wasm", Buffer.alloc(4 * 1024 * 1024, 0x00)],
+      ["constant.wasm", Buffer.alloc(4 * 1024 * 1024, 0x41)],
+      ["repeated-json.wasm", repeatedJson],
+    ];
+    for (const [path, payload] of cases) {
+      const wasm = wasmWithLargeDataPayload(payload);
+      const started = Date.now();
+      const report = lintWasmXorMaskSidecarBuffer(wasm, { path });
+      expect(Date.now() - started, path).toBeLessThan(1000);
+      expect(report.shouldRefuseBankrupt, path).toBe(false);
+    }
   });
 });

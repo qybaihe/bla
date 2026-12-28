@@ -261,6 +261,66 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
   return out;
 }
 
+/** 256-bit seen-byte bitmap reused across entropy checks (zero allocation per candidate). */
+const entropySeen = new Uint32Array(8);
+
+/**
+ * Distinct byte count in `buf[off .. off+len)`, or -1 once zeros exceed
+ * `maxZeros` or the remaining bytes can no longer reach `minDistinct`.
+ */
+function countDistinctBytes(
+  buf: Buffer,
+  off: number,
+  len: number,
+  maxZeros: number,
+  minDistinct: number,
+): number {
+  entropySeen.fill(0);
+  let zeros = 0;
+  let distinct = 0;
+  for (let i = 0; i < len; i += 1) {
+    const b = buf[off + i]!;
+    if (b === 0 && ++zeros > maxZeros) return -1;
+    const word = b >>> 5;
+    const bit = 1 << (b & 31);
+    if ((entropySeen[word]! & bit) === 0) {
+      entropySeen[word]! |= bit;
+      distinct += 1;
+    }
+    if (distinct + (len - 1 - i) < minDistinct) return -1;
+  }
+  return distinct;
+}
+
+/**
+ * Cumulative zero / distinct counts for `buf[base .. base+N)` across every
+ * candidate length N in [MIN_BLOB, MAX_BLOB], built lazily once per base so
+ * blob entropy is O(1) per (base, N) instead of rescanning N bytes 81 times.
+ */
+const blobZerosPrefix = new Uint8Array(MAX_BLOB + 1);
+const blobDistinctPrefix = new Uint8Array(MAX_BLOB + 1);
+
+function fillBlobEntropyPrefix(buf: Buffer, base: number, maxN: number): void {
+  entropySeen.fill(0);
+  let zeros = 0;
+  let distinct = 0;
+  for (let i = 0; i < maxN; i += 1) {
+    const b = buf[base + i]!;
+    if (b === 0) zeros += 1;
+    const word = b >>> 5;
+    const bit = 1 << (b & 31);
+    if ((entropySeen[word]! & bit) === 0) {
+      entropySeen[word]! |= bit;
+      distinct += 1;
+    }
+    blobZerosPrefix[i + 1] = zeros;
+    blobDistinctPrefix[i + 1] = distinct;
+  }
+}
+
+const BAD_MASK_CACHE_SIZE = 16384;
+const BAD_MASK_CACHE_MIN_PAYLOAD = 4096;
+
 /**
  * A real XOR mask is 32 key bytes: ~30 distinct values and essentially no
  * zeros. The old `>= 8 distinct` bar also accepted a table of small
@@ -268,24 +328,27 @@ export function extractWasmDataPayloads(buffer: Buffer): Array<{ memOff: number;
  * region in front of it the "unmasked" blob IS that table — which satisfies the
  * pack layout by construction. Stock Go / Rust runtimes are full of such
  * tables, so every `GOOS=wasip1` hello-world was refused as an entitlement pack.
+ *
+ * `badMaskCache` is an optional per-payload direct-mapped set of rejected
+ * `off + 1` entries: across 16-byte bases each `maskOff` is revisited ~5 times,
+ * so zero-filled or periodic data segments would otherwise rescan the same
+ * failing window on every base.
  */
-function maskEntropyOk(mask: Buffer): boolean {
-  if (mask.length !== MASK_LEN) return false;
-  let zeros = 0;
-  for (const b of mask) if (b === 0) zeros++;
-  if (zeros > 6) return false;
-  return new Set(mask).size >= 16;
+function maskEntropyOkAt(buf: Buffer, off: number, badMaskCache?: Int32Array): boolean {
+  if (off + MASK_LEN > buf.length) return false;
+  const slot = Math.imul(off, 2654435761) >>> 18;
+  if (badMaskCache !== undefined && badMaskCache[slot] === off + 1) return false;
+  const ok = countDistinctBytes(buf, off, MASK_LEN, 6, 16) >= 16;
+  if (!ok && badMaskCache !== undefined) badMaskCache[slot] = off + 1;
+  return ok;
 }
 
 /**
  * The stored blob is plaintext XOR key bytes, so it looks random too. A run of
  * zeros or padding in front of a table is not a masked pack.
  */
-function maskedBlobEntropyOk(blob: Buffer): boolean {
-  let zeros = 0;
-  for (const b of blob) if (b === 0) zeros++;
-  if (zeros > Math.floor(blob.length / 8)) return false;
-  return new Set(blob).size >= Math.floor(blob.length / 2);
+function maskedBlobEntropyOkFromPrefix(len: number): boolean {
+  return blobZerosPrefix[len]! <= len >> 3 && blobDistinctPrefix[len]! >= len >> 1;
 }
 
 /**
@@ -295,8 +358,17 @@ function maskedBlobEntropyOk(blob: Buffer): boolean {
 export function looksLikeXorMaskedEntitlementPack(
   payload: Buffer,
   base = 0,
+  badMaskCache?: Int32Array,
 ): { ok: true; blobLen: number; rounds: number; clen: number; salt: number } | { ok: false } {
-  for (let N = MIN_BLOB; N <= Math.min(MAX_BLOB, payload.length - base - MASK_LEN); N++) {
+  const maxN = Math.min(MAX_BLOB, payload.length - base - MASK_LEN);
+  if (maxN < MIN_BLOB) return { ok: false };
+  // Every candidate blob is at most MAX_BLOB (120) bytes, so 16 leading zero
+  // bytes always exceed its floor(N / 8) <= 15 zero budget.
+  let leadingZeros = 0;
+  while (leadingZeros < 16 && payload[base + leadingZeros] === 0) leadingZeros += 1;
+  if (leadingZeros >= 16) return { ok: false };
+  let prefixReady = false;
+  for (let N = MIN_BLOB; N <= maxN; N++) {
     const maskOff = base + N;
     // Cheap constant-time pre-filter before allocating/XORing candidates: the
     // pack's plaintext header bytes 5..7 are zero, so the ciphertext bytes at
@@ -310,11 +382,14 @@ export function looksLikeXorMaskedEntitlementPack(
     ) {
       continue;
     }
-    const mask = payload.subarray(maskOff, maskOff + MASK_LEN);
-    if (!maskEntropyOk(mask)) continue;
-    if (!maskedBlobEntropyOk(payload.subarray(base, base + N))) continue;
+    if (!maskEntropyOkAt(payload, maskOff, badMaskCache)) continue;
+    if (!prefixReady) {
+      fillBlobEntropyPrefix(payload, base, maxN);
+      prefixReady = true;
+    }
+    if (!maskedBlobEntropyOkFromPrefix(N)) continue;
     const plain = Buffer.alloc(N);
-    for (let i = 0; i < N; i++) plain[i] = payload[base + i]! ^ mask[i % MASK_LEN]!;
+    for (let i = 0; i < N; i++) plain[i] = payload[base + i]! ^ payload[maskOff + (i % MASK_LEN)]!;
     if (plain[5] || plain[6] || plain[7]) continue;
     const rounds = plain[4]!;
     if (rounds < 8 || rounds > 200) continue;
@@ -357,12 +432,12 @@ export function lintWasmXorMaskSidecarBuffer(
   for (const { memOff, payload } of payloads) {
     // Step every 16 bytes across the payload (the seal-XOR sibling lint's
     // coverage rule; the old [0,64,128,256] list missed offset 96). The
-    // recognizer's byte pre-filter keeps this cheap on high-entropy data.
-    const bases: number[] = [0];
-    for (let b = 16; b + MIN_BLOB + MASK_LEN <= payload.length; b += 16) bases.push(b);
-    for (const base of bases) {
-      if (base >= payload.length) continue;
-      const hit = looksLikeXorMaskedEntitlementPack(payload, base);
+    // recognizer's byte pre-filter keeps high-entropy data cheap, and the
+    // per-payload bad-mask cache keeps zero-filled or periodic segments cheap.
+    const badMaskCache =
+      payload.length >= BAD_MASK_CACHE_MIN_PAYLOAD ? new Int32Array(BAD_MASK_CACHE_SIZE) : undefined;
+    for (let base = 0; base === 0 || base + MIN_BLOB + MASK_LEN <= payload.length; base += 16) {
+      const hit = looksLikeXorMaskedEntitlementPack(payload, base, badMaskCache);
       if (!hit.ok) continue;
       findings.push(
         finding(
