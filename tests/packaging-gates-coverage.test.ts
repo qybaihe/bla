@@ -63,6 +63,22 @@ describe("packaging-gate coverage block", () => {
     expect(hygiene?.truncated).toBe(true);
   });
 
+  it("marks plaintext-secret coverage truncated for an oversized input file", () => {
+    const root = tempDir("bla-gate-coverage-oversized-");
+    // One byte past the plaintext-secret read ceiling: the lint emits
+    // `plaintext-input-oversized` and never inspected the file, so the gate
+    // coverage must not read as a complete clean scan.
+    writeFileSync(
+      join(root, "license.js"),
+      Buffer.alloc(8 * 1024 * 1024 + 1, 0x61),
+    );
+
+    const report = scanPackagingGates({ directory: root, intensity: "bankrupt" });
+    const plaintext = report.coverage.find((entry) => entry.gate === "plaintext-secret");
+
+    expect(plaintext?.truncated).toBe(true);
+  }, 120000);
+
   it("omits the protect-time gates when they are not requested", () => {
     const root = tempDir("bla-gate-coverage-noprotect-");
     writeFileSync(join(root, "app.js"), "module.exports = 1;\n");

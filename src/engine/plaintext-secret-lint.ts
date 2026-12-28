@@ -76,6 +76,8 @@ export interface PlaintextSecretReport {
   readonly findings: readonly PlaintextSecretFinding[];
   readonly looksExposed: boolean;
   readonly shouldRefuseBankrupt: boolean;
+  /** True when the input was not inspected at all (e.g. it exceeded the read ceiling). */
+  readonly truncated?: boolean;
   readonly oneLineAdvice: string;
 }
 
@@ -1118,6 +1120,7 @@ function buildOversizedInputReport(file: string, bytes: number): PlaintextSecret
     ],
     looksExposed: false,
     shouldRefuseBankrupt: false,
+    truncated: true,
     oneLineAdvice:
       `WARNING: plaintext-secret lint did not inspect this file (${bytes} bytes is past the ` +
       `${MAX_PLAINTEXT_INPUT_BYTES}-byte read ceiling); scan it directly before treating the artifact as clean.`,
