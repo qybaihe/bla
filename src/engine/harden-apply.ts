@@ -28,6 +28,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -285,6 +286,44 @@ function lockOwnerPid(lockPath: string): number | undefined {
   return readLockOwner(lockPath)?.pid;
 }
 
+function describeLockOwner(lockPath: string): string {
+  const ownerPid = lockOwnerPid(lockPath);
+  return ownerPid === undefined
+    ? "The lock has no owner record (an older BLA run); check the saved backups before removing it."
+    : lockOwnerIsGone(ownerPid)
+      ? `The recorded owner process ${ownerPid} has exited; re-run with --clear-stale-lock after checking the saved backups.`
+      : `It is owned by live process ${ownerPid}.`;
+}
+
+interface ApplyLockIdentity {
+  readonly dev: number;
+  readonly ino: number;
+}
+
+/**
+ * Directory identity of the lock this process just published. If an external
+ * actor removes or corrupts `owner.json` mid-transaction, the inode still
+ * tells our own lock apart from a replacement so release does not strand a
+ * lock that `--clear-stale-lock` would then refuse as unowned. Filesystems
+ * that report `ino === 0` (some Windows volumes) carry no identity and
+ * disable the fallback.
+ */
+function lockDirectoryIdentity(lockPath: string): ApplyLockIdentity | undefined {
+  try {
+    const stats = lstatSync(lockPath);
+    if (!stats.isDirectory() || stats.ino === 0) return undefined;
+    return { dev: stats.dev, ino: stats.ino };
+  } catch {
+    return undefined;
+  }
+}
+
+function isSameLockDirectory(lockPath: string, identity: ApplyLockIdentity | undefined): boolean {
+  if (identity === undefined) return false;
+  const current = lockDirectoryIdentity(lockPath);
+  return current !== undefined && current.dev === identity.dev && current.ino === identity.ino;
+}
+
 function lockOwnerIsGone(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -384,22 +423,32 @@ function acquireApplyTransactionGuard(
       try {
         lockToken = acquireApplyLock(lockPath);
       } catch (acquireError) {
-        throw new Error(`Another apply or restore owns ${lockPath}.`, { cause: acquireError });
+        if ((acquireError as NodeJS.ErrnoException).code !== "EEXIST") throw acquireError;
+        throw new Error(
+          `Another apply or restore owns ${lockPath}. ${describeLockOwner(lockPath)}`,
+          { cause: acquireError },
+        );
       }
     } else {
-      const detail =
-        ownerPid === undefined
-          ? "The lock has no owner record (an older BLA run); check the saved backups before removing it."
-          : lockOwnerIsGone(ownerPid)
-            ? `The recorded owner process ${ownerPid} has exited; re-run with --clear-stale-lock after checking the saved backups.`
-            : `It is owned by live process ${ownerPid}.`;
-      throw new Error(`Another apply or restore owns ${lockPath}. ${detail}`, { cause: error });
+      throw new Error(`Another apply or restore owns ${lockPath}. ${describeLockOwner(lockPath)}`, {
+        cause: error,
+      });
     }
   }
+  const lockIdentity = lockDirectoryIdentity(lockPath);
   return () => {
     // Only the owner that published this lock may remove it; if the lock was
-    // replaced while the action ran, leave the new owner's lock intact.
-    if (readLockOwner(lockPath)?.token === lockToken) {
+    // replaced while the action ran, leave the new owner's lock intact. A
+    // readable token always decides; only when owner.json is missing or
+    // unreadable do we fall back to the directory inode captured at acquire,
+    // so an externally deleted or corrupted owner record does not strand our
+    // own lock as permanently unowned.
+    const current = readLockOwner(lockPath);
+    if (current?.token !== undefined) {
+      if (current.token === lockToken) rmSync(lockPath, { recursive: true, force: true });
+      return;
+    }
+    if (isSameLockDirectory(lockPath, lockIdentity)) {
       rmSync(lockPath, { recursive: true, force: true });
     }
   };

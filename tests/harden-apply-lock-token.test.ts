@@ -1,12 +1,58 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { withApplyTransaction } from "../src/engine/harden-apply.js";
 
+const renameHook: {
+  beforeQuarantine?: (from: string, to: string) => void;
+  beforePublish?: (from: string, to: string) => void;
+} = {};
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    default: actual,
+    renameSync: (from: Parameters<typeof actual.renameSync>[0], to: Parameters<typeof actual.renameSync>[1]) => {
+      const fromStr = String(from);
+      const toStr = String(to);
+      if (renameHook.beforeQuarantine && basename(fromStr) === LOCK && basename(toStr).includes(".stale-")) {
+        const hook = renameHook.beforeQuarantine;
+        renameHook.beforeQuarantine = undefined;
+        hook(fromStr, toStr);
+      }
+      if (renameHook.beforePublish && basename(fromStr).includes(".tmp-") && basename(toStr) === LOCK) {
+        const hook = renameHook.beforePublish;
+        renameHook.beforePublish = undefined;
+        hook(fromStr, toStr);
+      }
+      return actual.renameSync(from, to);
+    },
+  };
+});
+
 const LOCK = "transaction.lock";
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// Resolve tsx's CLI entry instead of `node_modules/.bin/tsx` (a POSIX shim on
+// Windows); running it through `process.execPath` works on every platform.
+const TSX_CLI = join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
+const HARDEN_APPLY_MODULE = join(ROOT, "src", "engine", "harden-apply.ts");
 const tempDirs: string[] = [];
 afterEach(() => {
+  renameHook.beforeQuarantine = undefined;
+  renameHook.beforePublish = undefined;
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -16,15 +62,37 @@ function scratch(): string {
   return dir;
 }
 
+function writeOwner(lockPath: string, owner: { pid: number; token?: string }): void {
+  mkdirSync(lockPath, { recursive: true });
+  writeFileSync(
+    join(lockPath, "owner.json"),
+    JSON.stringify({ ...owner, startedAt: new Date().toISOString() }),
+    "utf8",
+  );
+}
+
+function readOwner(lockPath: string): { pid?: number; token?: string } {
+  return JSON.parse(readFileSync(join(lockPath, "owner.json"), "utf8")) as {
+    pid?: number;
+    token?: string;
+  };
+}
+
+function deadPid(): number {
+  return spawnSync(process.execPath, ["-e", "0"]).pid!;
+}
+
+function leftoverStaging(stateDir: string): string[] {
+  return readdirSync(stateDir).filter((name) => name.includes(".tmp-") || name.includes(".stale-"));
+}
+
 describe("apply transaction lock ownership token", () => {
   it("writes a unique ownership token into owner.json", () => {
     const stateDir = scratch();
     const tokens: string[] = [];
     for (let i = 0; i < 2; i += 1) {
       withApplyTransaction(stateDir, () => {
-        const owner = JSON.parse(
-          readFileSync(join(stateDir, LOCK, "owner.json"), "utf8"),
-        ) as { pid?: number; token?: unknown };
+        const owner = readOwner(join(stateDir, LOCK));
         expect(owner.pid).toBe(process.pid);
         expect(typeof owner.token).toBe("string");
         expect((owner.token as string).length).toBeGreaterThanOrEqual(16);
@@ -39,20 +107,132 @@ describe("apply transaction lock ownership token", () => {
     withApplyTransaction(stateDir, () => {
       const lock = join(stateDir, LOCK);
       rmSync(lock, { recursive: true, force: true });
-      mkdirSync(lock);
-      writeFileSync(
-        join(lock, "owner.json"),
-        JSON.stringify({
-          pid: process.pid,
-          startedAt: new Date().toISOString(),
-          token: "replacement-owner-token",
-        }),
-        "utf8",
-      );
+      writeOwner(lock, { pid: process.pid, token: "replacement-owner-token" });
     });
     const lock = join(stateDir, LOCK);
     expect(existsSync(lock)).toBe(true);
-    const owner = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")) as { token?: string };
-    expect(owner.token).toBe("replacement-owner-token");
+    expect(readOwner(lock).token).toBe("replacement-owner-token");
   });
+
+  it("still releases its own lock when owner.json is deleted mid-transaction", () => {
+    const stateDir = scratch();
+    const lock = join(stateDir, LOCK);
+    withApplyTransaction(stateDir, () => {
+      unlinkSync(join(lock, "owner.json"));
+    });
+    // Without the inode fallback the lock directory would stay behind with no
+    // owner record, and --clear-stale-lock refuses unowned locks forever.
+    expect(existsSync(lock)).toBe(false);
+    expect(withApplyTransaction(stateDir, () => "next", { clearStaleLock: true })).toBe("next");
+  });
+
+  it("still releases its own lock when owner.json is corrupted mid-transaction", () => {
+    const stateDir = scratch();
+    const lock = join(stateDir, LOCK);
+    withApplyTransaction(stateDir, () => {
+      writeFileSync(join(lock, "owner.json"), "{not json", "utf8");
+    });
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("puts a fresh live lock back when it slips in between the stale read and the quarantine rename", () => {
+    const stateDir = scratch();
+    const lock = join(stateDir, LOCK);
+    writeOwner(lock, { pid: deadPid(), token: "dead-owner-token" });
+
+    renameHook.beforeQuarantine = (from) => {
+      // Another clearer finished and a live owner published before our rename.
+      rmSync(from, { recursive: true, force: true });
+      writeOwner(from, { pid: process.pid, token: "fresh-live-owner" });
+    };
+
+    expect(() => withApplyTransaction(stateDir, () => "never", { clearStaleLock: true })).toThrow(
+      /lock changed while a stale lock was being cleared/i,
+    );
+    expect(renameHook.beforeQuarantine).toBeUndefined();
+    expect(existsSync(lock)).toBe(true);
+    expect(readOwner(lock).token).toBe("fresh-live-owner");
+    expect(leftoverStaging(stateDir)).toEqual([]);
+  });
+
+  it("names the winning owner when a clearer loses the re-acquire race after quarantine", () => {
+    const stateDir = scratch();
+    const lock = join(stateDir, LOCK);
+    writeOwner(lock, { pid: deadPid(), token: "dead-owner-token" });
+
+    renameHook.beforePublish = (_from, to) => {
+      // A competitor published its lock after we removed the quarantined one.
+      writeOwner(to, { pid: process.pid, token: "competitor-owner-token" });
+    };
+
+    expect(() => withApplyTransaction(stateDir, () => "never", { clearStaleLock: true })).toThrow(
+      new RegExp(`Another apply or restore owns .*${LOCK}\\. It is owned by live process ${process.pid}\\.`),
+    );
+    expect(renameHook.beforePublish).toBeUndefined();
+    expect(readOwner(lock).token).toBe("competitor-owner-token");
+    expect(leftoverStaging(stateDir)).toEqual([]);
+  });
+
+  it("lets exactly one of several concurrent --clear-stale-lock clearers win without losing its lock", async () => {
+    const stateDir = scratch();
+    writeOwner(join(stateDir, LOCK), { pid: deadPid(), token: "dead-owner-token" });
+    const workerDir = scratch();
+    const worker = join(workerDir, "clearer.mts");
+    const logPath = join(stateDir, "critical.log");
+    writeFileSync(
+      worker,
+      [
+        `import { appendFileSync, readFileSync } from "node:fs";`,
+        `import { join } from "node:path";`,
+        `import { withApplyTransaction } from ${JSON.stringify(HARDEN_APPLY_MODULE)};`,
+        `const [stateDir, id, logPath] = process.argv.slice(2);`,
+        `const ownerPath = join(stateDir, ${JSON.stringify(LOCK)}, "owner.json");`,
+        `try {`,
+        `  withApplyTransaction(stateDir, () => {`,
+        `    const mine = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
+        `    appendFileSync(logPath, "ENTER " + id + "\\n");`,
+        `    const until = Date.now() + 150;`,
+        `    while (Date.now() < until) {}`,
+        `    const still = JSON.parse(readFileSync(ownerPath, "utf8")).token;`,
+        `    appendFileSync(logPath, "EXIT " + id + " " + (still === mine ? "mine" : "lost") + "\\n");`,
+        `  }, { clearStaleLock: true });`,
+        `  console.log("OK " + id);`,
+        `} catch (error) {`,
+        `  console.log("ERR " + id + " " + (error instanceof Error ? error.message : String(error)));`,
+        `}`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const workers = 4;
+    const outputs = await Promise.all(
+      Array.from({ length: workers }, (_, i) =>
+        new Promise<string>((resolveOut, rejectOut) => {
+          const child = spawn(process.execPath, [TSX_CLI, worker, stateDir, String(i), logPath], {
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let out = "";
+          child.stdout.on("data", (chunk) => {
+            out += String(chunk);
+          });
+          child.stderr.on("data", (chunk) => {
+            out += String(chunk);
+          });
+          child.once("error", rejectOut);
+          child.once("close", () => resolveOut(out.trim()));
+        }),
+      ),
+    );
+
+    const winners = outputs.filter((line) => line.startsWith("OK "));
+    const losers = outputs.filter((line) => line.startsWith("ERR "));
+    expect(winners, outputs.join("\n")).toHaveLength(1);
+    expect(losers).toHaveLength(workers - 1);
+    for (const loser of losers) expect(loser).toMatch(/Another apply or restore owns/);
+
+    const events = readFileSync(logPath, "utf8").trim().split("\n");
+    expect(events).toEqual([`ENTER ${winners[0]!.slice(3)}`, `EXIT ${winners[0]!.slice(3)} mine`]);
+    expect(existsSync(join(stateDir, LOCK))).toBe(false);
+    expect(leftoverStaging(stateDir)).toEqual([]);
+  }, 60000);
 });
