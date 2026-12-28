@@ -77,6 +77,23 @@ describe("MCP error text path redaction", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toEqual({ error: "engine exploded" });
   });
+
+  it("redacts UNC paths outside the known roots", async () => {
+    const text = await callProtectError(
+      "UNKNOWN: unknown error, lstat '\\\\fileserver\\share\\secret\\foo.json'",
+    );
+    expect(text).not.toContain("fileserver");
+    expect(text).not.toContain("secret");
+    expect(text).toContain("<path>");
+  });
+
+  it("escapes C1 control bytes in structuredContent.error the same way as content text", async () => {
+    const result = await callProtectErrorResult("bad path \u0085 hidden");
+    const text = result.content.map((c) => c.text).join("\n");
+    const structured = (result.structuredContent as { error: string }).error;
+    expect(text).not.toContain("\u0085");
+    expect(structured).not.toContain("\u0085");
+  });
 });
 
 async function callProtectError(message: string): Promise<string> {

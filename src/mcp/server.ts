@@ -3861,7 +3861,7 @@ export async function handleMcpRequest(
         ],
         // docs/cli-and-mcp.md promises every tool result carries the JSON in
         // structuredContent, including the last-resort error result.
-        structuredContent: { error },
+        structuredContent: { error: escapeNonAsciiForTerminal(error) },
         isError: true,
       },
     };
@@ -3912,11 +3912,11 @@ function redactAbsolutePaths(text: string): string {
       }
     }
   }
-  // Windows drive-letter and POSIX system-root absolute paths outside the
-  // known roots, anchored at token starts so URLs (https://...) and prose
-  // survive untouched.
+  // Windows drive-letter, UNC (`\\server\share\...`) and POSIX system-root
+  // absolute paths outside the known roots, anchored at token starts so URLs
+  // (https://...) and prose survive untouched.
   out = out.replace(
-    /(^|[\s"'`(\[{:=,;])(?:[A-Za-z]:[\\/][^\s"'`,;)\]}]*|\/(?:etc|opt|tmp|private|var|home|users|usr)(?:\/[^\s"'`,;)\]}]*)+)/gi,
+    /(^|[\s"'`(\[{:=,;])(?:[A-Za-z]:[\\/][^\s"'`,;)\]}]*|\\\\[^\s"'`,;)\]}]+[\\/][^\s"'`,;)\]}]*|\/(?:etc|opt|tmp|private|var|home|users|usr)(?:\/[^\s"'`,;)\]}]*)+)/gi,
     "$1<path>",
   );
   return out;
