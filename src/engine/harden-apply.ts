@@ -254,17 +254,35 @@ function removeTree(path: string): void {
 
 const APPLY_LOCK_OWNER = "owner.json";
 
-function lockOwnerPid(lockPath: string): number | undefined {
+interface ApplyLockOwner {
+  readonly pid?: number;
+  readonly token?: string;
+}
+
+function readLockOwner(lockPath: string): ApplyLockOwner | undefined {
   try {
     const owner = JSON.parse(readFileSync(join(lockPath, APPLY_LOCK_OWNER), "utf8")) as {
       pid?: unknown;
+      token?: unknown;
     };
-    return typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0
-      ? owner.pid
-      : undefined;
+    const pid =
+      typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0
+        ? owner.pid
+        : undefined;
+    const token =
+      typeof owner.token === "string" && owner.token.length > 0 ? owner.token : undefined;
+    if (pid === undefined && token === undefined) return undefined;
+    return {
+      ...(pid !== undefined ? { pid } : {}),
+      ...(token !== undefined ? { token } : {}),
+    };
   } catch {
     return undefined;
   }
+}
+
+function lockOwnerPid(lockPath: string): number | undefined {
+  return readLockOwner(lockPath)?.pid;
 }
 
 function lockOwnerIsGone(pid: number): boolean {
@@ -276,11 +294,12 @@ function lockOwnerIsGone(pid: number): boolean {
   }
 }
 
-function acquireApplyLock(lockPath: string): void {
+function acquireApplyLock(lockPath: string): string {
   // Build the lock directory with its owner record inside a private staging
   // directory, then rename it into place. The visible lock is therefore owned
   // from its first instant; a crash can no longer leave an unowned lock that
   // --clear-stale-lock refuses to recover.
+  const token = randomBytes(16).toString("hex");
   const staging = join(
     dirname(lockPath),
     `.${basename(lockPath)}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`,
@@ -289,7 +308,7 @@ function acquireApplyLock(lockPath: string): void {
   try {
     writeFileSync(
       join(staging, APPLY_LOCK_OWNER),
-      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), token }),
       { encoding: "utf8", mode: 0o600 },
     );
     if (existsSync(lockPath)) {
@@ -310,6 +329,7 @@ function acquireApplyLock(lockPath: string): void {
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
+  return token;
 }
 
 function acquireApplyTransactionGuard(
@@ -320,14 +340,52 @@ function acquireApplyTransactionGuard(
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
   const lockPath = join(stateDirectory, APPLY_LOCK_NAME);
   lstatUnlinkedPath(lockPath);
+  let lockToken: string;
   try {
-    acquireApplyLock(lockPath);
+    lockToken = acquireApplyLock(lockPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const ownerPid = lockOwnerPid(lockPath);
-    if (options.clearStaleLock === true && ownerPid !== undefined && lockOwnerIsGone(ownerPid)) {
-      rmSync(lockPath, { recursive: true, force: true });
-      acquireApplyLock(lockPath);
+    const observed = readLockOwner(lockPath);
+    const ownerPid = observed?.pid;
+    if (
+      options.clearStaleLock === true &&
+      ownerPid !== undefined &&
+      lockOwnerIsGone(ownerPid)
+    ) {
+      // Quarantine by atomic rename instead of unlink-then-acquire: two
+      // clearers racing on the same stale lock can only move it once. Verify
+      // the moved record is still the owner we inspected before discarding it;
+      // if a fresh owner slipped in between the read and the rename, put its
+      // lock back and report contention instead of deleting a live lock.
+      const quarantine = join(
+        stateDirectory,
+        `.${basename(lockPath)}.stale-${process.pid}-${randomBytes(6).toString("hex")}`,
+      );
+      try {
+        renameSync(lockPath, quarantine);
+      } catch (renameError) {
+        throw new Error(
+          `Another apply or restore owns ${lockPath}. The stale lock changed while it was being cleared; retry.`,
+          { cause: renameError },
+        );
+      }
+      const moved = readLockOwner(quarantine);
+      if (moved?.token !== observed?.token || moved?.pid !== observed?.pid) {
+        try {
+          if (!existsSync(lockPath)) renameSync(quarantine, lockPath);
+        } catch {
+          /* leave the quarantined lock for manual recovery */
+        }
+        throw new Error(
+          `Another apply or restore owns ${lockPath}. The lock changed while a stale lock was being cleared; retry.`,
+        );
+      }
+      rmSync(quarantine, { recursive: true, force: true });
+      try {
+        lockToken = acquireApplyLock(lockPath);
+      } catch (acquireError) {
+        throw new Error(`Another apply or restore owns ${lockPath}.`, { cause: acquireError });
+      }
     } else {
       const detail =
         ownerPid === undefined
@@ -339,7 +397,11 @@ function acquireApplyTransactionGuard(
     }
   }
   return () => {
-    rmSync(lockPath, { recursive: true, force: true });
+    // Only the owner that published this lock may remove it; if the lock was
+    // replaced while the action ran, leave the new owner's lock intact.
+    if (readLockOwner(lockPath)?.token === lockToken) {
+      rmSync(lockPath, { recursive: true, force: true });
+    }
   };
 }
 
