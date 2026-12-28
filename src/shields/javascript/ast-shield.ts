@@ -639,6 +639,47 @@ export function detectJsCarrierForSource(
   }
 }
 
+const MODULE_KEYWORD_RE = /\b(?:import|export)\b/g;
+/**
+ * Never a declaration: `import(…)` / `import.meta`, a keyword followed by a
+ * character none can continue with (`"export"`, `export:`), or prose — of three
+ * bare words after `import`, the second or third would have to be `from`.
+ */
+const NOT_A_MODULE_EDGE_RE =
+  /import\s*[.(]|import[^\s{*"'/]|export[^\s{*/@]|import(?:\s+[\w$]+){2}\s+(?!from\b)[\w$]/y;
+/** A declaration of its own, or a local export list: no module specifier follows. */
+const LOCAL_EXPORT_RE =
+  /export\s+(?:const|let|var|function|class|async|default)\b|export\s*\{[\w$\s,]{0,4000}\}\s*;/y;
+/**
+ * An import / re-export in its plain spelling, with the module specifier
+ * captured: the string after `from` or a bare `import`, not a quoted export name
+ * (`export * as "path" from …`). The length bound keeps the scan linear on
+ * hostile input.
+ */
+const PLAIN_MODULE_EDGE_RE =
+  /(?:import\s*|(?:import|export)\b(?:[\w$\s,*]|\{[\w$\s,]{0,4000}\}){0,400}\bfrom\s*)(["'])([\w@:./-]+)\1/y;
+
+/**
+ * `false` when the text alone proves there is no static `import` / `export …
+ * from` of a module other than a Node builtin. Such a declaration has to spell
+ * its keyword out (keywords admit no escapes), so every one of them starts at a
+ * match of {@link MODULE_KEYWORD_RE}. Each match is either recognised as
+ * harmless in its plain spelling or answers `true`: let the parser decide.
+ */
+function mayHaveHoistedUserModuleEdge(source: string): boolean {
+  for (const { index } of source.matchAll(MODULE_KEYWORD_RE)) {
+    NOT_A_MODULE_EDGE_RE.lastIndex = index;
+    if (NOT_A_MODULE_EDGE_RE.test(source)) continue;
+    LOCAL_EXPORT_RE.lastIndex = index;
+    if (LOCAL_EXPORT_RE.test(source)) continue;
+    PLAIN_MODULE_EDGE_RE.lastIndex = index;
+    const specifier = PLAIN_MODULE_EDGE_RE.exec(source)?.[2];
+    if (specifier !== undefined && isNodeBuiltinModuleSpecifier(specifier)) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
  * True when an ES module has static `import` / `export-from` bindings that the
  * ESM loader will instantiate *before* any statement in the file — including a
@@ -654,6 +695,8 @@ export function jsModuleHasHoistedDependencyGraph(
   source: string,
   filename?: string,
 ): boolean {
+  // This runs on hardened output, which can be megabytes of injected runtime.
+  if (!mayHaveHoistedUserModuleEdge(source)) return false;
   const loader = inferJsLoaderFromPath(filename);
   const requested = inferJsCarrierFromPath(filename);
   const parserSourceType =
