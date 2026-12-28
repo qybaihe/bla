@@ -3724,7 +3724,13 @@ export async function handleMcpRequest(
           const target = args.path as string;
           const reports = discoverAndLintPlaintextSecrets(target, {
             allowPlaintextString: allow,
-          });
+          }).map((report) => ({
+            ...report,
+            // `literal` is INTERNAL ONLY (harden's survivor-scan needle): the
+            // MCP caller is the agent being blinded, so its copy keeps the
+            // redacted `evidence` (class + length + sha prefix) only.
+            findings: report.findings.map(({ literal: _literal, ...finding }) => finding),
+          }));
           const shouldRefuse = reports.some((r) => r.shouldRefuseBankrupt);
           payload = {
             schema: "bla-plaintext-secret-lint/v1",
