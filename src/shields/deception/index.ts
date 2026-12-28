@@ -138,29 +138,30 @@ export interface CounterReaDeceptionSuiteOptions {
  *
  * Each generator is unit-tested on the text it emits, but nothing parsed the
  * concatenation, so a fragment with a syntax error became a load-time
- * `SyntaxError` in every protected build. Fragments are validated one at a time
- * so the error names the generator that produced the broken code.
+ * `SyntaxError` in every protected build. When it does not parse, the fragments
+ * are checked one at a time so the error names the generator at fault.
  */
 export function assembleDeceptionRuntime(
   fragments: readonly { readonly owner: string; readonly code: string }[],
 ): string {
-  for (const fragment of fragments) {
-    try {
-      parse(fragment.code, { sourceType: "script", allowReturnOutsideFunction: true });
-    } catch (error) {
-      throw new Error(
-        `deception runtime fragment ${fragment.owner} is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-  }
   const joined = fragments.map((fragment) => fragment.code).join("\n\n");
-  // Each fragment can be valid on its own and still collide once joined (a
-  // duplicate top-level declaration, for example). The concatenation is what
-  // ships, so it is the text that must parse.
+  // The concatenation is what ships, so it is the text that must parse. Only
+  // when it does not are the fragments parsed one at a time, to name the
+  // generator at fault; each can also be valid on its own and still collide
+  // once joined (a duplicate top-level declaration, for example).
   try {
     parse(joined, { sourceType: "script", allowReturnOutsideFunction: true });
   } catch (error) {
+    for (const fragment of fragments) {
+      try {
+        parse(fragment.code, { sourceType: "script", allowReturnOutsideFunction: true });
+      } catch (fragmentError) {
+        throw new Error(
+          `deception runtime fragment ${fragment.owner} is not valid JavaScript: ${fragmentError instanceof Error ? fragmentError.message : String(fragmentError)}`,
+          { cause: fragmentError },
+        );
+      }
+    }
     throw new Error(
       `deception runtime concatenation is not valid JavaScript: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
