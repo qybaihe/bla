@@ -201,6 +201,24 @@ function stripTerminalMetadata(bytes: Buffer): Buffer {
 
 const EIP_170_MAX_CODE_BYTES = 24_576;
 
+/** Opcodes that halt execution so a fallthrough cannot reach appended bytes. */
+function endsWithTerminatingOpcode(bytes: Buffer): boolean {
+  // Walk forward skipping PUSH1..PUSH32 immediates to find the last executed
+  // opcode. Conservative: an unknown/malformed tail counts as non-terminating
+  // so the STOP guard is added rather than risk a metadata fallthrough.
+  let last: number | undefined;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const op = bytes[i]!;
+    last = op;
+    if (op >= 0x60 && op <= 0x7f) {
+      i += op - 0x60 + 1;
+    }
+  }
+  if (last === undefined) return true;
+  // STOP, RETURN, REVERT, INVALID, SELFDESTRUCT (+ RETURN-like 0xf3..0xff).
+  return last === 0x00 || last === 0xf3 || last === 0xfd || last === 0xfe || last === 0xff;
+}
+
 /**
  * Protects EVM contract bytecode by appending Solidity-compatible terminal
  * CBOR metadata packed with canary/diagnostic strings. Optional bankrupt
@@ -269,9 +287,17 @@ export function protectEvmBytecodeBuffer(
       : rawNeed;
     padding = Buffer.alloc(need, 0x00);
   }
-  // balanced stays lean: metadata only, no JUMPDEST padding.
+  // balanced stays lean: metadata only, no JUMPDEST padding. A runtime that
+  // does not end in a terminating opcode would fall through into the metadata
+  // (0xaf = LOG1) and halt exceptionally instead of stopping cleanly, so add
+  // one STOP byte between the base and the trailer when needed. It is not
+  // counted in `paddingBytes` (that stays the bankruptcy/maximum filler).
+  let stopGuard = Buffer.alloc(0);
+  if (padding.length === 0 && !endsWithTerminatingOpcode(base)) {
+    stopGuard = Buffer.from([0x00]);
+  }
 
-  const buffer = Buffer.concat([base, padding, metadata]);
+  const buffer = Buffer.concat([base, padding, stopGuard, metadata]);
   return {
     buffer,
     metadataBytes: metadata.length - 2,
