@@ -380,10 +380,14 @@ export interface HardenArtifactSummary {
     }[];
   };
   /**
-   * Why there is no `plaintextSurvivors` verdict for this artifact, when the scan
-   * itself never ran. Without it an artifact above the scan caps, or one the
-   * process could not read, reports exactly like a scanned artifact that kept
-   * nothing — the one thing this report must not do.
+   * Why the `plaintextSurvivors` verdict for this artifact is absent or
+   * incomplete: the scan never ran (input/output above the byte caps, or
+   * unreadable), or it stopped at the scanner's character/nesting window
+   * (`skipped-scan-window-truncated`). In the truncated case `plaintextSurvivors`
+   * may still list hits from the scanned head while the tail was never
+   * inspected. Without this field an unscanned or half-scanned artifact reports
+   * exactly like a scanned artifact that kept nothing — the one thing this
+   * report must not do.
    */
   readonly plaintextSurvivorScan?: PlaintextSurvivorScanSkip;
 }
@@ -2390,8 +2394,22 @@ function withNextSteps(
           : `Intensity ${report.intensity} does not encode string literals: harden at maximum or bankrupt, or mask them first with bla_encrypt_strings.`),
     );
   }
+  const truncatedSurvivors = report.artifacts.filter(
+    (a) => a.success && a.plaintextSurvivorScan === "skipped-scan-window-truncated",
+  );
+  if (truncatedSurvivors.length > 0) {
+    steps.push(
+      `The plaintext-survivor scan was truncated for ${truncatedSurvivors.length} artifact(s) — ${truncatedSurvivors
+        .slice(0, 3)
+        .map((a) => a.relativePath)
+        .join(", ")}${truncatedSurvivors.length > 3 ? ", …" : ""} (skipped-scan-window-truncated): only the scanned head was checked, so any plaintextSurvivors listed for them are a lower bound and secrets past the scan window (or below the template-nesting limit) are not reported. Inspect the tail by hand or split the bundle and harden again; do not treat it as a clean secret scan.`,
+    );
+  }
   const unscannedSurvivors = report.artifacts.filter(
-    (a) => a.success && a.plaintextSurvivorScan !== undefined,
+    (a) =>
+      a.success &&
+      a.plaintextSurvivorScan !== undefined &&
+      a.plaintextSurvivorScan !== "skipped-scan-window-truncated",
   );
   if (unscannedSurvivors.length > 0) {
     const reasons = [...new Set(unscannedSurvivors.map((a) => String(a.plaintextSurvivorScan)))];
@@ -5243,6 +5261,11 @@ export function formatHardenProjectReport(report: HardenProjectReport): string {
         `      ⚠ ${a.plaintextSurvivors.count} sensitive literal(s) still readable: ${a.plaintextSurvivors.samples
           .map((s) => `${safe(s.preview)}${s.line !== undefined ? ` (line ${s.line})` : ""}`)
           .join(", ")}`,
+      );
+    }
+    if (a.plaintextSurvivorScan === "skipped-scan-window-truncated") {
+      lines.push(
+        `      · plaintext-survivor scan truncated (${a.plaintextSurvivorScan}); only the scanned head was checked, the tail was not inspected`,
       );
     } else if (a.plaintextSurvivorScan !== undefined) {
       lines.push(
