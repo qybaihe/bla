@@ -43,6 +43,7 @@ import { inspectPcapCapture } from "../shields/formats/pcap-capture.js";
 import { inspectGpuPtx } from "../shields/formats/gpu-ptx.js";
 import { inspectUf2Firmware } from "../shields/formats/firmware-uf2.js";
 import { REA_INTERNAL_LIMITS } from "../identity.js";
+import { looksLikeAttestationBanner } from "../shields/deception/comment-scramble.js";
 
 function isExecutableHtmlScriptAttrs(attrs: string): boolean {
   if (/\bsrc\s*=/i.test(attrs)) return false;
@@ -1230,7 +1231,7 @@ function auditTargetUncached(
         // Decoys are realistic snake_case names ending in hex entropy, or the classic tarpit (seed, depth) signature.
         const decoyNameRe = /_[a-f0-9]{4}$/i;
         const tarpitSigRe = new RegExp(
-          String.raw`def\s+([A-Za-z0-9_]+)\s*\(\s*seed\s*:\s*int\s*=\s*0\s*,\s*depth\s*:\s*int\s*=\s*0\s*\)`,
+          String.raw`def\s+([A-Za-z0-9_]+)\s*\(\s*seed\s*:\s*int\s*=\s*0\s*,\s*depth\s*:\s*int\s*=\s*0\s*\)\s*->\s*int\s*:`,
           "g",
         );
         const tarpitSigNames = new Set(
@@ -1250,10 +1251,31 @@ function auditTargetUncached(
             customerFns.push(fnName);
           }
         }
-        const hasStructuralTarpitState =
-          codeWithoutComments.includes("CANARY_TOKENS = (") ||
-          tarpitSigNames.size >= 4;
-        const isProtected = decoyCount >= 4 && hasStructuralTarpitState;
+        // A customer file can define `(seed: int = 0, depth: int = 0)` helpers
+        // or a `CANARY_TOKENS` tuple by accident. Require the composition the
+        // real Python shield writes: state + shared slot, decorated tarpit
+        // defs that update the slot's peer via name hashes, a warm-init def and
+        // the attestation banner. Planted markers alone are not protection.
+        const hasTarpitState =
+          /^[A-Z][A-Z0-9_]* = 0x[0-9a-f]+ \| 1$/m.test(codeWithoutComments) &&
+          /^[A-Z][A-Z0-9_]* = \{"epoch": 0, "peer": 0, "tag": 0\}$/m.test(
+            codeWithoutComments,
+          );
+        const hasWarmInit =
+          /^def\s+[A-Za-z0-9_]+\(\s*_seed\s*:\s*int\s*=\s*0\s*\)\s*->\s*int\s*:/m.test(
+            codeWithoutComments,
+          ) && /\["warm"\] = acc\b/m.test(codeWithoutComments);
+        const hasSharedSlotEntanglement =
+          /\.get\("peer", 0\)\s*\^\s*(?:[A-Za-z0-9_]+\.)?sum\((?:[A-Za-z0-9_]+\.)?ord\(ch\) for ch in/.test(
+            codeWithoutComments,
+          );
+        const hasTarpitComposition =
+          tarpitSigNames.size >= 4 &&
+          hasTarpitState &&
+          hasWarmInit &&
+          hasSharedSlotEntanglement &&
+          looksLikeAttestationBanner(text);
+        const isProtected = decoyCount >= 4 && hasTarpitComposition;
         for (const fnName of customerFns) {
           exposedItems.push({
             id: `py_fn_${fnName}`,
