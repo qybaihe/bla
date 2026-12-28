@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
-import _traverse from "@babel/traverse";
 import * as t from "@babel/types";
 import { detectArtifactFormat } from "../core/detector.js";
 import { buildDefenseCoverageContract } from "../core/coverage-contract.js";
@@ -44,13 +43,6 @@ import { inspectPcapCapture } from "../shields/formats/pcap-capture.js";
 import { inspectGpuPtx } from "../shields/formats/gpu-ptx.js";
 import { inspectUf2Firmware } from "../shields/formats/firmware-uf2.js";
 import { REA_INTERNAL_LIMITS } from "../identity.js";
-
-type UnwrapDefault<T> = T extends { readonly default: infer D } ? D : T;
-type TraverseFn = UnwrapDefault<typeof _traverse>;
-const traverse: TraverseFn =
-  typeof _traverse === "function"
-    ? (_traverse as unknown as TraverseFn)
-    : (_traverse as unknown as { readonly default: TraverseFn }).default;
 
 function isExecutableHtmlScriptAttrs(attrs: string): boolean {
   if (/\bsrc\s*=/i.test(attrs)) return false;
@@ -98,6 +90,54 @@ function mergeMemberParseStatus(
 ): MemberParseStatus {
   if (next === "partial") return "failed";
   return MEMBER_PARSE_SEVERITY[next] > MEMBER_PARSE_SEVERITY[current] ? next : current;
+}
+
+type JsNodeVisitors = {
+  readonly [K in t.Node["type"]]?: (
+    node: Extract<t.Node, { type: K }>,
+    parent: t.Node | null,
+  ) => void;
+} & { readonly enter: () => void };
+
+/**
+ * Read-only pre-order walk in the order `@babel/traverse` visits nodes. The
+ * stack is explicit: bundled code nests deeper than the call stack allows.
+ */
+function walkJsNodes(root: t.Node, visitors: JsNodeVisitors): void {
+  const byType = visitors as unknown as Readonly<
+    Record<string, ((node: t.Node, parent: t.Node | null) => void) | undefined>
+  >;
+  const nodes: t.Node[] = [root];
+  const parents: (t.Node | null)[] = [null];
+  while (nodes.length > 0) {
+    const node = nodes.pop()!;
+    const parent = parents.pop()!;
+    visitors.enter();
+    byType[node.type]?.(node, parent);
+    const keys = t.VISITOR_KEYS[node.type];
+    if (keys === undefined) continue;
+    const fields = node as unknown as Record<
+      string,
+      t.Node | readonly (t.Node | null)[] | null | undefined
+    >;
+    // Pushed last to first, so that they are visited first to last.
+    for (let k = keys.length - 1; k >= 0; k--) {
+      const child = fields[keys[k]!];
+      if (child == null) continue;
+      if (Array.isArray(child)) {
+        const items = child as readonly (t.Node | null)[];
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          if (item == null) continue;
+          nodes.push(item);
+          parents.push(node);
+        }
+      } else {
+        nodes.push(child as t.Node);
+        parents.push(node);
+      }
+    }
+  }
 }
 
 function analyzeJsSourceForAudit(
@@ -159,26 +199,27 @@ function analyzeJsSourceForAudit(
       parseStatus = "recovered";
     }
 
-    traverse(ast, {
-      noScope: true,
+    // Counts every node and never edits, so no paths or scopes are built: on
+    // hardened output (megabytes of runtime) those cost more than the parse.
+    walkJsNodes(ast.program, {
       enter() {
         visitedAstNodes++;
       },
-      ConditionalExpression(path) {
+      ConditionalExpression(node) {
         if (
-          t.isOptionalMemberExpression(path.node.consequent) &&
-          t.isOptionalMemberExpression(path.node.alternate)
+          t.isOptionalMemberExpression(node.consequent) &&
+          t.isOptionalMemberExpression(node.alternate)
         ) {
           aliasOptionChainCount++;
         }
       },
-      BinaryExpression(path) {
+      BinaryExpression(node, parent) {
         if (
-          path.node.operator === "+" &&
-          !t.isBinaryExpression(path.parentPath.node)
+          node.operator === "+" &&
+          !t.isBinaryExpression(parent)
         ) {
           let condLeaves = 0;
-          const stack: t.Node[] = [path.node];
+          const stack: t.Node[] = [node];
           while (stack.length > 0) {
             const cur = stack.pop()!;
             if (t.isBinaryExpression(cur) && cur.operator === "+") {
@@ -192,10 +233,10 @@ function analyzeJsSourceForAudit(
           }
         }
       },
-      VariableDeclarator(path) {
-        const init = path.node.init;
+      VariableDeclarator(node) {
+        const init = node.init;
         if (
-          t.isIdentifier(path.node.id) &&
+          t.isIdentifier(node.id) &&
           init &&
           t.isBinaryExpression(init) &&
           init.operator === "+" &&
@@ -206,28 +247,28 @@ function analyzeJsSourceForAudit(
           stringDoublingDecls++;
         }
       },
-      ClassMethod(path) {
-        if (path.node.kind === "get") {
+      ClassMethod(node) {
+        if (node.kind === "get") {
           getterMethodsCount++;
-          if (t.isIdentifier(path.node.key) && path.node.key.name === "grow") {
+          if (t.isIdentifier(node.key) && node.key.name === "grow") {
             hasRecursiveGrowGetter = true;
           }
         }
       },
-      ObjectMethod(path) {
-        if (path.node.kind === "get") {
+      ObjectMethod(node) {
+        if (node.kind === "get") {
           getterMethodsCount++;
-          if (t.isIdentifier(path.node.key) && path.node.key.name === "grow") {
+          if (t.isIdentifier(node.key) && node.key.name === "grow") {
             hasRecursiveGrowGetter = true;
           }
         }
       },
-      MemberExpression(path) {
+      MemberExpression(node) {
         if (
-          t.isIdentifier(path.node.object) &&
-          path.node.object.name === "Map" &&
-          t.isIdentifier(path.node.property) &&
-          path.node.property.name === "prototype"
+          t.isIdentifier(node.object) &&
+          node.object.name === "Map" &&
+          t.isIdentifier(node.property) &&
+          node.property.name === "prototype"
         ) {
           hasProtoExposure = true;
         }
@@ -235,10 +276,10 @@ function analyzeJsSourceForAudit(
       WhileStatement() {
         hasCursorWhileLoop = true;
       },
-      FunctionDeclaration(path) {
+      FunctionDeclaration(node) {
         totalFunctions++;
-        const fnName = path.node.id?.name ?? "anonymous";
-        const bodyStmts = path.node.body?.body ?? [];
+        const fnName = node.id?.name ?? "anonymous";
+        const bodyStmts = node.body?.body ?? [];
         const hasNonTrivialBody = bodyStmts.length >= 2;
         const firstStmt = bodyStmts[0];
         const isParityZeroExpr = (node: t.Node | null | undefined): boolean => {
@@ -315,21 +356,21 @@ function analyzeJsSourceForAudit(
         } else {
           pendingCustomerFunctions.push({
             name: fnName,
-            line: path.node.loc?.start.line ?? 1,
+            line: node.loc?.start.line ?? 1,
           });
         }
       },
-      ClassDeclaration(path) {
-        const clsName = path.node.id?.name ?? "AnonymousClass";
+      ClassDeclaration(node) {
+        const clsName = node.id?.name ?? "AnonymousClass";
         if (!clsName.startsWith("_")) {
           pendingCustomerClasses.push({
             name: clsName,
-            line: path.node.loc?.start.line ?? 1,
+            line: node.loc?.start.line ?? 1,
           });
         }
       },
-      CallExpression(path) {
-        const callee = path.node.callee;
+      CallExpression(node) {
+        const callee = node.callee;
         if (t.isMemberExpression(callee) && t.isIdentifier(callee.property)) {
           const prop = callee.property.name;
           const obj = t.isIdentifier(callee.object) ? callee.object.name : "";
@@ -339,16 +380,16 @@ function analyzeJsSourceForAudit(
           ) {
             vectors.add("electron-ipc-bridge");
             ipcChannelsTotal++;
-            const arg0 = path.node.arguments[0];
+            const arg0 = node.arguments[0];
             if (t.isStringLiteral(arg0)) {
               const ch = arg0.value;
               ipcLiteralCounts.set(ch, (ipcLiteralCounts.get(ch) ?? 0) + 1);
               if (!obj.startsWith("_")) {
                 exposed.push({
-                  id: `ipc_${ch}_${path.node.loc?.start.line ?? 0}`,
+                  id: `ipc_${ch}_${node.loc?.start.line ?? 0}`,
                   name: ch,
                   kind: "ipc-channel",
-                  location: `${fileLabel}:${path.node.loc?.start.line ?? 1}`,
+                  location: `${fileLabel}:${node.loc?.start.line ?? 1}`,
                   riskLevel: "critical",
                   reaToolUsed: "analyze_javascript_application (electron.ipc pairing)",
                   estimatedTokensToReconstruct: 620,
@@ -364,7 +405,7 @@ function analyzeJsSourceForAudit(
           }
         }
 
-        const arg0 = path.node.arguments[0];
+        const arg0 = node.arguments[0];
         if (t.isStringLiteral(arg0)) {
           staticStringsResolved++;
           if (arg0.value.startsWith("/api/") || arg0.value.startsWith("/v1/") || arg0.value.startsWith("/internal/") || arg0.value.startsWith("/kms/")) {
@@ -382,7 +423,7 @@ function analyzeJsSourceForAudit(
                 id: `route_${arg0.value}`,
                 name: arg0.value,
                 kind: "route",
-                location: `${fileLabel}:${path.node.loc?.start.line ?? 1}`,
+                location: `${fileLabel}:${node.loc?.start.line ?? 1}`,
                 riskLevel: "high",
                 reaToolUsed: "analyze_javascript_application (view: javascript-routes)",
                 estimatedTokensToReconstruct: 480,
