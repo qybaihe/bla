@@ -412,6 +412,8 @@ export interface HardenProjectOptions {
   readonly weaveDecoys?: boolean;
   /** Opt-in self-seal / sibling-module integrity binding for JS/Node (issue #40.5). */
   readonly selfSeal?: boolean;
+  /** Emit honey source maps (CLI `--no-honey-maps` / `.blarc` `honeySourceMaps`). Default true. */
+  readonly honeySourceMaps?: boolean;
   /** Opt-in browser-safe self-seal for browser bundles / renderer scripts (Wave 4b). Default false. */
   readonly browserSelfSeal?: boolean;
   /** Browser self-seal mode (`"sync-tostring"` default; `"async-module"` requires TLA-capable ESM). */
@@ -2757,6 +2759,9 @@ function hardenProjectCore(
     ...(rawOptions.selfSeal !== undefined || projectCfg?.selfSeal !== undefined
       ? { selfSeal: rawOptions.selfSeal ?? projectCfg?.selfSeal }
       : {}),
+    ...(rawOptions.honeySourceMaps !== undefined || projectCfg?.honeySourceMaps !== undefined
+      ? { honeySourceMaps: rawOptions.honeySourceMaps ?? projectCfg?.honeySourceMaps }
+      : {}),
     ...(rawOptions.browserSelfSeal !== undefined || projectCfg?.browserSelfSeal !== undefined
       ? { browserSelfSeal: rawOptions.browserSelfSeal ?? projectCfg?.browserSelfSeal }
       : {}),
@@ -3547,6 +3552,9 @@ function hardenProjectCore(
           : {}),
         ...(options.selfSeal !== undefined
           ? { selfSeal: options.selfSeal && !browserBundles.has(artifact.path) }
+          : {}),
+        ...(options.honeySourceMaps !== undefined
+          ? { honeySourceMaps: options.honeySourceMaps }
           : {}),
         ...(options.browserSelfSeal === true &&
         (artifact.format === "javascript" ||

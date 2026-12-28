@@ -1192,6 +1192,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           llmDirectives: parsed.llmDirectives || loaded.config.llmDirectives === true,
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
+          honeySourceMaps: parsed.honeyMaps && loaded.config.honeySourceMaps !== false,
           ...((parsed.browserSelfSeal || loaded.config.browserSelfSeal === true)
             ? {
                 browserSelfSeal: true,
