@@ -1192,7 +1192,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           llmDirectives: parsed.llmDirectives || loaded.config.llmDirectives === true,
           weaveDecoys: parsed.weaveDecoys || loaded.config.weaveDecoys === true,
           selfSeal: parsed.selfSeal || loaded.config.selfSeal === true,
-          honeySourceMaps: parsed.honeyMaps && loaded.config.honeySourceMaps !== false,
+          // Only forward an opt-out: passing `true` here would override the
+          // target project's `.blarc` when `bla harden <dir>` runs from another cwd.
+          ...(!parsed.honeyMaps || loaded.config.honeySourceMaps === false
+            ? { honeySourceMaps: false }
+            : {}),
           ...((parsed.browserSelfSeal || loaded.config.browserSelfSeal === true)
             ? {
                 browserSelfSeal: true,

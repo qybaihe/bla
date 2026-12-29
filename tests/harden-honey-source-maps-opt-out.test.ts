@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "../src/cli.js";
 import { hardenProject } from "../src/engine/harden.js";
 import { loadBlaConfig } from "../src/core/config.js";
 
@@ -11,6 +12,7 @@ import { loadBlaConfig } from "../src/core/config.js";
  * `hardenProjectCore` never forwarded it to `defendTarget`, so an explicit
  * opt-out still embedded the honey `sourceMappingURL` directive.
  */
+const originalCwd = process.cwd();
 const tempDirs: string[] = [];
 function createTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "bla-honey-harden-"));
@@ -18,6 +20,8 @@ function createTempDir(): string {
   return dir;
 }
 afterEach(() => {
+  process.chdir(originalCwd);
+  vi.restoreAllMocks();
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -63,5 +67,32 @@ describe("harden honours the honey source-map opt-out", () => {
     });
     const out = readFileSync(join(report.outputDirectory, "app.mjs"), "utf8");
     expect(out).not.toContain("sourceMappingURL");
+  });
+
+  it("CLI harden from another cwd honours the target config, --no-honey-maps, and the default", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const emptyCwd = createTempDir();
+    process.chdir(emptyCwd);
+
+    const optedOut = createTempDir();
+    writeProject(optedOut, { honeySourceMaps: false, intensity: "balanced" });
+    expect(await runCli(["harden", optedOut, "--json"])).toBe(0);
+    expect(
+      readFileSync(join(optedOut, ".bla-hardened", "dist", "app.mjs"), "utf8"),
+    ).not.toContain("sourceMappingURL");
+
+    const flagOff = createTempDir();
+    writeProject(flagOff, { intensity: "balanced" });
+    expect(await runCli(["harden", flagOff, "--no-honey-maps", "--json"])).toBe(0);
+    expect(
+      readFileSync(join(flagOff, ".bla-hardened", "dist", "app.mjs"), "utf8"),
+    ).not.toContain("sourceMappingURL");
+
+    const defaultOn = createTempDir();
+    writeProject(defaultOn, { intensity: "balanced" });
+    expect(await runCli(["harden", defaultOn, "--json"])).toBe(0);
+    expect(
+      readFileSync(join(defaultOn, ".bla-hardened", "dist", "app.mjs"), "utf8"),
+    ).toContain("sourceMappingURL");
   });
 });
