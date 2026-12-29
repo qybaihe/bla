@@ -265,7 +265,8 @@ describe("sidecar JS inject strip⇒fail (vertical slice)", () => {
     try {
       writeFileSync(join(dir, "sib.js"), "sidecar-ok\n", "utf8");
       const entryPath = "main.js";
-      const entrySrc = "module.exports = { d: __blaSidecarDigest };\n";
+      const entrySrc =
+        "module.exports = { d: __blaSidecarDigest };\nif (require.main === module) console.log(__blaSidecarDigest);\n";
       const intactDigest = computeSidecarBindingDigest(
         { pathLabel: entryPath, bytes: new TextEncoder().encode(entrySrc) },
         [{ pathLabel: "sib.js", bytes: new TextEncoder().encode("sidecar-ok\n") }],
@@ -283,13 +284,15 @@ describe("sidecar JS inject strip⇒fail (vertical slice)", () => {
       const req = createRequire(join(dir, "pkg.json"));
       const intactAbs = bustRequireCache(req, join(dir, entryPath));
       const intact = (req(intactAbs) as { d: number }).d;
+      expect(intact).toBe(intactDigest.u32);
 
       // Strip the sidecar in a fresh process: the observable top-level binding
       // must change (soft fold), not stay equal as it does with a dead IIFE.
       rmSync(join(dir, "sib.js"));
       const fresh = runFresh(intactAbs);
       expect(fresh.status, fresh.out).toBe(0);
-      expect(fresh.out).not.toContain(String(intactDigest.u32));
+      expect(fresh.out.trim()).not.toBe("");
+      expect(Number(fresh.out.trim())).not.toBe(intactDigest.u32);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
