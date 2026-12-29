@@ -225,7 +225,7 @@ describe("sidecar JS inject strip⇒fail (vertical slice)", () => {
         softFold: true,
         bindingName: "__blaSidecarDigest",
       });
-      const preambleAssign = `var __blaSidecarDigest = ${inject.preamble}\n`;
+      const preambleAssign = `${inject.preamble}\n`;
       writeFileSync(
         join(dir, entryPath),
         `${preambleAssign}module.exports = { d: __blaSidecarDigest };\n`,
@@ -236,6 +236,63 @@ describe("sidecar JS inject strip⇒fail (vertical slice)", () => {
       const out = req(entryAbs) as { d: number };
       expect(typeof out.d).toBe("number");
       expect(out.d).not.toBe(digest.u32);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("softFold preamble declares the binding at top level so the seed can fold it", () => {
+    // A bare `(function(){ ... return digest; })();` discards its return value:
+    // no top-level binding exists for the opaque seed to read, so strip/alter
+    // would be a silent no-op. The soft-fold preamble must assign the binding
+    // itself (the test above had to wrap it manually to observe anything).
+    const digest = computeSidecarBindingDigest(
+      { pathLabel: "main.js", bytes: new TextEncoder().encode("x") },
+      [{ pathLabel: "sib.js", bytes: new TextEncoder().encode("y") }],
+      "soft-v2",
+    );
+    const inject = generateSidecarJsPreamble({
+      entryPath: "main.js",
+      sidecarPaths: ["sib.js"],
+      seedTag: "soft-v2",
+      expectedHex: digest.hex,
+      softFold: true,
+      bindingName: "__blaSidecarDigest",
+    });
+    expect(inject.preamble.startsWith("var __blaSidecarDigest = (function(){")).toBe(true);
+
+    const dir = mkdtempSync(join(tmpdir(), "bla-sidecar-soft-bind-"));
+    try {
+      writeFileSync(join(dir, "sib.js"), "sidecar-ok\n", "utf8");
+      const entryPath = "main.js";
+      const entrySrc =
+        "module.exports = { d: __blaSidecarDigest };\nif (require.main === module) console.log(__blaSidecarDigest);\n";
+      const intactDigest = computeSidecarBindingDigest(
+        { pathLabel: entryPath, bytes: new TextEncoder().encode(entrySrc) },
+        [{ pathLabel: "sib.js", bytes: new TextEncoder().encode("sidecar-ok\n") }],
+        "soft-v2-b",
+      );
+      const intactInject = generateSidecarJsPreamble({
+        entryPath,
+        sidecarPaths: ["sib.js"],
+        seedTag: "soft-v2-b",
+        expectedHex: intactDigest.hex,
+        softFold: true,
+        bindingName: "__blaSidecarDigest",
+      });
+      writeFileSync(join(dir, entryPath), `${intactInject.preamble}\n${entrySrc}`, "utf8");
+      const req = createRequire(join(dir, "pkg.json"));
+      const intactAbs = bustRequireCache(req, join(dir, entryPath));
+      const intact = (req(intactAbs) as { d: number }).d;
+      expect(intact).toBe(intactDigest.u32);
+
+      // Strip the sidecar in a fresh process: the observable top-level binding
+      // must change (soft fold), not stay equal as it does with a dead IIFE.
+      rmSync(join(dir, "sib.js"));
+      const fresh = runFresh(intactAbs);
+      expect(fresh.status, fresh.out).toBe(0);
+      expect(fresh.out.trim()).not.toBe("");
+      expect(Number(fresh.out.trim())).not.toBe(intactDigest.u32);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

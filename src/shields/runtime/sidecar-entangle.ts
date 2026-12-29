@@ -629,7 +629,13 @@ export function generateSidecarJsPreamble(
     );
     lines.push(`import { createRequire as ${reqHelperAlias} } from "node:module";`);
   }
-  lines.push(`(function(){`);
+  // Soft-fold must expose the measured digest as a real top-level binding:
+  // a bare `(function(){ ... return digest; })();` discards its return value,
+  // so strip/alter would flip a local that nothing ever reads. Assigning the
+  // IIFE result to `var <bindingName>` lets the opaque seed fold it.
+  lines.push(
+    softFold ? `var ${bindingName} = (function(){` : `(function(){`,
+  );
   lines.push(`  var __expected = ${JSON.stringify(expectedHex)};`);
   lines.push(`  var ${bindingName} = 0;`);
   lines.push(`  try {`);

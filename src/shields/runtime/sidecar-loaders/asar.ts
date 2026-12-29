@@ -505,7 +505,9 @@ export function generateSidecarAsarMainJsPreamble(
 
   const lines: string[] = [];
   if (isEsm) lines.push(`import { createRequire as ${reqAlias} } from "node:module";`);
-  lines.push(`(function(){`);
+  lines.push(
+    softFold ? `var ${bindingName} = (function(){` : `(function(){`,
+  );
   lines.push(`  var __expected = ${JSON.stringify(expectedHex)};`);
   lines.push(`  var ${bindingName} = 0;`);
   lines.push(`  try {`);

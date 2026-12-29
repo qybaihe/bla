@@ -21,6 +21,7 @@ import {
   entangleAsarMainJsWithSidecars,
   generateSidecarAsarArchiveNote,
   generateSidecarAsarMainJsPreamble,
+  hasAsarSidecarRuntimePreamble,
   selectAsarMainJsMember,
   SIDECAR_ENTANGLE_SCHEMA,
   verifyAsarSidecarArchiveNote,
@@ -278,6 +279,63 @@ describe("sidecar ASAR archive-note strip⇒fail", () => {
           { filename: join(dir, "main.js") },
         ),
       ).toThrow(/integrity binding mismatch/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("generateSidecarAsarMainJsPreamble softFold declares the binding at top level and flips on strip", () => {
+    const bridgePath = "enclave/hardware-tee-bridge.js";
+    const bridgeBytes = Buffer.from("bridge-body\n");
+    const entryLabel = "app.asar";
+    const digest = computeSidecarBindingDigest(
+      { pathLabel: entryLabel, bytes: Buffer.from("ignored") },
+      [{ pathLabel: bridgePath, bytes: bridgeBytes }],
+      "asar-main-js-soft-v1",
+      "sidecars",
+    );
+    const inject = generateSidecarAsarMainJsPreamble({
+      entryPath: entryLabel,
+      mainRelativePath: "main.js",
+      sidecarPaths: [bridgePath],
+      seedTag: "asar-main-js-soft-v1",
+      expectedHex: digest.hex,
+      softFold: true,
+    });
+    expect(
+      inject.preamble.startsWith(`var ${ASAR_SIDECAR_MAIN_JS_MARKER} = (function(){`),
+    ).toBe(true);
+    expect(hasAsarSidecarRuntimePreamble(inject.preamble)).toBe(true);
+
+    const dir = mkdtempSync(join(tmpdir(), "bla-asar-main-js-soft-"));
+    try {
+      mkdirSync(join(dir, "enclave"), { recursive: true });
+      writeFileSync(join(dir, bridgePath), bridgeBytes);
+      const src = `${inject.preamble}\nexports.d = ${ASAR_SIDECAR_MAIN_JS_MARKER};\n`;
+      writeFileSync(join(dir, "main.js"), src);
+      const nodeRequire = createRequire(join(dir, "main.js"));
+      const runSandbox = () => {
+        const sandbox: Record<string, unknown> = {
+          require: nodeRequire,
+          exports: {},
+          module: { exports: {} },
+          console,
+          Buffer,
+          process,
+          __dirname: dir,
+          __filename: join(dir, "main.js"),
+        };
+        runInNewContext(src, sandbox, { filename: join(dir, "main.js") });
+        return (sandbox.exports as { d: number }).d;
+      };
+
+      expect(runSandbox()).toBe(digest.u32);
+
+      // Strip bridge ⇒ soft fold flips the observable top-level binding without throwing.
+      rmSync(join(dir, bridgePath));
+      const stripped = runSandbox();
+      expect(typeof stripped).toBe("number");
+      expect(stripped).not.toBe(digest.u32);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
