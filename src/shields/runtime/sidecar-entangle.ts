@@ -46,10 +46,12 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
   readBoundedRegularFile,
+  walkContainedPathSegments,
   type BoundedRegularFileRead,
+  type ContainedSegmentWalk,
 } from "../../core/bounded-read.js";
 import { isBuiltin } from "node:module";
 import {
@@ -447,7 +449,54 @@ export function collectSidecarVerifyParts(options: {
       });
       continue;
     }
-    const abs = isAbsolute(label) ? label : join(options.baseDir, label);
+    // A note is attacker-controlled artifact content: a `../` or absolute
+    // label must not make the verifier read files outside `baseDir`. Mirror
+    // the protect-time containment rule (`resolveContainedSidecarPath`) and
+    // the JS/Python bound-sibling rule ("bound sibling path escapes").
+    const root = resolve(options.baseDir);
+    const abs = resolve(root, label);
+    const rel = relative(root, abs);
+    const escaped =
+      isAbsolute(label) ||
+      rel === "" ||
+      rel === ".." ||
+      rel.startsWith(`..${sep}`) ||
+      isAbsolute(rel);
+    if (escaped) {
+      if (options.missingPolicy === "fail") {
+        return {
+          ok: false,
+          reason: `sidecar ${label} escapes the verification baseDir; refusing to read it`,
+        };
+      }
+      parts.push({
+        pathLabel: label,
+        bytes: new TextEncoder().encode(`missing:${label}`),
+      });
+      continue;
+    }
+    // An intermediate symlinked directory (`sub/secret.txt` where `sub` points
+    // outside `baseDir`) passes the lexical check above, and `O_NOFOLLOW` in
+    // `readBoundedRegularFile` only guards the final component.
+    let walk: ContainedSegmentWalk;
+    try {
+      walk = walkContainedPathSegments(root, rel);
+    } catch {
+      walk = { kind: "missing" };
+    }
+    if (walk.kind === "symlink" && walk.segmentPath !== abs) {
+      if (options.missingPolicy === "fail") {
+        return {
+          ok: false,
+          reason: `sidecar ${label} traverses a symlink; refusing to read it`,
+        };
+      }
+      parts.push({
+        pathLabel: label,
+        bytes: new TextEncoder().encode(`missing:${label}`),
+      });
+      continue;
+    }
     // `statSync` + `readFileSync` followed a swapped symlink and enforced the
     // ceiling on the pre-swap size. The shared reader pins the descriptor,
     // refuses a link/FIFO/device, and enforces the size from `fstat`.
