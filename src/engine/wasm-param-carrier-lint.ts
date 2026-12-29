@@ -11,7 +11,17 @@
  */
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  statSync,
+  type Stats,
+} from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -230,20 +240,32 @@ function emptyReport(
 
 export function lintWasmParamCarrierFile(filePath: string): WasmParamCarrierReport {
   const abs = resolve(filePath);
-  if (!existsSync(abs)) {
+  const st = statSync(abs, { throwIfNoEntry: false });
+  if (st === undefined) {
     throw new Error(`wasm-param-carrier target not found: ${abs}`);
   }
-  return lintWasmParamCarrierBufferBounded(abs);
+  if (!st.isFile()) {
+    throw new Error(`wasm-param-carrier target is not a regular file: ${abs}`);
+  }
+  return lintWasmParamCarrierBufferBounded(abs, st);
 }
 
 /**
  * Scan at most the first {@link MAX_SCAN_BYTES} through one descriptor. A large
  * `.wasm` must not turn the default `bla lint` into an out-of-memory read.
+ * `O_NONBLOCK` keeps a swap to a FIFO from blocking before `fstat`, and the
+ * descriptor must still be the regular file `statSync` checked.
  */
-function lintWasmParamCarrierBufferBounded(abs: string): WasmParamCarrierReport {
-  const fd = openSync(abs, "r");
+function lintWasmParamCarrierBufferBounded(abs: string, expected: Stats): WasmParamCarrierReport {
+  const fd = openSync(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      throw new Error(`wasm-param-carrier target is not a regular file: ${abs}`);
+    }
+    if (stats.dev !== expected.dev || stats.ino !== expected.ino) {
+      throw new Error(`wasm-param-carrier target changed while it was being read: ${abs}`);
+    }
     const length = Math.min(stats.size, MAX_SCAN_BYTES);
     const buf = Buffer.allocUnsafe(length);
     let offset = 0;
