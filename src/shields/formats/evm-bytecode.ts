@@ -201,22 +201,33 @@ function stripTerminalMetadata(bytes: Buffer): Buffer {
 
 const EIP_170_MAX_CODE_BYTES = 24_576;
 
-/** Opcodes that halt execution so a fallthrough cannot reach appended bytes. */
-function endsWithTerminatingOpcode(bytes: Buffer): boolean {
+/**
+ * Number of `0x00` bytes needed after `bytes` so a fallthrough halts with STOP
+ * exactly like reaching the original end of code: `0` when the last executed
+ * opcode already halts, otherwise 1 STOP plus any immediate bytes a truncated
+ * trailing PUSH1..PUSH32 would otherwise swallow (the EVM zero-pads missing
+ * PUSH immediates, so those zero bytes preserve the pushed value).
+ */
+function stopGuardBytesNeeded(bytes: Buffer): number {
   // Walk forward skipping PUSH1..PUSH32 immediates to find the last executed
   // opcode. Conservative: an unknown/malformed tail counts as non-terminating
   // so the STOP guard is added rather than risk a metadata fallthrough.
   let last: number | undefined;
+  let missingImmediate = 0;
   for (let i = 0; i < bytes.length; i += 1) {
     const op = bytes[i]!;
     last = op;
+    missingImmediate = 0;
     if (op >= 0x60 && op <= 0x7f) {
-      i += op - 0x60 + 1;
+      const width = op - 0x60 + 1;
+      missingImmediate = Math.max(0, i + 1 + width - bytes.length);
+      i += width;
     }
   }
-  if (last === undefined) return true;
-  // STOP, RETURN, REVERT, INVALID, SELFDESTRUCT (+ RETURN-like 0xf3..0xff).
-  return last === 0x00 || last === 0xf3 || last === 0xfd || last === 0xfe || last === 0xff;
+  if (last === undefined) return 0;
+  // STOP, RETURN, REVERT, INVALID, SELFDESTRUCT.
+  if (last === 0x00 || last === 0xf3 || last === 0xfd || last === 0xfe || last === 0xff) return 0;
+  return 1 + missingImmediate;
 }
 
 /**
@@ -265,7 +276,11 @@ export function protectEvmBytecodeBuffer(
   }
 
   const metadata = buildSolidityMetadataTrailer(metaEntries);
-  if (options.enforceEip170Cap && base.length + metadata.length > EIP_170_MAX_CODE_BYTES) {
+  // balanced/stealth carry no filler padding, so a non-terminating runtime
+  // needs a STOP guard before the trailer; count it against the EIP-170 cap.
+  const leanStopGuardBytes =
+    intensity === "bankrupt" || intensity === "maximum" ? 0 : stopGuardBytesNeeded(base);
+  if (options.enforceEip170Cap && base.length + leanStopGuardBytes + metadata.length > EIP_170_MAX_CODE_BYTES) {
     throw new Error("EIP-170 deployment limit (24,576 bytes) leaves insufficient room for protection metadata");
   }
 
@@ -289,13 +304,10 @@ export function protectEvmBytecodeBuffer(
   }
   // balanced stays lean: metadata only, no JUMPDEST padding. A runtime that
   // does not end in a terminating opcode would fall through into the metadata
-  // (0xaf = LOG1) and halt exceptionally instead of stopping cleanly, so add
-  // one STOP byte between the base and the trailer when needed. It is not
-  // counted in `paddingBytes` (that stays the bankruptcy/maximum filler).
-  let stopGuard = Buffer.alloc(0);
-  if (padding.length === 0 && !endsWithTerminatingOpcode(base)) {
-    stopGuard = Buffer.from([0x00]);
-  }
+  // (0xae = undefined opcode) and halt exceptionally instead of stopping
+  // cleanly, so add the STOP guard bytes between the base and the trailer. They
+  // are not counted in `paddingBytes` (that stays the bankruptcy/maximum filler).
+  const stopGuard = Buffer.alloc(padding.length === 0 ? leanStopGuardBytes : 0, 0x00);
 
   const buffer = Buffer.concat([base, padding, stopGuard, metadata]);
   return {
