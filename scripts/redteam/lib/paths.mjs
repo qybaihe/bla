@@ -1,6 +1,11 @@
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** ESM import specifier for an absolute file path (Windows bare paths throw). */
+export function importSpecifierFor(absPath) {
+  return pathToFileURL(absPath).href;
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const BLA_ROOT = resolve(__dirname, "../../..");
