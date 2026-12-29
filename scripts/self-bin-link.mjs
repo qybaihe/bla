@@ -1,7 +1,11 @@
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -39,11 +43,55 @@ export function linkSelfBins({
     try {
       if (platform === "win32") {
         const cmdPath = `${link}.cmd`;
-        if (existsSync(cmdPath) && readFileSync(cmdPath, "utf8") !== cmdShim) {
-          warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
+        let cmdState;
+        try {
+          cmdState = lstatSync(cmdPath);
+        } catch (err) {
+          if (err?.code !== "ENOENT") throw err;
+          cmdState = undefined;
+        }
+        if (cmdState !== undefined) {
+          if (cmdState.isSymbolicLink()) {
+            warn(`link-self-bin: left ${cmdPath} alone (symlinked path, not this build's shim)`);
+            continue;
+          }
+          if (!cmdState.isFile()) {
+            warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
+            continue;
+          }
+          let fd;
+          try {
+            fd = openSync(cmdPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+          } catch {
+            warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
+            continue;
+          }
+          try {
+            const stats = fstatSync(fd);
+            if (
+              !stats.isFile() ||
+              stats.dev !== cmdState.dev ||
+              stats.ino !== cmdState.ino ||
+              readFileSync(fd, "utf8") !== cmdShim
+            ) {
+              warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
+              continue;
+            }
+          } finally {
+            closeSync(fd);
+          }
+          linked += 1;
           continue;
         }
-        writeFileSync(cmdPath, cmdShim, "utf8");
+        try {
+          writeFileSync(cmdPath, cmdShim, { encoding: "utf8", flag: "wx" });
+        } catch (err) {
+          if (err?.code === "EEXIST") {
+            warn(`link-self-bin: left ${cmdPath} alone (not this build's shim)`);
+            continue;
+          }
+          throw err;
+        }
         linked += 1;
         continue;
       }
