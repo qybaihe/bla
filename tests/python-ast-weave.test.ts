@@ -10,6 +10,7 @@ import {
   weavePythonDecoyCalls,
 } from "../src/shields/formats/python-ast-weave.js";
 import { SeededPrng } from "../src/core/prng.js";
+import { inspectWeaveHints, verifyWeaveTarget } from "../src/shields/weave/weave-decoy.js";
 import { PY3, python3 } from "./helpers/python-interpreter.js";
 
 const temps: string[] = [];
@@ -208,4 +209,50 @@ describe("python structural decoy weave", () => {
     },
     60_000,
   );
+
+  it("post-protect weave stays recognized by inspectWeaveHints and verifyWeaveTarget", () => {
+    // Ordinary customer code whose literal compare and raw boolean gate are
+    // exempt from crown-jewel defects only when `python-customer-def-weave` is
+    // detected; losing the hint flips bla_verify_weave from pass to fail.
+    const customer = [
+      "def is_licensed(mode):",
+      '    if mode == "production":',
+      "        return True",
+      "    return False",
+      "",
+      "def compute_price(items):",
+      "    return sum(items) * 2",
+      "",
+    ].join("\n");
+    const out = protectPythonSource(customer, {
+      intensity: "balanced",
+      seed: "py-weave-hints-1",
+      weaveDecoys: true,
+    });
+    expect(out.customerDefsWoven).toBeGreaterThanOrEqual(2);
+    expect(inspectWeaveHints(out.code, "python-source").hints).toContain(
+      "python-customer-def-weave",
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), "bla-py-weave-hints-"));
+    temps.push(dir);
+    const file = join(dir, "hardened.py");
+    writeFileSync(file, out.code, "utf8");
+    const report = verifyWeaveTarget(file);
+    const failed = report.files[0]?.checks.filter((c) => !c.passed) ?? [];
+    expect(failed.map((c) => `${c.id}: ${c.evidence}`)).toEqual([]);
+    expect(report.files[0]?.passed).toBe(true);
+
+    // Artifacts woven by earlier releases used hash(<decoy>.__name__).
+    const legacy = [
+      "SLOT = {'epoch': 0}",
+      "def calculate(x):",
+      '    SLOT["epoch"] = (SLOT.get("epoch", 0) ^ _b.hash(alpha.__name__)) & 0xFFFFFFFF',
+      "    return x",
+      "",
+    ].join("\n");
+    expect(inspectWeaveHints(legacy, "python-source").hints).toContain(
+      "python-customer-def-weave",
+    );
+  });
 });

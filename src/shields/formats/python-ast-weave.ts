@@ -1077,9 +1077,8 @@ export function weavePythonDecoyCalls(input: PythonAstWeaveInput): PythonAstWeav
     // Always-executed shared-state touch — cheap, no deep recursion (JS §3 stepper analog).
     // Use a deterministic character sum instead of `hash(name)`: Python randomizes
     // str hashing per process (PYTHONHASHSEED), so the shared-slot epoch differed
-    // across runs. `map(ord, name)` avoids introducing a comprehension loop
-    // variable into the customer's function (which would shadow a same-named
-    // local). Matches the tarpit's deterministic peer-name touch.
+    // across runs. `map(ord, name)` binds no loop variable at all and matches the
+    // tarpit's deterministic peer-name touch.
     blockLines.push(
       `${site.bodyIndent}${sharedSlotName}["epoch"] = (${sharedSlotName}.get("epoch", 0) ^ ${builtinsAlias}.sum(${builtinsAlias}.map(${builtinsAlias}.ord, ${dTouch}.__name__))) & 0xFFFFFFFF`,
     );
