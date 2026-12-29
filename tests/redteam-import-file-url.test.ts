@@ -28,7 +28,6 @@ describe("red-team harness imports are file-URL safe on Windows", () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(join(process.cwd(), "scripts/redteam/lib/probes.mjs"), "utf8");
     expect(src).not.toMatch(/await import\(\s*resolveReaDist\(/);
-    expect(src).not.toMatch(/await import\(\s*\n?\s*resolveReaDist\(/);
   });
 
   it("pathToFileURL produces a specifier Node can import on this platform", async () => {
