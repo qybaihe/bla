@@ -10,6 +10,7 @@ import {
   weavePythonDecoyCalls,
 } from "../src/shields/formats/python-ast-weave.js";
 import { SeededPrng } from "../src/core/prng.js";
+import { inspectWeaveHints, verifyWeaveTarget } from "../src/shields/weave/weave-decoy.js";
 import { PY3, python3 } from "./helpers/python-interpreter.js";
 
 const temps: string[] = [];
@@ -88,7 +89,7 @@ describe("python structural decoy weave", () => {
     const body = extractDefBody(out.code, "calculate");
     expect(body).toBeTruthy();
     expect(body!).toMatch(/\["epoch"\]/);
-    expect(body!).toMatch(/hash\(\w+\.__name__\)/);
+    expect(body!).toMatch(/sum\(\w+\.map\(\w+\.ord, \w+\.__name__\)\)/);
     // Opaque-false guarded call should reference a decoy name as a call.
     expect(body!).toMatch(/\w+\(\d+,\s*0\)/);
 
@@ -164,6 +165,94 @@ describe("python structural decoy weave", () => {
     });
     expect(woven.customerDefsWoven).toBe(1);
     const body = extractDefBody(woven.code, "calculate");
-    expect(body!).toMatch(/hash\((alpha|beta)\.__name__\)/);
+    expect(body!).toMatch(/sum\(.*map\(.*ord,.*__name__\)\)/);
+  });
+
+  it.skipIf(!PY3)(
+    "woven shared-slot epoch is stable across Python hash seeds",
+    () => {
+      const src = [
+        "SLOT = {'epoch': 0}",
+        "STATE = 1",
+        "def alpha(seed=0, depth=0):",
+        "    return seed",
+        "def beta(seed=0, depth=0):",
+        "    return seed",
+        "def calculate(x):",
+        "    return x",
+        "",
+      ].join("\n");
+      const woven = weavePythonDecoyCalls({
+        source: src,
+        skipDefNames: ["alpha", "beta"],
+        decoyFunctionNames: ["alpha", "beta"],
+        sharedSlotName: "SLOT",
+        stateVarName: "STATE",
+        prng: new SeededPrng("unit-weave-hashseed"),
+        intensity: "balanced",
+      });
+      expect(woven.customerDefsWoven).toBe(1);
+      const dir = mkdtempSync(join(tmpdir(), "bla-py-weave-hashseed-"));
+      temps.push(dir);
+      const file = join(dir, "woven.py");
+      writeFileSync(
+        file,
+        `${woven.code}\ncalculate(1)\nprint("EPOCH=" + str(SLOT["epoch"]))\n`,
+        "utf8",
+      );
+      const run = (hashSeed: string) =>
+        execFileSync(python3(), [file], {
+          encoding: "utf8",
+          env: { ...process.env, PYTHONHASHSEED: hashSeed },
+        });
+      expect(run("1")).toBe(run("2"));
+    },
+    60_000,
+  );
+
+  it("post-protect weave stays recognized by inspectWeaveHints and verifyWeaveTarget", () => {
+    // Ordinary customer code whose literal compare and raw boolean gate are
+    // exempt from crown-jewel defects only when `python-customer-def-weave` is
+    // detected; losing the hint flips bla_verify_weave from pass to fail.
+    const customer = [
+      "def is_licensed(mode):",
+      '    if mode == "production":',
+      "        return True",
+      "    return False",
+      "",
+      "def compute_price(items):",
+      "    return sum(items) * 2",
+      "",
+    ].join("\n");
+    const out = protectPythonSource(customer, {
+      intensity: "balanced",
+      seed: "py-weave-hints-1",
+      weaveDecoys: true,
+    });
+    expect(out.customerDefsWoven).toBeGreaterThanOrEqual(2);
+    expect(inspectWeaveHints(out.code, "python-source").hints).toContain(
+      "python-customer-def-weave",
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), "bla-py-weave-hints-"));
+    temps.push(dir);
+    const file = join(dir, "hardened.py");
+    writeFileSync(file, out.code, "utf8");
+    const report = verifyWeaveTarget(file);
+    const failed = report.files[0]?.checks.filter((c) => !c.passed) ?? [];
+    expect(failed.map((c) => `${c.id}: ${c.evidence}`)).toEqual([]);
+    expect(report.files[0]?.passed).toBe(true);
+
+    // Artifacts woven by earlier releases used hash(<decoy>.__name__).
+    const legacy = [
+      "SLOT = {'epoch': 0}",
+      "def calculate(x):",
+      '    SLOT["epoch"] = (SLOT.get("epoch", 0) ^ _b.hash(alpha.__name__)) & 0xFFFFFFFF',
+      "    return x",
+      "",
+    ].join("\n");
+    expect(inspectWeaveHints(legacy, "python-source").hints).toContain(
+      "python-customer-def-weave",
+    );
   });
 });

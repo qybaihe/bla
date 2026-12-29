@@ -2264,7 +2264,12 @@ export function inspectWeaveHints(source: string, format: ArtifactFormat): {
     if (looksLikeAttestationBanner(source)) {
       hints.push("python-tarpit-banner-phrase");
     }
-    if (/hash\(\w+\.__name__\)/.test(source) && /\["epoch"\]/.test(source)) {
+    // Accept both the legacy `hash(<decoy>.__name__)` epoch touch (emitted up
+    // to v3.15.0) and the PYTHONHASHSEED-stable `sum(<b>.map(<b>.ord, ...))`.
+    if (
+      /(?:hash\(\w+\.__name__\)|sum\(\w+\.map\(\w+\.ord,\s*\w+\.__name__\)\))/.test(source) &&
+      /\["epoch"\]/.test(source)
+    ) {
       hints.push("python-customer-def-weave");
     }
     return {

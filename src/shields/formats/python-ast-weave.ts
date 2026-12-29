@@ -1075,8 +1075,12 @@ export function weavePythonDecoyCalls(input: PythonAstWeaveInput): PythonAstWeav
     const dTouch = prng.pick(pool);
     const blockLines: string[] = [];
     // Always-executed shared-state touch — cheap, no deep recursion (JS §3 stepper analog).
+    // Use a deterministic character sum instead of `hash(name)`: Python randomizes
+    // str hashing per process (PYTHONHASHSEED), so the shared-slot epoch differed
+    // across runs. `map(ord, name)` binds no loop variable at all and matches the
+    // tarpit's deterministic peer-name touch.
     blockLines.push(
-      `${site.bodyIndent}${sharedSlotName}["epoch"] = (${sharedSlotName}.get("epoch", 0) ^ ${builtinsAlias}.hash(${dTouch}.__name__)) & 0xFFFFFFFF`,
+      `${site.bodyIndent}${sharedSlotName}["epoch"] = (${sharedSlotName}.get("epoch", 0) ^ ${builtinsAlias}.sum(${builtinsAlias}.map(${builtinsAlias}.ord, ${dTouch}.__name__))) & 0xFFFFFFFF`,
     );
     crossReferenceEdgesAdded += 1;
 
