@@ -84,7 +84,11 @@ export function generateBpeTokenAmplifier(
   const identifiers: string[] = [];
 
   for (let i = 0; i < symbolCount; i++) {
-    const parts: string[] = [`collationSlot_${tag}`];
+    // Build the key from high-split subwords only: the old fixed
+    // `collationSlot_<tag>` stem is a greppable de-blinding tell that the
+    // binding-scoped scrub in ast-shield cannot reach (object keys are not
+    // scope bindings).
+    const parts: string[] = [`c${tag}${i}`];
     for (let s = 0; s < 8; s++) {
       const sub =
         HIGH_SPLIT_SUBWORDS[(i * 7 + s * 3 + prng.nextInt(0, 15)) % HIGH_SPLIT_SUBWORDS.length]!;
