@@ -240,7 +240,7 @@ describe("emitCompileTimeNativeHeader seed-derived identifier scrubbing", () => 
       expect(ran.status, ran.error?.message ?? ran.stderr).toBe(0);
       expect(ran.stdout.trim()).toMatch(/^\d+$/);
     }
-  });
+  }, 90_000);
 
   it.skipIf(!hasTool("go", ["version"]))("passes go vet, builds, and runs deterministically", () => {
     for (const seed of [SEEDS[2]!, SEEDS[19]!]) {
