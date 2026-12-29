@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { assertSafeOutDir } from "../core/output-path.js";
 import { writeFileAtomicSync } from "./protector.js";
 
@@ -498,8 +499,13 @@ export function lintBindScopeFile(
   entryPath?: string,
 ): BindScopeLintReport {
   const abs = resolve(contractPath);
-  const contractStats = statSync(abs, { throwIfNoEntry: false });
-  if (contractStats !== undefined && contractStats.size > MAX_BIND_SCOPE_BYTES) {
+  let contractRead: ReturnType<typeof readBoundedRegularFile>;
+  try {
+    contractRead = readBoundedRegularFile(abs, MAX_BIND_SCOPE_BYTES);
+  } catch {
+    contractRead = { kind: "missing" };
+  }
+  if (contractRead.kind === "too-large") {
     return {
       schema: BIND_SCOPE_SCHEMA,
       path: abs,
@@ -511,9 +517,24 @@ export function lintBindScopeFile(
       honestyNote: HONESTY,
     };
   }
+  if (contractRead.kind !== "ok") {
+    return {
+      schema: BIND_SCOPE_SCHEMA,
+      path: abs,
+      ok: false,
+      shouldRefuseBankrupt: true,
+      reasons: ["parse-error"],
+      runtimeCheckPresent: false,
+      oneLineAdvice:
+        contractRead.kind === "not-regular"
+          ? "ERROR: bind-scope.json is not a regular file; refusing to read a link, FIFO, device, or directory."
+          : "ERROR: bind-scope.json is not valid JSON.",
+      honestyNote: HONESTY,
+    };
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(abs, "utf8"));
+    raw = JSON.parse(contractRead.bytes.toString("utf8"));
   } catch {
     return {
       schema: BIND_SCOPE_SCHEMA,
@@ -529,16 +550,22 @@ export function lintBindScopeFile(
   const validated = validateBindScopeContract(raw);
   let runtimeCheckPresent = false;
   const reasons = [...validated.reasons];
-  if (entryPath && existsSync(entryPath)) {
-    const entryStats = statSync(entryPath, { throwIfNoEntry: false });
-    if (entryStats !== undefined && entryStats.size > MAX_BIND_SCOPE_ENTRY_BYTES) {
+  if (entryPath) {
+    let entryRead: ReturnType<typeof readBoundedRegularFile>;
+    try {
+      entryRead = readBoundedRegularFile(entryPath, MAX_BIND_SCOPE_ENTRY_BYTES);
+    } catch {
+      entryRead = { kind: "missing" };
+    }
+    if (entryRead.kind === "too-large") {
       reasons.push("oversized-entry");
-    } else {
-      const src = readFileSync(entryPath, "utf8");
-      runtimeCheckPresent = entryRunsBindScopeCheck(src);
+    } else if (entryRead.kind === "ok") {
+      runtimeCheckPresent = entryRunsBindScopeCheck(entryRead.bytes.toString("utf8"));
       if (!runtimeCheckPresent) {
         reasons.push("missing-runtime-check");
       }
+    } else if (validated.ok) {
+      reasons.push("missing-runtime-check");
     }
   } else if (validated.ok) {
     // Contract alone without an entry to check → still require caller to supply entry.
@@ -599,6 +626,9 @@ function walkFiles(
       walkFiles(full, out, depth + 1, notes);
       continue;
     }
+    // Contracts travel with the project being linted: a symlink, FIFO, or
+    // other special entry must not enter the inventory or hang the lint.
+    if (!e.isFile()) continue;
     if (e.name === BIND_SCOPE_FILE_NAME || e.name.endsWith(".bind-scope.json")) {
       out.push(full);
     }
