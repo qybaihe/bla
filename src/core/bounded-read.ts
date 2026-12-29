@@ -1,10 +1,54 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  type Stats,
+} from "node:fs";
+import { join, sep } from "node:path";
 
 export type BoundedRegularFileRead =
   | { readonly kind: "missing" }
   | { readonly kind: "not-regular"; readonly detail: string }
   | { readonly kind: "too-large"; readonly bytes: number }
   | { readonly kind: "ok"; readonly bytes: Buffer };
+
+export type ContainedSegmentWalk =
+  | { readonly kind: "ok"; readonly stats: Stats }
+  | { readonly kind: "missing" }
+  | { readonly kind: "symlink"; readonly segmentPath: string };
+
+/**
+ * Walks every segment of a contained relative path `rel` below `root` with
+ * `lstat`, refusing any symlinked intermediate or final component. `root`
+ * itself is never `lstat`ed, so a symlinked ancestor above the trust root
+ * (such as macOS `/var` -> `/private/var`) is unaffected. A missing component
+ * (`ENOENT`) returns `{ kind: "missing" }`; other `lstat` errors propagate.
+ */
+export function walkContainedPathSegments(
+  root: string,
+  rel: string,
+): ContainedSegmentWalk {
+  let cur = root;
+  let stats: Stats | undefined;
+  for (const segment of rel.split(sep)) {
+    cur = join(cur, segment);
+    try {
+      stats = lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        return { kind: "missing" };
+      }
+      throw err;
+    }
+    if (stats.isSymbolicLink()) {
+      return { kind: "symlink", segmentPath: cur };
+    }
+  }
+  return stats ? { kind: "ok", stats } : { kind: "missing" };
+}
 
 /**
  * Reads a path that must be a regular file no larger than `ceiling`, through one

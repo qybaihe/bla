@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { walkContainedPathSegments } from "../core/bounded-read.js";
 import { leadingAgentEstimate } from "../core/token-estimator.js";
 import type {
   ArtifactFormat,
@@ -115,16 +116,12 @@ function readBoundedSibling(baseDir: string, relPath: string): Buffer {
   if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error(`bound sibling path escapes ${root}: ${relPath}`);
   }
-  let cur = root;
-  let st: ReturnType<typeof lstatSync> | undefined;
-  for (const segment of rel.split(sep)) {
-    cur = join(cur, segment);
-    st = lstatSync(cur);
-    if (st.isSymbolicLink()) {
-      throw new Error(`bound sibling path traverses a symlink: ${relPath}`);
-    }
+  const walk = walkContainedPathSegments(root, rel);
+  if (walk.kind === "symlink") {
+    throw new Error(`bound sibling path traverses a symlink: ${relPath}`);
   }
-  if (!st?.isFile()) {
+  const st = walk.kind === "ok" ? walk.stats : lstatSync(abs);
+  if (!st.isFile()) {
     throw new Error(`bound sibling is not a regular file: ${relPath}`);
   }
   if (st.size > MAX_SIDECAR_VERIFY_PART_BYTES) {
