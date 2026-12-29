@@ -1,14 +1,26 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { linkSelfBins } from "../scripts/self-bin-link.mjs";
+import { linkSelfBins, selfBinCmdShim } from "../scripts/self-bin-link.mjs";
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function canSymlink(): boolean {
+  const probe = mkdtempSync(join(tmpdir(), "bla-self-bin-symlink-probe-"));
+  try {
+    symlinkSync(join(probe, "missing"), join(probe, "link"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
 
 function fixture(): { root: string; binDir: string; cliPath: string } {
   const root = mkdtempSync(join(tmpdir(), "bla-self-bin-"));
@@ -59,17 +71,12 @@ describe("self-bin linking on Windows", () => {
     expect(readFileSync(join(binDir, "bla.cmd"), "utf8")).toContain("dist\\cli.js");
   });
 
-  it("leaves a symlinked .cmd alone instead of writing through the link", () => {
+  it("recognizes its own existing regular .cmd shim without rewriting it", () => {
     const { root, binDir, cliPath } = fixture();
     mkdirSync(binDir, { recursive: true });
-    const victim = join(root, "victim.txt");
-    writeFileSync(victim, "do not touch", "utf8");
     const cmdPath = join(binDir, "bla.cmd");
-    try {
-      symlinkSync(victim, cmdPath);
-    } catch {
-      return; // symlink creation not permitted on this host
-    }
+    writeFileSync(cmdPath, selfBinCmdShim(), "utf8");
+    const before = statSync(cmdPath);
     const warnings: string[] = [];
 
     const linked = linkSelfBins({
@@ -81,8 +88,62 @@ describe("self-bin linking on Windows", () => {
       warn: (message: string) => warnings.push(message),
     });
 
-    expect(linked).toBe(0);
-    expect(readFileSync(victim, "utf8")).toBe("do not touch");
-    expect(warnings.join("\n")).toMatch(/left .* alone|symlink/i);
+    expect(linked).toBe(1);
+    expect(warnings).toEqual([]);
+    expect(readFileSync(cmdPath, "utf8")).toBe(selfBinCmdShim());
+    expect(statSync(cmdPath).ino).toBe(before.ino);
   });
+
+  it.skipIf(!canSymlink())(
+    "leaves a dangling symlinked .cmd alone instead of creating its target",
+    () => {
+      const { root, binDir, cliPath } = fixture();
+      mkdirSync(binDir, { recursive: true });
+      const victim = join(root, "victim.txt");
+      const cmdPath = join(binDir, "bla.cmd");
+      symlinkSync(victim, cmdPath);
+      const warnings: string[] = [];
+
+      const linked = linkSelfBins({
+        root,
+        binDir,
+        cliPath,
+        platform: "win32",
+        binNames: ["bla"],
+        warn: (message: string) => warnings.push(message),
+      });
+
+      expect(linked).toBe(0);
+      expect(existsSync(victim)).toBe(false);
+      expect(warnings.join("\n")).toMatch(/left .* alone/);
+    },
+  );
+
+  it.skipIf(!canSymlink())(
+    "leaves a live symlinked .cmd alone even when its target already holds our shim",
+    () => {
+      const { root, binDir, cliPath } = fixture();
+      mkdirSync(binDir, { recursive: true });
+      const victim = join(root, "victim.txt");
+      writeFileSync(victim, selfBinCmdShim(), "utf8");
+      const before = statSync(victim);
+      const cmdPath = join(binDir, "bla.cmd");
+      symlinkSync(victim, cmdPath);
+      const warnings: string[] = [];
+
+      const linked = linkSelfBins({
+        root,
+        binDir,
+        cliPath,
+        platform: "win32",
+        binNames: ["bla"],
+        warn: (message: string) => warnings.push(message),
+      });
+
+      expect(linked).toBe(0);
+      expect(readFileSync(victim, "utf8")).toBe(selfBinCmdShim());
+      expect(statSync(victim).mtimeMs).toBe(before.mtimeMs);
+      expect(warnings.join("\n")).toMatch(/left .* alone/);
+    },
+  );
 });
