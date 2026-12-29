@@ -1549,7 +1549,8 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
         },
         entry_path: {
           type: "string",
-          description: "Optional entry JS/CJS to inject BLA_BIND_SCOPE_CHECK into",
+          description:
+            "Optional entry JS/CJS to inject BLA_BIND_SCOPE_CHECK into; must resolve inside directory (or out_dir when set), be a regular file, and fit the entry size ceiling",
         },
         out_dir: {
           type: "string",
