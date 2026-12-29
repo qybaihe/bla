@@ -37,4 +37,24 @@ describe("MCP prompt arguments and interpolation", () => {
       expect(t).toContain("confirm_overwrite");
     }
   });
+
+  it("bounds the length of prompt arguments like tool arguments", async () => {
+    const res = await getPrompt({
+      name: "bla-harden-project",
+      arguments: { directory: "A".repeat(100_000) },
+    });
+    expect((res as any).error?.code).toBe(-32602);
+    expect(text(res)).toBe("");
+  });
+
+  it("bounds the resources/read URI length", async () => {
+    const res = await handleMcpRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "resources/read",
+      params: { uri: `bla://skill/${"a".repeat(100_000)}` },
+    });
+    expect((res as any).error?.code).toBe(-32602);
+    expect((res as any).error?.message).toMatch(/exceeds|limit/i);
+  });
 });
