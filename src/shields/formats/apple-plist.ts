@@ -392,8 +392,19 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
   }
   if (!sawPlist || stack.length !== 0) throw new Error("Invalid XML Apple property list: expected a complete <plist> document");
 
+  if (!rootDict) {
+    // Skipped: the root is not a <dict>. Return the input byte-for-byte —
+    // DOCTYPE rewriting and internal-subset expansion above must not leak into
+    // a plist the report says was not protected (the binary path does the same).
+    return {
+      xmlPlist: rawXml,
+      triggersInternalSubsetBudgetAbort: false,
+      ...EMPTY_STATS,
+      protectionSkipped: "XML plist root element is not a <dict>",
+    };
+  }
   let stats = EMPTY_STATS;
-  if (rootDict) {
+  {
     const additions = buildPlistEntries(options);
     stats = additions.stats;
     const entries = additions.entries.map(([key, value]) => {
@@ -414,7 +425,6 @@ export function protectAppleXmlPlist(rawXml: string, options: PlistOptions = {})
     xmlPlist: xml,
     triggersInternalSubsetBudgetAbort: false,
     ...stats,
-    ...(rootDict ? {} : { protectionSkipped: "XML plist root element is not a <dict>" }),
   };
 }
 
@@ -681,7 +691,9 @@ export function protectApplePlistBuffer(rawBuffer: Buffer, options: PlistOptions
   }
   const xml = (utf16BE ? Buffer.from(rawBuffer).swap16() : rawBuffer).toString(encoding);
   const { xmlPlist, triggersInternalSubsetBudgetAbort, ...stats } = protectAppleXmlPlist(xml, options);
-  if (stats.protectionSkipped !== undefined && xmlPlist === xml) {
+  if (stats.protectionSkipped !== undefined) {
+    // Skipped: hand back the caller's bytes untouched (encoding, BOM, DOCTYPE
+    // and whitespace included), matching the binary skip path.
     return { buffer: rawBuffer, triggersBudgetAbort: false, ...stats };
   }
   const encoded = Buffer.from(encoding === "utf16le" ? `\uFEFF${xmlPlist}` : xmlPlist, encoding);
