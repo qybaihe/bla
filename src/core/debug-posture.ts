@@ -1,6 +1,6 @@
 import { lstatSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import { readBoundedRegularFile } from "./bounded-read.js";
+import { readBoundedRegularFile, type BoundedRegularFileRead } from "./bounded-read.js";
 
 export type DebugPostureStatus = "exposed" | "not-observed" | "unknown";
 
@@ -65,7 +65,21 @@ function readDebugConfig(path: string): DebugConfigRead {
       detail: "path is a symlink; symlinked configuration is not followed",
     };
   }
-  const read = readBoundedRegularFile(path, MAX_DEBUG_CONFIG_BYTES);
+  // `readBoundedRegularFile` maps a failed `lstat` to `missing` but lets an
+  // `openSync` failure (EACCES, EPERM, a Windows sharing violation) throw.
+  let read: BoundedRegularFileRead;
+  try {
+    read = readBoundedRegularFile(path, MAX_DEBUG_CONFIG_BYTES);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return {
+      kind: "skipped",
+      detail:
+        typeof code === "string"
+          ? `path could not be read (${code})`
+          : "path could not be read",
+    };
+  }
   if (read.kind === "missing") return { kind: "missing" };
   if (read.kind === "too-large") {
     return {

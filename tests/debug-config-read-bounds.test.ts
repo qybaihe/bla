@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -50,4 +50,23 @@ it.skipIf(!canCreateSymlinks)("refuses a symlinked configuration input without r
   expect(node.observedConfig).toContain("Skipped configuration input(s)");
   expect(node.observedConfig).toContain("symlink");
   expect(node.observedConfig).not.toContain("--inspect");
+});
+
+it.skipIf(process.platform==="win32"||process.getuid?.()===0)("names an unreadable regular configuration input instead of throwing",()=>{
+  const root=mkdtempSync(join(tmpdir(),"bla-debug-unreadable-"));roots.push(root);
+  const pkg=join(root,"package.json");
+  writeFileSync(pkg,JSON.stringify({scripts:{start:"node --inspect app.js"}}));
+  chmodSync(pkg,0o000);
+  try{
+    const report=inspectProductionDebugPosture({targetDir:root});
+    expect(report.checks[0]!.status).toBe("unknown");
+    expect(report.checks[0]!.observedConfig).toContain("Skipped configuration input(s)");
+    expect(report.checks[0]!.observedConfig).toContain("package.json");
+    expect(report.checks[0]!.observedConfig).toContain("EACCES");
+    expect(report.checks[0]!.observedConfig).not.toContain("--inspect");
+    expect(report.checks[1]!.status).toBe("unknown");
+    expect(report.checks[1]!.observedConfig).toContain("Skipped configuration input(s)");
+  }finally{
+    chmodSync(pkg,0o600);
+  }
 });
