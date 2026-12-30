@@ -317,15 +317,22 @@ export function defendTarget(
       ? `${baselineSkipped} entry(ies) outside the audit bounds`
       : `parse status ${beforeAudit.reaSimulation.parseStatus}`;
 
+  const releaseExposurePartial = releaseExposure?.status === "partial";
+  const releaseExposureLimitations = releaseExposure?.limitations.length ?? 0;
   const stages: OneClickDefenseStageSummary[] = [
     {
       stage: "1-release-exposure-scan",
-      status: releaseExposureError === undefined ? "passed" : "warn",
+      status:
+        releaseExposureError === undefined && !releaseExposurePartial ? "passed" : "warn",
       headline:
         releaseExposureError !== undefined
           ? `Release exposure scan could not run (${releaseExposureError}); the shield pipeline continues without an exposure report`
           : releaseExposure
-            ? `Inspected ${releaseExposure.filesInspected} file(s); ${releaseExposure.findings.length} raw source-map exposure finding(s) recorded (this stage does not modify the target)`
+            ? `Inspected ${releaseExposure.filesInspected} file(s); ${releaseExposure.findings.length} raw source-map exposure finding(s) recorded${
+                releaseExposurePartial
+                  ? ` — partial scan: ${releaseExposureLimitations} limitation(s) left files uninspected or unparsed`
+                  : ""
+              } (this stage does not modify the target)`
             : "Binary/container target validated for direct shield injection",
     },
     {
