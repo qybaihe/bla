@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
+import { readFileSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import * as t from "@babel/types";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { detectArtifactFormat } from "../core/detector.js";
 import { buildDefenseCoverageContract } from "../core/coverage-contract.js";
 import { estimateAgentReverseEngineeringCosts, leadingAgentEstimate } from "../core/token-estimator.js";
@@ -645,7 +646,7 @@ export function auditTarget(
   if (!stat?.isFile()) return auditTargetUncached(targetPath, options);
   const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   // recommendedCommand echoes the caller's raw targetPath spelling, so key on both.
-  const key = `${absPath}\0${targetPath}\0${options.maxTextBytes ?? ""}`;
+  const key = `${absPath}\0${targetPath}\0${options.maxTextBytes ?? ""}\0${options.maxBunSidecarBytes ?? ""}`;
   const cached = auditFileCache.get(key);
   if (cached?.stamp === stamp) return cached.report;
 
@@ -667,10 +668,18 @@ export interface AuditTargetOptions {
    * refusal without a 64 MiB fixture.
    */
   readonly maxTextBytes?: number;
+  /**
+   * Override the read ceiling for the sibling `.bunfs-snapshot` sidecar
+   * (default 64 MiB). Tests lower this to exercise the refusal without a large
+   * fixture; a symlinked, FIFO, or oversized sidecar is never credited.
+   */
+  readonly maxBunSidecarBytes?: number;
 }
 
 /** Text/source formats are read whole into memory, so they get a ceiling. */
 const MAX_TEXT_AUDIT_BYTES = 64 * 1024 * 1024;
+/** The sibling `.bunfs-snapshot` is a decoy graph, never a multi-hundred-MiB container. */
+const MAX_BUN_SIDECAR_BYTES = 64 * 1024 * 1024;
 const TEXT_AUDIT_FORMATS: ReadonlySet<ArtifactFormat> = new Set<ArtifactFormat>([
   "javascript",
   "typescript",
@@ -720,6 +729,23 @@ function readAuditTargetBytes(
     unreadableFiles.push(`${basename(absPath)}: ${code}`);
     return undefined;
   }
+}
+
+/**
+ * Classify a sibling `.bunfs-snapshot` only after reading it through the
+ * bounded regular-file reader. A symlink, FIFO, directory, or oversized file
+ * is treated as "no sidecar graph": the audit must not hang on a planted FIFO
+ * and must not credit a decoy it did not read.
+ */
+function hasReadableBunSidecarGraph(sidecarPath: string, ceiling: number): boolean {
+  let read: ReturnType<typeof readBoundedRegularFile>;
+  try {
+    read = readBoundedRegularFile(sidecarPath, ceiling);
+  } catch {
+    return false;
+  }
+  if (read.kind !== "ok") return false;
+  return detectBunStandaloneGraph(read.bytes).kind !== "none";
 }
 
 function auditTargetUncached(
@@ -1342,9 +1368,10 @@ function auditTargetUncached(
       vulnerableVectors.add("flutter-dart-aot-snapshot");
       const nat = inspectNativeBinary(rawBytes);
       const sidecarPath = `${absPath}.bunfs-snapshot`;
-      const hasSidecarGraph =
-        existsSync(sidecarPath) &&
-        detectBunStandaloneGraph(readFileSync(sidecarPath)).kind !== "none";
+      const hasSidecarGraph = hasReadableBunSidecarGraph(
+        sidecarPath,
+        options.maxBunSidecarBytes ?? MAX_BUN_SIDECAR_BYTES,
+      );
       // A `.bunfs-snapshot` decoy graph only counters REA's Bun module-graph
       // reader when the carrier itself is a Bun standalone. A signed Mach-O,
       // Authenticode PE, PyInstaller/Deno/ZIP-SFX archive or packed binary is
