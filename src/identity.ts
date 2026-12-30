@@ -83,7 +83,12 @@ export const REA_INTERNAL_LIMITS = Object.freeze({
   RUST_MAX_COMMIT_HASHES: 64,
   /** Compressed `.dep-v0` section limit in `RustAuditableReader.ts` (`RUST_SECTION_BYTES`). */
   RUST_DEP_V0_SECTION_BYTES: 1_048_576,
-  /** Maximum distinct Dart AOT snapshot hashes in `FlutterPayloadScan.ts` (`MAX_SNAPSHOT_HASH_CANDIDATES`). */
+  /**
+   * Maximum distinct Dart AOT snapshot hashes in `FlutterPayloadScan.ts`.
+   * REA #14623 (7.0.0) replaced `MAX_SNAPSHOT_HASH_CANDIDATES` with the
+   * per-call `apk_limits.snapshot_hash_candidates` budget
+   * (`FLUTTER_APK_LIMIT_BOUNDS.snapshot_hash_candidates.default_value` = 64).
+   */
   DART_MAX_SNAPSHOT_HASH_CANDIDATES: 64,
   /** Maximum toolchain lines in `FlutterPayloadScan.ts` (`MAX_TOOLCHAIN_LINES`). */
   DART_MAX_TOOLCHAIN_LINES: 4,
@@ -139,7 +144,12 @@ export const REA_INTERNAL_LIMITS = Object.freeze({
   EVM_OUTPUT_BYTES: 16_777_216,
   /** EVM interface diagnostic capture ceiling (`EVM_INTERFACE_LIMITS.diagnosticBytes` = 1 MiB). */
   EVM_DIAGNOSTIC_BYTES: 1_048_576,
-  /** tshark JSON decode ceiling (`TSHARK_JSON_MAX_BYTES` = 8 MiB in `src/pcap/PcapOutput.ts`). */
+  /**
+   * tshark JSON decode ceiling. REA #14280 (7.0.0) replaced the fixed
+   * `TSHARK_JSON_MAX_BYTES` in `src/pcap/PcapOutput.ts` with the per-call
+   * `producer_limits.output_bytes` default (`PCAP_PRODUCER_LIMITS.output_bytes`
+   * = 8 MiB in `src/domain/pcap/pcapAnalysis.ts`, raisable to 128 MiB).
+   */
   PCAP_TSHARK_JSON_MAX_BYTES: 8_388_608,
   /** GPU retained report budget (`GPU_REPORT_BYTES` = 16 MiB in `src/gpu/GpuSource.ts`). */
   GPU_REPORT_BYTES: 16_777_216,
@@ -167,7 +177,11 @@ export const REA_INTERNAL_LIMITS = Object.freeze({
   ANDROID_JNI_FACTS_BYTES: 16_777_216,
   ANDROID_JNI_LIBRARY_ENTRIES: 100_000,
   ANDROID_JNI_LIBRARIES: 2_048,
-  /** Native export inventory row ceiling (`MAX_NATIVE_EXPORT_ROWS` in `nativeExports.ts`). */
+  /**
+   * Native export inventory row ceiling (`nativeExports.ts`). REA #14658 (7.0.0)
+   * renamed `MAX_NATIVE_EXPORT_ROWS` to `DEFAULT_NATIVE_EXPORT_ROWS` and exposed
+   * it as the per-call `max_entries` budget (default 262,144).
+   */
   MAX_NATIVE_EXPORT_ROWS: 262_144,
   /**
    * AndroidManifest component inventory bounds (`ANDROID_MANIFEST_LIMITS` in
@@ -193,7 +207,10 @@ export const REA_INTERNAL_LIMITS = Object.freeze({
   ANDROID_XREF_TEXT_BYTES: 8_387_584,
   /**
    * Bun standalone module-graph reader (`BunModuleGraphLayout.ts` /
-   * `BunStandaloneArtifactReader.ts`, REA #6998).
+   * `BunStandaloneArtifactReader.ts`, REA #6998). Since REA #14620 (7.0.0) the
+   * logical-path caps live in `DEFAULT_BUN_READER_LIMITS.path_parts` /
+   * `path_nodes` (Deno carries the same two values in
+   * `DEFAULT_DENO_READER_LIMITS`), which `verify:rea` asserts.
    */
   BUN_RECORD_BYTES_1_3_3: 36,
   BUN_RECORD_BYTES_1_3_9: 52,
@@ -457,7 +474,11 @@ export const REA_INTERNAL_LIMITS = Object.freeze({
   ZSTD_MAX_FRAMES: 4_096,
   /**
    * REA 7.0.0–7.2.0 honesty catalog (verified read-only against upstream tip
-   * `dc5ba7664`, 2026-12-24; latest release `rea-agents-7.2.0`, 2026-12-17).
+   * `dc5ba7664eaccba1a75c2e1e3402f5a32ade885a`, 2026-12-24; latest release
+   * `rea-agents-7.2.0`, 2026-12-17). That commit is also `REA_PINNED_REVISION`
+   * in `.github/workflows/rea-drift.yml`, so the scheduled drift gate checks
+   * this catalog against the exact tree it was reconciled on.
+   *
    * None of these is a plantable densify trip target:
    *
    * - `artifact.member_count` (`artifactReaderLimits.ts` /
