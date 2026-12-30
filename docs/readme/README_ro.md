@@ -219,7 +219,7 @@ Niciodată. Toate operațiile rulează 100% local pe calculatorul tău.
 ## Documentație
 
 - [Instalare și configurare agent](../installation.md)
-- [Catalog CLI și MCP cu 31 de instrumente](../cli-and-mcp.md)
+- [Catalog CLI și MCP cu 32 de instrumente](../cli-and-mcp.md)
 - [Matrice tehnică de apărare Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Raport empiric REA și Red-Blue](../redteam/empirical-rea-validation.md)
 - [Declinare de responsabilitate](../../DISCLAIMER.md) · [Licență MIT](../../LICENSE)

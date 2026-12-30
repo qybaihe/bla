@@ -211,7 +211,7 @@ Không bao giờ. Mọi thao tác đều chạy 100% cục bộ trên máy của
 ## Tài liệu
 
 - [Cài đặt và thiết lập tác nhân](../installation.md)
-- [Danh mục CLI và 31 công cụ MCP](../cli-and-mcp.md)
+- [Danh mục CLI và 32 công cụ MCP](../cli-and-mcp.md)
 - [Ma trận phòng thủ kỹ thuật Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Báo cáo thực nghiệm REA & red-blue](../redteam/empirical-rea-validation.md)
 - [Tuyên bố miễn trừ trách nhiệm](../../DISCLAIMER.md) · [Giấy phép MIT](../../LICENSE)

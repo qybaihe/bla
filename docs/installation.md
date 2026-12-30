@@ -83,7 +83,7 @@ bla-agents doctor
 
 Just like `npx reverse-engineer-anything setup`, `npx bla-agents setup` auto-discovers installed AI coding agents on your machine and registers:
 
-1. **The `bla` MCP stdio server** — 31 tools; `bla_harden` is the default verb, and the full
+1. **The `bla` MCP stdio server** — 32 tools; `bla_harden` is the default verb, and the full
    catalogue is in [`cli-and-mcp.md`](./cli-and-mcp.md). The server also sends a short playbook
    in its `initialize` response (`instructions`), so an agent that never loads the skill still
    knows the sequence: build → `bla_harden` → follow `nextSteps` → `apply` → run the tests.

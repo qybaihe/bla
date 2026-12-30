@@ -211,7 +211,7 @@ Kabhi nahi. Tamam operations 100% locally aap ki machine par run hote hain.
 ## Documentation
 
 - [Installation aur agent setup](../installation.md)
-- [CLI aur 31-tool MCP catalog](../cli-and-mcp.md)
+- [CLI aur 32-tool MCP catalog](../cli-and-mcp.md)
 - [Counter-REA technical defense matrix](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Empirical REA aur red-blue report](../redteam/empirical-rea-validation.md)
 - [Disclaimer](../../DISCLAIMER.md) · [MIT License](../../LICENSE)

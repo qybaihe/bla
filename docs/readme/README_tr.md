@@ -219,7 +219,7 @@ Asla. Tüm işlemler makinenizde %100 yerel olarak çalışır.
 ## Dokümantasyon
 
 - [Kurulum ve ajan yapılandırması](../installation.md)
-- [CLI ve 31 araçlı MCP kataloğu](../cli-and-mcp.md)
+- [CLI ve 32 araçlı MCP kataloğu](../cli-and-mcp.md)
 - [Counter-REA teknik savunma matrisi](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Ampirik REA ve Red-Blue raporu](../redteam/empirical-rea-validation.md)
 - [Sorumluluk reddi](../../DISCLAIMER.md) · [MIT Lisansı](../../LICENSE)

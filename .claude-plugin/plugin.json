@@ -1,7 +1,7 @@
 {
   "name": "bla",
   "version": "3.15.2",
-  "description": "Counter-REA Blue Defense plugin: teaches coding agents the BLA Agent-Driven Hardening playbook and registers the 31-tool BLA MCP server.",
+  "description": "Counter-REA Blue Defense plugin: teaches coding agents the BLA Agent-Driven Hardening playbook and registers the 32-tool BLA MCP server.",
   "author": {
     "name": "BLA Contributors",
     "url": "https://bla.tools"

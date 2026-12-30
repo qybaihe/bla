@@ -2,7 +2,7 @@
   "id": "/",
   "name": "BLA (bla-agents) — Blind LLM Agents",
   "short_name": "BLA Shield",
-  "description": "Open-source adversarial Blue Defense MCP server (31 tools), CLI, and bundler plugin protecting 26 software artifact formats (JS/TS, Electron ASAR, WebAssembly, Python, Native ELF/Mach-O/PE, SQLite, GGUF/Safetensors, Android DEX) against AI reverse-engineering agents.",
+  "description": "Open-source adversarial Blue Defense MCP server (32 tools), CLI, and bundler plugin protecting 26 software artifact formats (JS/TS, Electron ASAR, WebAssembly, Python, Native ELF/Mach-O/PE, SQLite, GGUF/Safetensors, Android DEX) against AI reverse-engineering agents.",
   "start_url": "/",
   "scope": "/",
   "lang": "en",

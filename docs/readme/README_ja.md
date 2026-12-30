@@ -211,7 +211,7 @@ BLA はモデル推定値と実測値を明確に区別しています。以下�
 ## ドキュメント
 
 - [インストールとエージェントのセットアップ](../installation.md)
-- [CLI と 31 個の MCP ツールカタログ](../cli-and-mcp.md)
+- [CLI と 32 個の MCP ツールカタログ](../cli-and-mcp.md)
 - [Counter-REA 技術防御マトリックス](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [REA 実証・レッドブルーレポート](../redteam/empirical-rea-validation.md)
 - [免責事項](../../DISCLAIMER.md) · [MIT ライセンス](../../LICENSE)

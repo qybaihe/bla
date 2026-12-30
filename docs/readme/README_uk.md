@@ -211,7 +211,7 @@ BLA чітко розділяє модельні прогнози та реал�
 ## Документація
 
 - [Встановлення та налаштування агента](../installation.md)
-- [CLI та каталог із 31 інструмента MCP](../cli-and-mcp.md)
+- [CLI та каталог із 32 інструментів MCP](../cli-and-mcp.md)
 - [Технічна матриця захисту Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Емпіричний звіт щодо REA та червоно-синьої оцінки](../redteam/empirical-rea-validation.md)
 - [Відмова від відповідальності](../../DISCLAIMER.md) · [Ліцензія MIT](../../LICENSE)

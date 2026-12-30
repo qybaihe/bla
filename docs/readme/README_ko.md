@@ -211,7 +211,7 @@ BLA는 모델 추정치와 실측치를 명확히 구분합니다. 아래는 `ma
 ## 문서
 
 - [설치 및 에이전트 설정](../installation.md)
-- [CLI 및 31개 MCP 도구 카탈로그](../cli-and-mcp.md)
+- [CLI 및 32개 MCP 도구 카탈로그](../cli-and-mcp.md)
 - [Counter-REA 기술 방어 매트릭스](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [REA 실증 및 레드블루 보고서](../redteam/empirical-rea-validation.md)
 - [면책 조항](../../DISCLAIMER.md) · [MIT 라이선스](../../LICENSE)

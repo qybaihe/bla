@@ -5,7 +5,7 @@
 window.BLA_I18N = {
   en: {
     "seo.overview.title": "BLA (bla-agents) — Protect Software Against AI Reverse-Engineering Agents (REA)",
-    "seo.overview.desc": "Open-source Blue Defense MCP server (31 tools), CLI, and bundler plugin protecting 26 software formats (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, Android DEX) against AI reverse engineering.",
+    "seo.overview.desc": "Open-source Blue Defense MCP server (32 tools), CLI, and bundler plugin protecting 26 software formats (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, Android DEX) against AI reverse engineering.",
     "seo.get-started.title": "Get Started with BLA (bla-agents) — MCP Setup, CLI & Bundler Plugins",
     "seo.get-started.desc": "Install BLA in seconds: register the Counter-REA MCP server across Claude Code, Cursor, Codex, Windsurf, or Gemini CLI, harden builds with npx bla-agents harden ., or add Vite/Webpack/esbuild plugins.",
     "seo.showcase.title": "Counter-REA Benchmarks — 16-Target Defense & Token Amplification Suite | BLA",
@@ -209,7 +209,7 @@ window.BLA_I18N = {
   },
   "zh-CN": {
     "seo.overview.title": "BLA (bla-agents) — 开源防 AI 逆向工程与代码二进制加固工具 (MCP & CLI)",
-    "seo.overview.desc": "开源蓝队防 AI 逆向 MCP 服务（31 项工具）、CLI 与打包插件：支持 JS/TS、Electron ASAR、WebAssembly、Python、ELF/Mach-O/PE 原生二进制、SQLite 与 GGUF/Safetensors 模型加固，100% 运行等价。",
+    "seo.overview.desc": "开源蓝队防 AI 逆向 MCP 服务（32 项工具）、CLI 与打包插件：支持 JS/TS、Electron ASAR、WebAssembly、Python、ELF/Mach-O/PE 原生二进制、SQLite 与 GGUF/Safetensors 模型加固，100% 运行等价。",
     "seo.get-started.title": "快速开始 — BLA (bla-agents) MCP 配置、CLI 一键加固与 Vite/Webpack 插件",
     "seo.get-started.desc": "30 秒接入 BLA：一键注册 Claude Code、Cursor、Codex、Windsurf、Gemini CLI 的 MCP 防御服务，使用 npx bla-agents harden . 或 Vite/Rollup/Webpack/esbuild 插件保护构建产物。",
     "seo.showcase.title": "基准测试 — 16 项防 AI 逆向对抗与 Token 开销放大实测 | BLA (bla-agents)",
@@ -412,7 +412,7 @@ window.BLA_I18N = {
   },
   "zh-TW": {
     "seo.overview.title": "BLA (bla-agents) — 開源防 AI 逆向工程與軟體二進位加固工具 (MCP & CLI)",
-    "seo.overview.desc": "開源藍軍防 AI 逆向 MCP 伺服器（31 項工具）、CLI 與打包外掛：支援 JS/TS、Electron ASAR、WebAssembly、Python、原生二進位、SQLite 與 GGUF/Safetensors 模型保護，100% 執行等價。",
+    "seo.overview.desc": "開源藍軍防 AI 逆向 MCP 伺服器（32 項工具）、CLI 與打包外掛：支援 JS/TS、Electron ASAR、WebAssembly、Python、原生二進位、SQLite 與 GGUF/Safetensors 模型保護，100% 執行等價。",
     "seo.get-started.title": "快速開始 — BLA (bla-agents) MCP 設定、CLI 加固與打包外掛",
     "seo.get-started.desc": "一鍵將 BLA 註冊至 Claude Code、Cursor、Codex、Windsurf 與 Gemini CLI，透過 npx bla-agents harden . 或 Vite/Webpack 外掛保護發布產物。",
     "seo.showcase.title": "基準測試 — 16 項防 AI 逆向與 Token 開銷放大實測 | BLA",
@@ -514,7 +514,7 @@ window.BLA_I18N = {
   },
   ja: {
     "seo.overview.title": "BLA (bla-agents) — AI リバースエンジニアリング対策 MCP サーバー & CLI 保護ツール",
-    "seo.overview.desc": "AI 逆解析エージェント対策のオープンソース防御 MCP（31 ツール）& CLI。JS/TS、Electron ASAR、WASM、Python、ELF/Mach-O/PE、SQLite、GGUF/Safetensors 等 26 形式を 100% 実行等価で保護。",
+    "seo.overview.desc": "AI 逆解析エージェント対策のオープンソース防御 MCP（32 ツール）& CLI。JS/TS、Electron ASAR、WASM、Python、ELF/Mach-O/PE、SQLite、GGUF/Safetensors 等 26 形式を 100% 実行等価で保護。",
     "seo.get-started.title": "クイックスタート — BLA (bla-agents) MCP 設定・CLI・Vite/Webpack プラグイン",
     "seo.get-started.desc": "Claude Code、Cursor、Codex、Windsurf、Gemini CLI へ 1 コマンドで MCP 登録し、npx bla-agents harden . でビルド成果物を保護。",
     "seo.showcase.title": "ベンチマーク — 16 ターゲット耐 AI 逆解析・トークン増幅スイート | BLA",
@@ -717,7 +717,7 @@ window.BLA_I18N = {
   },
   es: {
     "seo.overview.title": "BLA (bla-agents) — Protección de Software contra Agentes IA de Ingeniería Inversa",
-    "seo.overview.desc": "Servidor MCP (31 herramientas), CLI y plugin de bundler de código abierto para proteger 26 formatos (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) contra ingeniería inversa con IA.",
+    "seo.overview.desc": "Servidor MCP (32 herramientas), CLI y plugin de bundler de código abierto para proteger 26 formatos (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) contra ingeniería inversa con IA.",
     "seo.get-started.title": "Empezar con BLA (bla-agents) — Configuración MCP, CLI y Plugins Vite/Webpack",
     "seo.get-started.desc": "Registra el servidor MCP de BLA en Claude Code, Cursor, Codex, Windsurf o Gemini CLI y protege tus compilaciones con npx bla-agents harden .",
     "seo.showcase.title": "Benchmarks Counter-REA — Suite de Defensa en 16 Formatos | BLA (bla-agents)",
@@ -811,7 +811,7 @@ window.BLA_I18N = {
   },
   fr: {
     "seo.overview.title": "BLA (bla-agents) — Protection Logicielle contre la Rétro-Ingénierie par IA",
-    "seo.overview.desc": "Serveur MCP open-source (31 outils), CLI et plugins bundler protégeant 26 formats (JS/TS, Electron ASAR, WASM, Python, binaires ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) contre les agents IA de rétro-ingénierie.",
+    "seo.overview.desc": "Serveur MCP open-source (32 outils), CLI et plugins bundler protégeant 26 formats (JS/TS, Electron ASAR, WASM, Python, binaires ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) contre les agents IA de rétro-ingénierie.",
     "seo.get-started.title": "Démarrer avec BLA (bla-agents) — Configuration MCP, CLI et Plugins Bundler",
     "seo.get-started.desc": "Configurez BLA avec Claude Code, Cursor, Codex, Windsurf ou Gemini CLI en une commande et protégez vos builds avec npx bla-agents harden .",
     "seo.showcase.title": "Benchmarks Counter-REA — Suite d'Évaluation sur 16 Cibles | BLA (bla-agents)",
@@ -905,7 +905,7 @@ window.BLA_I18N = {
   },
   de: {
     "seo.overview.title": "BLA (bla-agents) — Softwareschutz gegen KI-Reverse-Engineering-Agenten (REA)",
-    "seo.overview.desc": "Open-Source Blue-Defense MCP-Server (31 Tools), CLI und Bundler-Plugins zum Schutz von 26 Artefaktformaten (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) bei 100 % Laufzeitäquivalenz.",
+    "seo.overview.desc": "Open-Source Blue-Defense MCP-Server (32 Tools), CLI und Bundler-Plugins zum Schutz von 26 Artefaktformaten (JS/TS, Electron ASAR, WASM, Python, ELF/Mach-O/PE, SQLite, GGUF/Safetensors, DEX) bei 100 % Laufzeitäquivalenz.",
     "seo.get-started.title": "Schnellstart mit BLA (bla-agents) — MCP-Setup, CLI & Vite/Webpack-Plugins",
     "seo.get-started.desc": "Registrieren Sie den BLA MCP-Server für Claude Code, Cursor, Codex, Windsurf oder Gemini CLI und härten Sie Builds mit npx bla-agents harden .",
     "seo.showcase.title": "Counter-REA Benchmarks — 16-Ziel-Schutz- & Token-Suite | BLA (bla-agents)",
