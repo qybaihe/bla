@@ -616,7 +616,7 @@ window.BLA_I18N = {
   },
   ko: {
     "seo.overview.title": "BLA (bla-agents) — AI 리버스 엔지니어링 방어 오픈소스 MCP 서버 & CLI",
-    "seo.overview.desc": "AI 역공학 에이전트(REA)에 대응하는 오픈소스 방어 MCP(31개 도구) 및 CLI: JS/TS, Electron ASAR, WASM, Python, 네이티브 바이너리, SQLite, GGUF/Safetensors 등 26개 포맷 100% 런타임 동등성 보호.",
+    "seo.overview.desc": "AI 역공학 에이전트(REA)에 대응하는 오픈소스 방어 MCP(32개 도구) 및 CLI: JS/TS, Electron ASAR, WASM, Python, 네이티브 바이너리, SQLite, GGUF/Safetensors 등 26개 포맷 100% 런타임 동등성 보호.",
     "seo.get-started.title": "시작하기 — BLA (bla-agents) MCP 설정, CLI 및 Vite/Webpack 플러그인",
     "seo.get-started.desc": "Claude Code, Cursor, Codex, Windsurf, Gemini CLI에 BLA MCP 서버를 등록하고 npx bla-agents harden . 명령으로 빌드 아티팩트를 보호하세요.",
     "seo.showcase.title": "벤치마크 — 16종 Counter-REA 방어 및 토큰 증폭 테스트 스위트 | BLA",
