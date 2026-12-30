@@ -58,6 +58,11 @@ export interface VerifyTargetOptions {
    * requiring caller metadata flags.
    */
   readonly autoDetectBindings?: boolean;
+  /**
+   * When true, auto-detect on-disk sidecar-entangle bindings without caller
+   * metadata (MCP `bla_verify`). Explicit `sidecarEntangleEnabled` still wins.
+   */
+  readonly autoDetectSidecarBindings?: boolean;
 }
 
 /**
@@ -649,10 +654,12 @@ export function verifyTarget(
     }
   }
 
-  // Auto-detect on-disk sidecar entanglement when `autoDetectBindings` is set
-  // (CLI `bla verify <protected> <original>`) and caller did not override.
+  // Auto-detect on-disk sidecar entanglement when full auto-detect is enabled
+  // (CLI `bla verify <protected> <original>`) or MCP sidecar auto-detect is on,
+  // and caller did not override.
+  const autoDetectSidecar = autoDetect || options.autoDetectSidecarBindings === true;
   let effectiveSidecarEntangleEnabled = options.sidecarEntangleEnabled === true;
-  if (autoDetect && options.sidecarEntangleEnabled === undefined && targetBytes) {
+  if (autoDetectSidecar && options.sidecarEntangleEnabled === undefined && targetBytes) {
     try {
       const fmt = afterAudit.detectedFormat;
       if (fmt === "javascript" || fmt === "typescript") {
@@ -727,7 +734,7 @@ export function verifyTarget(
   if (
     targetBytes &&
     (options.sidecarEntangleEnabled === true ||
-      (autoDetect && options.sidecarEntangleEnabled === undefined))
+      (autoDetectSidecar && options.sidecarEntangleEnabled === undefined))
   ) {
     const siblingCheck = verifyBoundSidecarsOffline(
       absTarget,
