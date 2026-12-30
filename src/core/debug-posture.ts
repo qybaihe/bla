@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
+import { readBoundedRegularFile } from "./bounded-read.js";
 
 export type DebugPostureStatus = "exposed" | "not-observed" | "unknown";
 
@@ -39,29 +40,65 @@ export interface InspectDebugPostureOptions {
 
 const MAX_DEBUG_CONFIG_BYTES = 1024 * 1024;
 
-/** Unreadable, special, oversized or changing inputs cannot establish posture. */
-function readDebugConfig(path: string): string | undefined {
-  let fd: number | undefined;
+type DebugConfigRead =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "missing" }
+  | { readonly kind: "skipped"; readonly detail: string };
+
+/**
+ * Missing inputs stay silent. Unreadable, non-regular (symlink, FIFO, device,
+ * directory), oversized or changing inputs are named so a posture check says
+ * what it could not inspect instead of claiming there was nothing to read.
+ */
+function readDebugConfig(path: string): DebugConfigRead {
+  let before: Stats;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_DEBUG_CONFIG_BYTES) return undefined;
-    const buffer = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    const after = fstatSync(fd);
-    if (length !== stat.size || after.size !== stat.size ||
-        after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) return undefined;
-    return buffer.subarray(0, length).toString("utf8");
-  } catch {
-    return undefined;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
+    before = lstatSync(path);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | null)?.code === "ENOENT"
+      ? { kind: "missing" }
+      : { kind: "skipped", detail: "path could not be inspected" };
   }
+  if (before.isSymbolicLink()) {
+    return {
+      kind: "skipped",
+      detail: "path is a symlink; symlinked configuration is not followed",
+    };
+  }
+  const read = readBoundedRegularFile(path, MAX_DEBUG_CONFIG_BYTES);
+  if (read.kind === "missing") return { kind: "missing" };
+  if (read.kind === "too-large") {
+    return {
+      kind: "skipped",
+      detail: `file is ${read.bytes} bytes, above the ${MAX_DEBUG_CONFIG_BYTES}-byte ceiling`,
+    };
+  }
+  if (read.kind === "not-regular") return { kind: "skipped", detail: read.detail };
+  try {
+    // Keep the post-read stability check: a file that changed while it was
+    // being read cannot establish posture.
+    const after = lstatSync(path);
+    if (
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs ||
+      after.ctimeMs !== before.ctimeMs
+    ) {
+      return { kind: "skipped", detail: "file changed while it was being read" };
+    }
+  } catch {
+    return { kind: "skipped", detail: "file changed while it was being read" };
+  }
+  return { kind: "ok", text: read.bytes.toString("utf8") };
+}
+
+function skippedConfigNotes(
+  entries: readonly (readonly [label: string, read: DebugConfigRead])[],
+): string[] {
+  return entries.flatMap(([label, read]) =>
+    read.kind === "skipped" ? [`${label} (${read.detail})`] : [],
+  );
 }
 
 /** Ignore dotenv comments while retaining # inside quoted values. */
@@ -114,10 +151,15 @@ export function inspectProductionDebugPosture(
     ? resolve(options.androidManifestPath)
     : join(rootDir, "AndroidManifest.xml");
 
-  const packageText = readDebugConfig(pkgPath);
-  const envText = readDebugConfig(envPath);
-  const entitlementsText = readDebugConfig(entitlementsPath);
-  const androidManifestText = readDebugConfig(androidManifestPath);
+  const packageRead = readDebugConfig(pkgPath);
+  const envRead = readDebugConfig(envPath);
+  const entitlementsRead = readDebugConfig(entitlementsPath);
+  const androidManifestRead = readDebugConfig(androidManifestPath);
+  const packageText = packageRead.kind === "ok" ? packageRead.text : undefined;
+  const envText = envRead.kind === "ok" ? envRead.text : undefined;
+  const entitlementsText = entitlementsRead.kind === "ok" ? entitlementsRead.text : undefined;
+  const androidManifestText =
+    androidManifestRead.kind === "ok" ? androidManifestRead.text : undefined;
   const checks: DebugPostureCheck[] = [];
 
   // 1. Node CLI inspector & NODE_OPTIONS check
@@ -154,6 +196,12 @@ export function inspectProductionDebugPosture(
       }
     }
 
+    const skipped = skippedConfigNotes([
+      [pkgPath, packageRead],
+      [envPath, envRead],
+    ]);
+    const skippedNote =
+      skipped.length > 0 ? ` Skipped configuration input(s): ${skipped.join("; ")}.` : "";
     const status: DebugPostureStatus =
       exposedFlags.length > 0
         ? "exposed"
@@ -167,10 +215,12 @@ export function inspectProductionDebugPosture(
       status,
       observedConfig:
         exposedFlags.length > 0
-          ? exposedFlags.join("; ")
+          ? `${exposedFlags.join("; ")}${skippedNote}`
           : sources.length > 0
-            ? `Inspected ${sources.join(", ")}; no --inspect or ELECTRON_RUN_AS_NODE flags found.`
-            : "No readable package.json or .env.production within the 1 MiB limit to verify Node launch flags.",
+            ? `Inspected ${sources.join(", ")}; no --inspect or ELECTRON_RUN_AS_NODE flags found.${skippedNote}`
+            : skipped.length > 0
+              ? `Skipped configuration input(s): ${skipped.join("; ")}. Node launch flags could not be verified.`
+              : "No readable package.json or .env.production within the 1 MiB limit to verify Node launch flags.",
       restrictedChannel: "Node.js V8 Inspector WebSocket (--inspect / NODE_OPTIONS)",
       remediation:
         "Remove --inspect, --inspect-brk, and ELECTRON_RUN_AS_NODE=1 from production start scripts and environment files, and disable RunAsNode / EnableNodeCliInspectArguments in Electron fuses.",
@@ -201,6 +251,9 @@ export function inspectProductionDebugPosture(
       }
     }
 
+    const skipped = skippedConfigNotes([[pkgPath, packageRead]]);
+    const skippedNote =
+      skipped.length > 0 ? ` Skipped configuration input(s): ${skipped.join("; ")}.` : "";
     const status: DebugPostureStatus =
       exposedFlags.length > 0
         ? "exposed"
@@ -214,10 +267,12 @@ export function inspectProductionDebugPosture(
       status,
       observedConfig:
         exposedFlags.length > 0
-          ? exposedFlags.join("; ")
+          ? `${exposedFlags.join("; ")}${skippedNote}`
           : sources.length > 0
-            ? `Inspected ${sources.join(", ")}; no --remote-debugging-port flags found.`
-            : "No readable launch configuration within the 1 MiB limit to verify Chromium remote debugging flags.",
+            ? `Inspected ${sources.join(", ")}; no --remote-debugging-port flags found.${skippedNote}`
+            : skipped.length > 0
+              ? `Skipped configuration input(s): ${skipped.join("; ")}. Chromium remote debugging flags could not be verified.`
+              : "No readable launch configuration within the 1 MiB limit to verify Chromium remote debugging flags.",
       restrictedChannel: "Chrome DevTools Protocol (CDP) HTTP/WebSocket endpoint",
       remediation:
         "Remove --remote-debugging-port and --remote-allow-origins from production launch scripts and BrowserWindow startup switches.",
@@ -258,11 +313,15 @@ export function inspectProductionDebugPosture(
           "Set com.apple.security.get-task-allow, allow-dyld-environment-variables, and disable-library-validation to false (or remove them) in production release entitlements with Hardened Runtime enabled.",
       });
     } else {
+      const skipped = skippedConfigNotes([[entitlementsPath, entitlementsRead]]);
       checks.push({
         id: "macos-entitlements-debug-posture",
         platform: "macos",
         status: "unknown",
-        observedConfig: "No readable macOS entitlements.plist within the 1 MiB limit provided or discovered.",
+        observedConfig:
+          skipped.length > 0
+            ? `Skipped configuration input(s): ${skipped.join("; ")}. macOS entitlements could not be verified.`
+            : "No readable macOS entitlements.plist within the 1 MiB limit provided or discovered.",
         restrictedChannel: "macOS task_for_pid / LLDB / Frida attach & DYLD_INSERT_LIBRARIES",
         remediation:
           "Provide macosEntitlementsPath to verify that com.apple.security.get-task-allow is omitted in release builds.",
@@ -287,11 +346,15 @@ export function inspectProductionDebugPosture(
           "Ensure android:debuggable=\"false\" in release buildTypes in build.gradle / AndroidManifest.xml.",
       });
     } else {
+      const skipped = skippedConfigNotes([[androidManifestPath, androidManifestRead]]);
       checks.push({
         id: "android-manifest-debuggable-posture",
         platform: "android",
         status: "unknown",
-        observedConfig: "No readable AndroidManifest.xml within the 1 MiB limit provided or discovered.",
+        observedConfig:
+          skipped.length > 0
+            ? `Skipped configuration input(s): ${skipped.join("; ")}. Android debuggable posture could not be verified.`
+            : "No readable AndroidManifest.xml within the 1 MiB limit provided or discovered.",
         restrictedChannel: "Android JDWP / run-as / Frida gadget attach on non-rooted devices",
         remediation:
           "Provide androidManifestPath to verify that android:debuggable is false in release builds.",
