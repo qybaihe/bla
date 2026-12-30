@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { walkContainedPathSegments } from "../core/bounded-read.js";
+import { readBoundedRegularFile, walkContainedPathSegments } from "../core/bounded-read.js";
 import { leadingAgentEstimate } from "../core/token-estimator.js";
 import type {
   ArtifactFormat,
@@ -71,6 +71,9 @@ export interface VerifyTargetOptions {
  * than read into memory.
  */
 const MAX_AUTODETECT_COVERAGE_BYTES = 8 * 1024 * 1024;
+
+/** Ceiling on an auto-detected Python sibling entry scanned for a sidecar binding. */
+const MAX_PY_SIBLING_SOURCE_BYTES = 1024 * 1024;
 
 const OFFLINE_SIDECAR_FORMATS: ReadonlySet<ArtifactFormat> = new Set([
   "wasm",
@@ -704,8 +707,9 @@ export function verifyTarget(
         for (const pyName of pySiblings) {
           const pyPath = join(selfDir, pyName);
           try {
-            if (statSync(pyPath).size > 1024 * 1024) continue;
-            const pyText = readFileSync(pyPath, "latin1");
+            const read = readBoundedRegularFile(pyPath, MAX_PY_SIBLING_SOURCE_BYTES);
+            if (read.kind !== "ok") continue;
+            const pyText = read.bytes.toString("latin1");
             if (pythonSiblingDeclaresSidecar(pyText, selfBase)) {
               effectiveSidecarEntangleEnabled = true;
               break;
