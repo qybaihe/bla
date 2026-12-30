@@ -919,7 +919,7 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "bla_verify",
     description:
-      "Verifies a BLA-protected artifact against REA's static/semantic resource limits, call-graph tarpit expansion, and token bankruptcy amplification. Pass protection-side honesty metadata (self_seal_enabled / sidecar_entangle_enabled / wasm_export_rename_applied) so defenseScore soft-caps reflect what actually ran — same fields defend/harden already forward from ProtectionResult. Optional run_id / summary_path correlate this verify with a prior harden summary (unsigned).",
+      "Verifies a BLA-protected artifact against REA's static/semantic resource limits, call-graph tarpit expansion, and token bankruptcy amplification. Pass protection-side honesty metadata (self_seal_enabled / sidecar_entangle_enabled / wasm_export_rename_applied) so defenseScore soft-caps reflect what actually ran — same fields defend/harden already forward from ProtectionResult. When sidecar_entangle_enabled is omitted, on-disk sidecar-entangle bindings are auto-detected like CLI `bla verify`; pass false to skip detection. Optional run_id / summary_path correlate this verify with a prior harden summary (unsigned).",
     inputSchema: {
       type: "object",
       properties: {
@@ -2222,6 +2222,9 @@ function runProtect(
 
 function verifyHonestyOptions(args: Record<string, unknown>): VerifyTargetOptions {
   return {
+    // MCP verify matches CLI `bla verify`: an omitted sidecar_entangle_enabled
+    // auto-detects on-disk bindings. Explicit false/true still wins.
+    autoDetectSidecarBindings: true,
     ...(typeof args.self_seal_enabled === "boolean"
       ? { selfSealEnabled: args.self_seal_enabled }
       : {}),
