@@ -13,9 +13,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import { readBoundedRegularFile } from "../core/bounded-read.js";
 import { assertSafeOutDir } from "../core/output-path.js";
@@ -27,6 +28,17 @@ export const BIND_SCOPE_FILE_NAME = "bind-scope.json" as const;
 const MAX_BIND_SCOPE_BYTES = 1024 * 1024;
 /** The paired entry is source code, but the offline scan never needs more than this. */
 const MAX_BIND_SCOPE_ENTRY_BYTES = 8 * 1024 * 1024;
+/** The bind-scope runtime check is injected into a JavaScript/TypeScript entry. */
+const BIND_SCOPE_ENTRY_EXTENSIONS = new Set([
+  ".js",
+  ".cjs",
+  ".mjs",
+  ".jsx",
+  ".ts",
+  ".cts",
+  ".mts",
+  ".tsx",
+]);
 const MAX_WALK_DEPTH = 6;
 const MAX_WALK_FILES = 200;
 const MAX_WALK_NOTES = 16;
@@ -420,6 +432,27 @@ function injectRuntimeIntoEntry(
   return source.slice(0, insertAt) + prefix + snippet + source.slice(insertAt);
 }
 
+function isInsideDirectory(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * True when `target` is a descendant of one allowed root, both lexically and
+ * after resolving symlinked parents (a path inside the tree can still escape
+ * through a linked directory).
+ */
+function entryStaysInsideRoots(roots: readonly string[], target: string): boolean {
+  return roots.some((root) => {
+    if (!isInsideDirectory(root, target)) return false;
+    try {
+      return isInsideDirectory(realpathSync(root), realpathSync(target));
+    } catch {
+      return false;
+    }
+  });
+}
+
 function findDefaultEntry(dir: string): string | undefined {
   const candidates = [
     "license.cjs",
@@ -767,11 +800,71 @@ export function applyBindScope(
   }
 
   const entryAbs = resolve(entrySrc);
+  const refuseEntry = (
+    reason: "missing-runtime-check" | "oversized-entry",
+    message: string,
+  ): BindScopeApplyReport => {
+    const lint: BindScopeLintReport = {
+      schema: BIND_SCOPE_SCHEMA,
+      path: contractPath,
+      ok: false,
+      shouldRefuseBankrupt: true,
+      reasons: [reason],
+      contract: validated.contract,
+      runtimeCheckPresent: false,
+      oneLineAdvice: message,
+      honestyNote: HONESTY,
+    };
+    return {
+      schema: BIND_SCOPE_SCHEMA,
+      status: "error",
+      contract: validated.contract!,
+      contractPath,
+      written: false,
+      runtimeInjected: false,
+      lint,
+      honestyNote: HONESTY,
+      error: message,
+    };
+  };
+  const allowedEntryRoots = options.outDir ? [absDir, outRoot] : [absDir];
+  if (!entryStaysInsideRoots(allowedEntryRoots, entryAbs)) {
+    return refuseEntry(
+      "missing-runtime-check",
+      `ERROR: entry_path must resolve inside the target directory (${absDir}): ${entryAbs}`,
+    );
+  }
+  if (!BIND_SCOPE_ENTRY_EXTENSIONS.has(extname(entryAbs).toLowerCase())) {
+    return refuseEntry(
+      "missing-runtime-check",
+      `ERROR: entry_path is not a JavaScript/CJS entry: ${entryAbs} (expected .js, .cjs, .mjs, .jsx, .ts, .cts, .mts, or .tsx).`,
+    );
+  }
+  let entryRead: ReturnType<typeof readBoundedRegularFile>;
+  try {
+    entryRead = readBoundedRegularFile(entryAbs, MAX_BIND_SCOPE_ENTRY_BYTES);
+  } catch (error) {
+    return refuseEntry(
+      "missing-runtime-check",
+      `ERROR: entry_path could not be read: ${(error as Error).message}`,
+    );
+  }
+  if (entryRead.kind === "too-large") {
+    return refuseEntry("oversized-entry", adviceFor(["oversized-entry"]));
+  }
+  if (entryRead.kind !== "ok") {
+    return refuseEntry(
+      "missing-runtime-check",
+      entryRead.kind === "not-regular"
+        ? `ERROR: entry_path is not a regular file inside the target directory: ${entryAbs}`
+        : "ERROR: no license.cjs/entry found to inject BLA_BIND_SCOPE_CHECK — pass entry_path.",
+    );
+  }
   const entryOut = options.outDir
     ? join(outRoot, basename(entryAbs))
     : entryAbs;
   const snippet = buildBindScopeRuntimeSnippet(validated.contract);
-  const original = readFileSync(entryAbs, "utf8");
+  const original = entryRead.bytes.toString("utf8");
   const rewritten = injectRuntimeIntoEntry(original, snippet);
 
   if (!options.dryRun) {
