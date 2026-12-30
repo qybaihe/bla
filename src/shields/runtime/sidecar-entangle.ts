@@ -44,7 +44,7 @@
  * DEFENSIVE ONLY. Hash-only — no guessing.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
@@ -2019,11 +2019,11 @@ export interface DiscoveredNodeWasmJsLoader {
 
 function readWasmLoaderCandidateSource(absPath: string): string | null {
   try {
-    const st = statSync(absPath);
-    if (!st.isFile() || st.size <= 0 || st.size > MAX_WASM_LOADER_CANDIDATE_BYTES) {
+    const read = readBoundedRegularFile(absPath, MAX_WASM_LOADER_CANDIDATE_BYTES);
+    if (read.kind !== "ok" || read.bytes.byteLength === 0) {
       return null;
     }
-    return readFileSync(absPath, "utf8");
+    return read.bytes.toString("utf8");
   } catch {
     return null;
   }
@@ -3298,11 +3298,11 @@ export interface DiscoveredPythonPycLoader {
 
 function readPycLoaderCandidateSource(absPath: string): string | null {
   try {
-    const st = statSync(absPath);
-    if (!st.isFile() || st.size <= 0 || st.size > MAX_PYC_LOADER_CANDIDATE_BYTES) {
+    const read = readBoundedRegularFile(absPath, MAX_PYC_LOADER_CANDIDATE_BYTES);
+    if (read.kind !== "ok" || read.bytes.byteLength === 0) {
       return null;
     }
-    return readFileSync(absPath, "utf8");
+    return read.bytes.toString("utf8");
   } catch {
     return null;
   }
@@ -4180,11 +4180,11 @@ export interface DiscoveredPythonGgufLoader {
 
 function readGgufLoaderCandidateSource(absPath: string): string | null {
   try {
-    const st = statSync(absPath);
-    if (!st.isFile() || st.size <= 0 || st.size > MAX_GGUF_LOADER_CANDIDATE_BYTES) {
+    const read = readBoundedRegularFile(absPath, MAX_GGUF_LOADER_CANDIDATE_BYTES);
+    if (read.kind !== "ok" || read.bytes.byteLength === 0) {
       return null;
     }
-    return readFileSync(absPath, "utf8");
+    return read.bytes.toString("utf8");
   } catch {
     return null;
   }
@@ -4957,11 +4957,11 @@ export interface DiscoveredPythonSafetensorsLoader {
 
 function readSafetensorsLoaderCandidateSource(absPath: string): string | null {
   try {
-    const st = statSync(absPath);
-    if (st.isFile() === false || st.size <= 0 || st.size > MAX_SAFETENSORS_LOADER_CANDIDATE_BYTES) {
+    const read = readBoundedRegularFile(absPath, MAX_SAFETENSORS_LOADER_CANDIDATE_BYTES);
+    if (read.kind !== "ok" || read.bytes.byteLength === 0) {
       return null;
     }
-    return readFileSync(absPath, "utf8");
+    return read.bytes.toString("utf8");
   } catch {
     return null;
   }
@@ -6181,11 +6181,11 @@ export interface DiscoveredPythonSqliteLoader {
 
 function readSqliteLoaderCandidateSource(absPath: string): string | null {
   try {
-    const st = statSync(absPath);
-    if (st.isFile() === false || st.size <= 0 || st.size > MAX_SQLITE_LOADER_CANDIDATE_BYTES) {
+    const read = readBoundedRegularFile(absPath, MAX_SQLITE_LOADER_CANDIDATE_BYTES);
+    if (read.kind !== "ok" || read.bytes.byteLength === 0) {
       return null;
     }
-    return readFileSync(absPath, "utf8");
+    return read.bytes.toString("utf8");
   } catch {
     return null;
   }
