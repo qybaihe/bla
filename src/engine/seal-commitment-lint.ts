@@ -13,7 +13,17 @@
  * DEFENSIVE ONLY — no inversion / crack advice.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  statSync,
+  type Stats,
+} from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { walkBounded } from "../core/walk.js";
 
@@ -409,6 +419,39 @@ export function lintSealCommitmentSource(
   };
 }
 
+type PinnedTextRead =
+  | { readonly kind: "ok"; readonly source: string }
+  | { readonly kind: "too-large"; readonly bytes: number }
+  | { readonly kind: "changed" };
+
+/**
+ * Read a UTF-8 target through one pinned, non-blocking descriptor. The caller
+ * already rejected non-regular targets with `statSync`; `O_NONBLOCK` keeps a
+ * swap to a FIFO from blocking, and the descriptor's `fstat` must match the
+ * stat'ed file and is the size actually read, so a file that grows after the
+ * check cannot exceed the ceiling.
+ */
+function readPinnedText(abs: string, expected: Stats, ceiling: number): PinnedTextRead {
+  const fd = openSync(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile() || stats.dev !== expected.dev || stats.ino !== expected.ino) {
+      return { kind: "changed" };
+    }
+    if (stats.size > ceiling) return { kind: "too-large", bytes: stats.size };
+    const bytes = Buffer.allocUnsafe(stats.size);
+    let read = 0;
+    while (read < stats.size) {
+      const chunk = readSync(fd, bytes, read, stats.size - read, read);
+      if (chunk <= 0) break;
+      read += chunk;
+    }
+    return { kind: "ok", source: bytes.subarray(0, read).toString("utf8") };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Read a path and lint it as a seal/commitment sidecar.
  */
@@ -418,11 +461,18 @@ export function lintSealCommitmentFile(filePath: string): SealCommitmentReport {
     throw new Error(`seal-commitment target not found: ${abs}`);
   }
   const st = statSync(abs);
+  if (!st.isFile()) {
+    throw new Error(`seal-commitment target is not a regular file: ${abs}`);
+  }
   if (st.size > MAX_JSON_BYTES) {
     return buildOversizedSealReport(abs, st.size);
   }
-  const source = readFileSync(abs, "utf8");
-  return lintSealCommitmentSource(source, { path: abs });
+  const read = readPinnedText(abs, st, MAX_JSON_BYTES);
+  if (read.kind === "too-large") return buildOversizedSealReport(abs, read.bytes);
+  if (read.kind === "changed") {
+    throw new Error(`seal-commitment target changed while it was being read: ${abs}`);
+  }
+  return lintSealCommitmentSource(read.source, { path: abs });
 }
 
 function walkSealCandidates(dir: string): {
