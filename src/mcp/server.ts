@@ -952,6 +952,11 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           description:
             "Honesty metadata: true when known BLA-injected numeric template golden constants still leak (issue #40.6).",
         },
+        fail_under: {
+          type: "number",
+          description:
+            "Optional defense score gate (0-100, same as CLI `bla verify --fail-under`): refuses verification when defenseScore is below this threshold.",
+        },
         summary_path: {
           type: "string",
           description:
@@ -976,6 +981,11 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description:
             "When true with manifest_path, fails verification unless a pinned public_key_path is supplied and matches.",
+        },
+        require_artifact: {
+          type: "boolean",
+          description:
+            "When true with manifest_path, refuses verification unless the manifest's protectedSha256 matches target_path (same as CLI `verify-manifest --require-artifact`). Requires manifest_path.",
         },
       },
       required: ["target_path"],
@@ -2749,6 +2759,18 @@ export function validateMcpToolCall(
     }
   }
 
+  if (
+    tool.name === "bla_verify" &&
+    typeof rawArgs.fail_under === "number" &&
+    rawArgs.fail_under > 100
+  ) {
+    return {
+      ok: false,
+      code: -32602,
+      message: `Invalid params for 'bla_verify': argument 'fail_under' must be between 0 and 100 (received ${rawArgs.fail_under})`,
+    };
+  }
+
   if (tool.name === "bla_harden") {
     const hasSmokeCmd = rawArgs.smoke_cmd !== undefined;
     const hasSmokeTimeout = rawArgs.smoke_timeout !== undefined;
@@ -3472,6 +3494,18 @@ export async function handleMcpRequest(
           );
           refused = verification.overallPassed === false;
           let verifyPayload: Record<string, unknown> = { ...verification };
+          if (typeof args.fail_under === "number") {
+            const failUnderPassed = verification.defenseScore >= args.fail_under;
+            verifyPayload = {
+              ...verifyPayload,
+              failUnder: {
+                threshold: args.fail_under,
+                defenseScore: verification.defenseScore,
+                passed: failUnderPassed,
+              },
+            };
+            if (!failUnderPassed) refused = true;
+          }
           if (typeof args.summary_path === "string" && args.summary_path.trim().length > 0) {
             const lookup = readHardenRunSummary(
               args.summary_path as string,
@@ -3504,10 +3538,19 @@ export async function handleMcpRequest(
               reason: "require_pinned_key requires both manifest_path and public_key_path.",
             };
             refused = true;
+          } else if (args.require_artifact === true && !manifestPath) {
+            verifyPayload.manifestVerification = {
+              ok: false, signed: false, pinned: false, authenticated: false, artifactVerified: false,
+              reason: "require_artifact requires manifest_path.",
+            };
+            refused = true;
           } else if (manifestPath) {
             const manifestVerification = verifyManifestFile(
               manifestPath, publicKeyPath, args.target_path as string,
-              { requirePinnedKey: args.require_pinned_key === true },
+              {
+                requirePinnedKey: args.require_pinned_key === true,
+                requireArtifact: args.require_artifact === true,
+              },
             );
             verifyPayload.manifestVerification = manifestVerification;
             if (!manifestVerification.ok) refused = true;
