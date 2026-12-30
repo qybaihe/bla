@@ -123,4 +123,50 @@ describe("verify:rea resolves a constant that names another constant", () => {
     expect(line).toContain("FAIL");
     expect(line).toContain("MISSING_CAP_CONSTANT");
   });
+
+  /**
+   * REA 7.0.0 (#14623) moved `MAX_SNAPSHOT_HASH_CANDIDATES` out of a standalone
+   * `export const` into the per-call `FLUTTER_APK_LIMIT_BOUNDS` table, one level
+   * deeper than `findObjectProperty` reads. `verify:rea` follows it to
+   * `default_value` instead of reporting a missing constant.
+   */
+  it("reads a per-call default inside a *_LIMIT_BOUNDS table", () => {
+    const rea = fakeRea(
+      [
+        "export const FLUTTER_APK_LIMIT_BOUNDS = {",
+        "  apk_bytes: {",
+        "    default_value: 2 * 1024 * 1024 * 1024,",
+        "    maximum: Number.MAX_SAFE_INTEGER,",
+        '    unit: "bytes",',
+        "  },",
+        "  snapshot_hash_candidates: {",
+        "    default_value: 64,",
+        "    maximum: 0x7fffffff,",
+        '    unit: "count",',
+        "  },",
+        "} as const;",
+        "",
+      ].join("\n"),
+    );
+    const line = row("MAX_SNAPSHOT_HASH_CANDIDATES", rea);
+    expect(line).toContain("PASS");
+    expect(line).toContain("64");
+  });
+
+  it("fails by name when a *_LIMIT_BOUNDS entry loses its default_value", () => {
+    const rea = fakeRea(
+      [
+        "export const FLUTTER_APK_LIMIT_BOUNDS = {",
+        "  snapshot_hash_candidates: {",
+        "    maximum: 0x7fffffff,",
+        '    unit: "count",',
+        "  },",
+        "} as const;",
+        "",
+      ].join("\n"),
+    );
+    const line = row("MAX_SNAPSHOT_HASH_CANDIDATES", rea);
+    expect(line).toContain("FAIL");
+    expect(line).toContain("FLUTTER_APK_LIMIT_BOUNDS.snapshot_hash_candidates.default_value");
+  });
 });

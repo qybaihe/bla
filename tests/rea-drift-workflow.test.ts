@@ -1,11 +1,14 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 const workflow = readFileSync(
   join(process.cwd(), ".github", "workflows", "rea-drift.yml"),
   "utf8",
 );
+const pinnedRevision = /REA_PINNED_REVISION:\s*([0-9a-f]+)/.exec(workflow)?.[1];
 
 /**
  * `npm run verify:rea` needs a REA checkout on disk. On a hosted runner the
@@ -39,5 +42,52 @@ describe("REA drift workflow", () => {
 
   it("declares read-only permissions", () => {
     expect(workflow).toMatch(/permissions:\s*\n\s*contents:\s*read/);
+  });
+
+  /**
+   * #848 grew `verify:rea` from 74 to 80 assertions against REA tip `dc5ba7664`
+   * without moving `REA_PINNED_REVISION` off pre-7.0.0 `66d1bb13`, so the next
+   * scheduled run failed on four constants the pin predated. These tests tie the
+   * pin to the README repro, the catalogued-tip comments, and the real check
+   * count so a catalog refresh cannot leave the pin behind again.
+   */
+  it("uses the same revision in the README reproduction command", () => {
+    const readme = readFileSync(join(process.cwd(), "README.md"), "utf8");
+    const readmePin = /git -C \.\.\/rea checkout ([0-9a-f]{40})/.exec(readme)?.[1];
+    expect(readmePin).toBe(pinnedRevision);
+  });
+
+  it("names the pinned revision in the catalogued-tip comments", () => {
+    const short = pinnedRevision!.slice(0, 9);
+    const identity = readFileSync(join(process.cwd(), "src", "identity.ts"), "utf8");
+    const script = readFileSync(
+      join(process.cwd(), "scripts", "verify-rea-constants.mjs"),
+      "utf8",
+    );
+    expect(identity).toContain(short);
+    expect(script).toContain(short);
+  });
+
+  const tempRoots: string[] = [];
+  afterEach(() => {
+    for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  it("states the number of assertions verify:rea actually runs", () => {
+    const documented = Number(/passes all (\d+) assertions/.exec(workflow)?.[1]);
+    const reaRoot = mkdtempSync(join(tmpdir(), "bla-rea-count-"));
+    tempRoots.push(reaRoot);
+    mkdirSync(join(reaRoot, "src", "domain"), { recursive: true });
+    writeFileSync(join(reaRoot, "src", "domain", "empty.ts"), "export {};\n", "utf8");
+    const run = spawnSync(process.execPath, ["scripts/verify-rea-constants.mjs"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+      env: { ...process.env, REA_ROOT: reaRoot },
+    });
+    const rows = (run.stdout ?? "")
+      .split("\n")
+      .filter((line) => /^(?:PASS|FAIL) {2}/.test(line));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(documented).toBe(rows.length);
   });
 });

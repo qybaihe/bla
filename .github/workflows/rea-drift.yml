@@ -22,12 +22,26 @@ on:
 permissions:
   contents: read
 
-# The REA revision BLA's expectations were last reconciled against. This revision
-# passes all 74 assertions locally (`verify:rea` exits 0), so:
+# The REA revision BLA's expectations were last reconciled against: `morluto/rea`
+# `main` tip `dc5ba7664` (2026-12-24, after `rea-agents-7.2.0`) — the same tip
+# `REA_INTERNAL_LIMITS` and the REA 7.x catalog entries (#848) were verified
+# against. This revision passes all 80 assertions locally (`verify:rea` exits 0), so:
 #   - `pinned` failing means BLA's own expectations regressed;
 #   - `upstream` failing means REA moved and this pin needs a review.
+#
+# Bump this pin in the same change that adds or re-maps `verify:rea` assertions,
+# and keep `README.md` and the catalogued-tip comments in `src/identity.ts` /
+# `scripts/verify-rea-constants.mjs` on the same revision. #848 grew the catalog
+# from 74 to 80 checks against `dc5ba7664` while this pin still pointed at
+# pre-7.0.0 `66d1bb13`, so the scheduled run failed on four constants that pin
+# predated (#14153 `QUERY_STATES_PER_ALIAS_SELECTION`, #14650
+# `DEFAULT_ARTIFACT_MEMBER_COUNT`, #17010 `MAX_FILE_STRINGS` /
+# `MAX_FILE_STRING_VALUE_CHARACTERS`). Moving the pin to `dc5ba7664` also required
+# re-mapping five constants REA 7.0.0 turned into per-call budgets (#14280, #14620,
+# #14623, #14658), so no check was dropped. `main` is not used as the pin: it
+# moves independently of BLA, which is the drift the `upstream` job below reports.
 env:
-  REA_PINNED_REVISION: 66d1bb13dcb0722134e698d91c3a9da8d5a21ec4
+  REA_PINNED_REVISION: dc5ba7664eaccba1a75c2e1e3402f5a32ade885a
 
 jobs:
   pinned:

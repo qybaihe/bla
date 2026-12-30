@@ -217,7 +217,7 @@ The committed report records BLA 3.5.0 against REA `05be423`. To run the current
 
 ```bash
 git clone https://github.com/morluto/rea.git ../rea
-git -C ../rea checkout 66d1bb13dcb0722134e698d91c3a9da8d5a21ec4
+git -C ../rea checkout dc5ba7664eaccba1a75c2e1e3402f5a32ade885a
 (cd ../rea && npm install --ignore-scripts && npx tsc -p tsconfig.build.json)
 export REA_ROOT="$(cd ../rea && pwd)"
 export REA_WABT_BIN_DIRECTORY=$HOME/opt/wabt-1.0.42/bin  # optional

@@ -161,6 +161,50 @@ function findObjectProperty(files, objectName, propName) {
   return hits;
 }
 
+/**
+ * Read `default_value` of one entry in a REA per-call bounds table, e.g.
+ * `FLUTTER_APK_LIMIT_BOUNDS.snapshot_hash_candidates.default_value`. REA 7.0.0
+ * moved several fixed caps into `{ default_value, maximum, unit }` records that
+ * a caller raises per call, which `findObjectProperty` (one level deep) cannot
+ * reach.
+ */
+function findBoundsDefault(files, objectName, entryName) {
+  const hits = [];
+  const objRe = new RegExp(
+    String.raw`(?:export\s+)?const\s+${objectName}\s*=\s*\{([\s\S]*?)\n\}\s*as\s+const\s*;`,
+    "g",
+  );
+  const entryRe = new RegExp(
+    String.raw`(?:^|,|\n)\s*${entryName}\s*:\s*\{([\s\S]*?)\}`,
+    "g",
+  );
+  for (const file of files) {
+    let text;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    objRe.lastIndex = 0;
+    let m;
+    while ((m = objRe.exec(text))) {
+      entryRe.lastIndex = 0;
+      let em;
+      while ((em = entryRe.exec(m[1]))) {
+        const dm = /(?:^|,|\n)\s*default_value\s*:\s*([^,\n]+)/.exec(em[1]);
+        if (dm) {
+          hits.push({
+            file: file.slice(REA_ROOT.length + 1),
+            expr: dm[1].trim(),
+            isTest: /\.test\.[jt]s$/.test(file),
+          });
+        }
+      }
+    }
+  }
+  return hits;
+}
+
 function countObligationFamilies(files) {
   const policyFile = files.find((f) =>
     f.endsWith("ReconstructionObligationPolicies.ts"),
@@ -199,31 +243,32 @@ const NUMERIC_EXPECTATIONS = [
   { name: "STEP_DIFFERENCE_LIMIT", expected: 20 },
   // Rust hash limit renamed.
   { name: "MAX_RUSTC_HASHES", altNames: ["DEFAULT_RUSTC_HASH_LIMIT"], expected: 64 },
-  { name: "MAX_SNAPSHOT_HASH_CANDIDATES", expected: 64 },
+  // Flutter snapshot-hash candidate cap moved into FLUTTER_APK_LIMIT_BOUNDS — see BOUNDS_DEFAULT_EXPECTATIONS.
   { name: "PYTHON_PYC_CONST_PREVIEW_LIMIT", expected: 80 },
   // Go limits moved to GO_ANALYSIS_BUDGET_DEFAULTS — see OBJECT_PROP section.
   // Flutter pool limits moved to DART_POOL_DEFAULTS — see OBJECT_PROP section.
   { name: "MAX_INSPECT_ERLANG_BEAM_CHUNKS", expected: 256 },
   { name: "MAX_INSPECT_ERLANG_BEAM_ATOMS", expected: 65_536 },
-  { name: "TSHARK_JSON_MAX_BYTES", expected: 8 * 1024 * 1024 },
+  // tshark JSON cap moved to PCAP_PRODUCER_LIMITS.output_bytes — see OBJECT_PROP section.
   { name: "GPU_REPORT_BYTES", expected: 16 * 1024 * 1024 },
   { name: "GPU_OBJECT_BYTES", expected: 128 * 1024 * 1024 },
   { name: "MAX_FIRMWARE_STAGING_BYTES", expected: 512 * 1024 * 1024 },
   { name: "MAX_FIRMWARE_EXTRACTION_DEPTH", expected: 10 },
   { name: "ANDROID_JNI_REPORT_BYTES", expected: 16 * 1024 * 1024 },
-  { name: "MAX_NATIVE_EXPORT_ROWS", expected: 262_144 },
+  // REA #14658 (7.0.0): MAX_NATIVE_EXPORT_ROWS became the per-call `max_entries` default.
+  { name: "DEFAULT_NATIVE_EXPORT_ROWS", altNames: ["MAX_NATIVE_EXPORT_ROWS"], expected: 262_144, perCallDefault: true },
   // Bun standalone module graph reader (REA #6998).
   // REA #8154 — external DEX invoke inventories (ReaJadxBridge.java)
   { name: "MAX_XREF_TEXT_BYTES", expected: 8 * 1024 * 1024 - 1024 },
   { name: "BUN_RECORD_BYTES_1_3_3", expected: 36 },
   { name: "BUN_RECORD_BYTES_1_3_9", expected: 52 },
-  // Bun/Deno path limits renamed.
-  { name: "MAX_LOGICAL_PATH_PARTS", altNames: ["MAX_DENO_LOGICAL_PATH_PARTS"], expected: 256 },
-  { name: "MAX_LOGICAL_PATH_NODES", altNames: ["MAX_DENO_LOGICAL_PATH_NODES"], expected: 250_000 },
+  // Bun/Deno logical path limits moved into DEFAULT_BUN_READER_LIMITS — see OBJECT_PROP section.
   // UF2 firmware container (REA #8230)
   { name: "UF2_BLOCK_BYTES", expected: 512 },
   { name: "UF2_MAX_REGIONS", expected: 65_536 },
-  // REA 7.0.0–7.2.0 (verified on tip dc5ba7664). Honesty catalog entries:
+  // REA 7.0.0–7.2.0 (verified on tip dc5ba7664eaccba1a75c2e1e3402f5a32ade885a,
+  // which is also REA_PINNED_REVISION in .github/workflows/rea-drift.yml).
+  // Honesty catalog entries:
   // member-mutation alias states and artifact.member_count are runtime- /
   // session-settable, and the file-strings lister is an inspection surface.
   { name: "DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES", expected: 524_288, fileHint: "analysisResourceLimits" },
@@ -326,6 +371,29 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "representation_bytes",
     expected: 256 * 1024 * 1024,
     label: "MAX_BUN_RETAINED_BYTES",
+  },
+  // REA #14620 (7.0.0): standalone MAX_DENO_LOGICAL_PATH_PARTS / _NODES moved into
+  // the per-call reader-limit objects; Bun carries the same two caps (tracked in
+  // `REA_INTERNAL_LIMITS` as `BUN_MAX_LOGICAL_PATH_*`).
+  {
+    objectName: "DEFAULT_BUN_READER_LIMITS",
+    propName: "path_parts",
+    expected: 256,
+    label: "MAX_LOGICAL_PATH_PARTS",
+  },
+  {
+    objectName: "DEFAULT_BUN_READER_LIMITS",
+    propName: "path_nodes",
+    expected: 250_000,
+    label: "MAX_LOGICAL_PATH_NODES",
+  },
+  // REA #14280 (7.0.0): fixed TSHARK_JSON_MAX_BYTES became per-call `producer_limits.output_bytes`.
+  {
+    objectName: "PCAP_PRODUCER_LIMITS",
+    propName: "output_bytes",
+    expected: 8 * 1024 * 1024,
+    label: "TSHARK_JSON_MAX_BYTES",
+    perCallDefault: true,
   },
   // EVM limits renamed from EVM_INTERFACE_LIMITS to EVM_PRODUCER_LIMIT_DEFAULTS.
   {
@@ -471,6 +539,21 @@ const OBJECT_PROP_EXPECTATIONS = [
     propName: "detailBytes",
     expected: 1024 * 1024,
     label: "ANDROID_MANIFEST_LIMITS.detailBytes",
+  },
+];
+
+/**
+ * Per-call budget entries declared as `{ default_value, maximum, unit }` inside
+ * a REA `*_LIMIT_BOUNDS` table. A caller of REA can raise these per call.
+ */
+const BOUNDS_DEFAULT_EXPECTATIONS = [
+  // REA #14623 (7.0.0): MAX_SNAPSHOT_HASH_CANDIDATES became per-call `apk_limits.snapshot_hash_candidates`.
+  {
+    objectName: "FLUTTER_APK_LIMIT_BOUNDS",
+    entryName: "snapshot_hash_candidates",
+    expected: 64,
+    label: "MAX_SNAPSHOT_HASH_CANDIDATES",
+    perCallDefault: true,
   },
 ];
 
@@ -667,6 +750,48 @@ function main() {
     }
   }
 
+  for (const spec of BOUNDS_DEFAULT_EXPECTATIONS) {
+    const hits = findBoundsDefault(files, spec.objectName, spec.entryName).filter(
+      (h) => !h.isTest,
+    );
+    if (hits.length === 0) {
+      rows.push({
+        status: "FAIL",
+        label: spec.label,
+        detail: `${spec.objectName}.${spec.entryName}.default_value not found`,
+      });
+      failures++;
+      continue;
+    }
+    const hit = hits[0];
+    let actual;
+    try {
+      actual = resolveNumericExpr(hit.expr, files);
+    } catch (err) {
+      rows.push({
+        status: "FAIL",
+        label: spec.label,
+        detail: `cannot parse '${hit.expr}': ${err.message}`,
+      });
+      failures++;
+      continue;
+    }
+    if (actual === spec.expected) {
+      rows.push({
+        status: "PASS",
+        label: spec.label,
+        detail: `${actual}  (${hit.file}, ${spec.objectName}.${spec.entryName}.default_value)`,
+      });
+    } else {
+      rows.push({
+        status: "FAIL",
+        label: spec.label,
+        detail: `expected ${spec.expected}, found ${actual} in ${hit.file} (${spec.objectName}.${spec.entryName}.default_value)`,
+      });
+      failures++;
+    }
+  }
+
   for (const spec of SCHEMA_DEFAULT_EXPECTATIONS) {
     const hit = findSchemaDefault(files, spec.fileHint, spec.field);
     if (hit === null) {
@@ -784,11 +909,15 @@ function main() {
   );
   // A matching number is not the whole story any more: say so every run.
   const adjustable =
-    OBJECT_PROP_EXPECTATIONS.filter((spec) => /(?:^DEFAULT_|_DEFAULTS$)/.test(spec.objectName)).length +
+    NUMERIC_EXPECTATIONS.filter((spec) => spec.perCallDefault).length +
+    OBJECT_PROP_EXPECTATIONS.filter(
+      (spec) => spec.perCallDefault || /(?:^DEFAULT_|_DEFAULTS$)/.test(spec.objectName),
+    ).length +
+    BOUNDS_DEFAULT_EXPECTATIONS.filter((spec) => spec.perCallDefault).length +
     SCHEMA_DEFAULT_EXPECTATIONS.length;
   if (adjustable > 0) {
     console.log(
-      `NOTE  ${adjustable} of these limits are per-call defaults in this REA revision (…_DEFAULTS objects, schema defaults): a caller of REA can raise them. A match means BLA's payloads trip REA as it runs by default — not that they outlast a raised budget.`,
+      `NOTE  ${adjustable} of these limits are per-call defaults in this REA revision (…_DEFAULTS objects, schema defaults, per-call reader/producer/apk budgets): a caller of REA can raise them. A match means BLA's payloads trip REA as it runs by default — not that they outlast a raised budget.`,
     );
   }
   process.exit(failures === 0 ? 0 : 1);
