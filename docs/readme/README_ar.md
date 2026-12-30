@@ -211,7 +211,7 @@ npx bla-agents@latest setup
 ## التوثيق
 
 - [التثبيت وإعداد الوكيل](../installation.md)
-- [دليل CLI وكتالوج أدوات MCP الـ 31](../cli-and-mcp.md)
+- [دليل CLI وكتالوج أدوات MCP الـ 32](../cli-and-mcp.md)
 - [مصفوفة الدفاع التقنية Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [تقرير REA التجريبي والفريقين الأحمر والأزرق](../redteam/empirical-rea-validation.md)
 - [إخلاء المسؤولية](../../DISCLAIMER.md) · [رخصة MIT](../../LICENSE)

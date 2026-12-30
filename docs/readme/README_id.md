@@ -212,7 +212,7 @@ Tidak pernah. Seluruh operasi berjalan 100% secara lokal di perangkat Anda. Tida
 ## Dokumentasi
 
 - [Panduan Instalasi dan Konfigurasi Agen](../installation.md)
-- [Katalog CLI dan 31 Alat MCP](../cli-and-mcp.md)
+- [Katalog CLI dan 32 Alat MCP](../cli-and-mcp.md)
 - [Matriks Pertahanan Teknis Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Laporan Empiris REA & Red-Blue](../redteam/empirical-rea-validation.md)
 - [Pernyataan Penyangkalan (Disclaimer)](../../DISCLAIMER.md) · [Lisensi MIT](../../LICENSE)

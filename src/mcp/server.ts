@@ -13,6 +13,7 @@ import {
   resolveSelfSealSiblingPathsWithStatus,
 } from "../engine/protector.js";
 import { verifyTarget, type VerifyTargetOptions } from "../engine/verifier.js";
+import { verifySidecarTarget } from "../engine/verify-sidecar.js";
 import { defendTarget } from "../engine/defender.js";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -975,6 +976,27 @@ const RAW_BLA_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "boolean",
           description:
             "When true with manifest_path, fails verification unless a pinned public_key_path is supplied and matches.",
+        },
+      },
+      required: ["target_path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bla_verify_sidecar",
+    description:
+      "Offline strip⇒fail sidecar verification for one entry artifact (same engine as CLI `bla verify-sidecar <entry> [--base-dir <dir>]`). Checks the artifact's sidecar binding note, custom section, or companion digest and reports ok, verifier, enforcement (runtime-fail-closed | host-verify-only | not-applicable), and loaderHookApplied. Runs no artifact code and writes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target_path: {
+          type: "string",
+          description: "Path to the protected entry artifact to check",
+        },
+        base_dir: {
+          type: "string",
+          description:
+            "Optional base directory for resolving relative sidecar paths (default: the directory of target_path)",
         },
       },
       required: ["target_path"],
@@ -3491,6 +3513,15 @@ export async function handleMcpRequest(
             if (!manifestVerification.ok) refused = true;
           }
           payload = verifyPayload;
+        } else if (name === "bla_verify_sidecar") {
+          const sidecar = verifySidecarTarget(
+            args.target_path as string,
+            typeof args.base_dir === "string" && args.base_dir.trim().length > 0
+              ? (args.base_dir as string)
+              : undefined,
+          );
+          payload = sidecar;
+          refused = !sidecar.ok;
         } else if (name === "bla_benchmark") {
           const benchmark = await handlers.runShowcaseBenchmark();
           payload = benchmark;

@@ -211,7 +211,7 @@ BLA 明確區分模型估算與實機測量。以下是在 `main`（`37dddd4`，
 ## 文件
 
 - [安裝與 Agent 設定](../installation.md)
-- [CLI 與 31 項 MCP 工具目錄](../cli-and-mcp.md)
+- [CLI 與 32 項 MCP 工具目錄](../cli-and-mcp.md)
 - [Counter-REA 技術防禦矩陣](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [實證 REA 與紅藍對抗報告](../redteam/empirical-rea-validation.md)
 - [免責聲明](../../DISCLAIMER.md) · [MIT 授權條款](../../LICENSE)

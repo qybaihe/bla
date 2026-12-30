@@ -211,7 +211,7 @@ npx bla-agents@latest setup
 ## Τεκμηρίωση
 
 - [Εγκατάσταση και ρύθμιση πράκτορα](../installation.md)
-- [Κατάλογος CLI και 31 εργαλείων MCP](../cli-and-mcp.md)
+- [Κατάλογος CLI και 32 εργαλείων MCP](../cli-and-mcp.md)
 - [Τεχνικός πίνακας άμυνας Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Εμπειρική έκθεση REA και αξιολόγησης Red-Blue](../redteam/empirical-rea-validation.md)
 - [Αποποίηση ευθύνης](../../DISCLAIMER.md) · [Άδεια MIT](../../LICENSE)

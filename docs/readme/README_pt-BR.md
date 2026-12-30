@@ -219,7 +219,7 @@ Nunca. Todas as operações rodam 100% localmente na sua máquina.
 ## Documentação
 
 - [Instalação e configuração do agente](../installation.md)
-- [CLI e catálogo MCP de 31 ferramentas](../cli-and-mcp.md)
+- [CLI e catálogo MCP de 32 ferramentas](../cli-and-mcp.md)
 - [Matriz técnica de defesa Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Relatório empírico do REA e Red-Blue](../redteam/empirical-rea-validation.md)
 - [Aviso legal](../../DISCLAIMER.md) · [Licença MIT](../../LICENSE)

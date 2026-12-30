@@ -211,7 +211,7 @@ BLA แยกการคาดการณ์จากแบบจำลอง�
 ## เอกสารประกอบ
 
 - [การติดตั้งและตั้งค่าเอเจนต์](../installation.md)
-- [แคตตาล็อก CLI และเครื่องมือ MCP 31 รายการ](../cli-and-mcp.md)
+- [แคตตาล็อก CLI และเครื่องมือ MCP 32 รายการ](../cli-and-mcp.md)
 - [เมทริกซ์การป้องกันทางเทคนิค Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [รายงานการทดสอบ REA เชิงประจักษ์และ Red-Blue](../redteam/empirical-rea-validation.md)
 - [ข้อจำกัดความรับผิด](../../DISCLAIMER.md) · [ใบอนุญาต MIT](../../LICENSE)

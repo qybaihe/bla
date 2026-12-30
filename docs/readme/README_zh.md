@@ -14,7 +14,7 @@
 
 [![npm version](https://img.shields.io/badge/npm-bla--agents_v3.15.2-2563eb?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/package/bla-agents)
 [![GitHub Trending](https://img.shields.io/badge/GitHub_Trending-%235_Daily-7c3aed?style=for-the-badge&logo=github&logoColor=white)](https://trendshift.io/repositories/323569)
-[![MCP Server](https://img.shields.io/badge/MCP-31_项防御工具-0ea5e9?style=for-the-badge)](../cli-and-mcp.md)
+[![MCP Server](https://img.shields.io/badge/MCP-32_项防御工具-0ea5e9?style=for-the-badge)](../cli-and-mcp.md)
 [![Formats](https://img.shields.io/badge/支持格式-26_种构建产物-0284c7?style=for-the-badge)](#支持的产物格式与覆盖矩阵)
 [![Counter-REA](https://img.shields.io/badge/Counter--REA-真机实测验证-1d4ed8?style=for-the-badge)](#真机对抗实测结果vs-真实-rea)
 [![MIT License](https://img.shields.io/badge/License-MIT-38bdf8?style=for-the-badge)](../../LICENSE)
@@ -95,7 +95,7 @@ npx bla-agents setup
 使用 BLA 对当前项目进行防逆向闭环加固
 ```
 
-宿主 Agent 将自动编排 BLA 的 31 个 MCP 工具（`bla_weave_plan` → 源码级状态缠绕与字符串加密 → `bla_verify_weave` → `bla_harden` → `bla_verify`），从源码结构到最终产物完成全链路防护。每个结果都带有 `nextSteps`，Agent 会据此把事情做完：先征得你同意，再用加固文件替换构建产物（`apply`），最后运行你的测试。
+宿主 Agent 将自动编排 BLA 的 32 个 MCP 工具（`bla_weave_plan` → 源码级状态缠绕与字符串加密 → `bla_verify_weave` → `bla_harden` → `bla_verify`），从源码结构到最终产物完成全链路防护。每个结果都带有 `nextSteps`，Agent 会据此把事情做完：先征得你同意，再用加固文件替换构建产物（`apply`），最后运行你的测试。
 
 ### 方式三：构建打包插件（Vite / Rollup / Webpack / esbuild）
 在前端或全栈构建阶段自动保护 JS 分包、注入 VLQ v3 诱饵 SourceMap 并加固 `.wasm` 模块：
@@ -323,7 +323,7 @@ node scripts/bench-harden.mjs --intensity=balanced --runs=5
 
 - [⚖️ 免责声明 (DISCLAIMER.md)](../../DISCLAIMER.md)
 - [🚀 安装与 Agent 配置指南](../installation.md)
-- [🛠️ CLI 与 31 项 MCP 工具完整手册](../cli-and-mcp.md)
+- [🛠️ CLI 与 32 项 MCP 工具完整手册](../cli-and-mcp.md)
 - [🤖 一键式 Agent 闭环防御指南](../one-click-agent-defense.md)
 - [🧬 Weave-Decoy 源码织入说明](../weave-decoy-mcp.md)
 - [🔬 真机 REA 对抗验证报告](../redteam/empirical-rea-validation.md)

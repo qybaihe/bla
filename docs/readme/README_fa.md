@@ -211,7 +211,7 @@ BLA برآوردهای مدل‌محور را از اندازه‌گیری‌ه�
 ## مستندات
 
 - [نصب و راه‌اندازی ایجنت](../installation.md)
-- [راهنمای CLI و کاتالوگ 31 ابزار MCP](../cli-and-mcp.md)
+- [راهنمای CLI و کاتالوگ 32 ابزار MCP](../cli-and-mcp.md)
 - [ماتریس فنی دفاع Counter-REA](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [گزارش تجربی REA و ارزیابی قرمز-آبی](../redteam/empirical-rea-validation.md)
 - [سلب مسؤولیت](../../DISCLAIMER.md) · [مجوز MIT](../../LICENSE)

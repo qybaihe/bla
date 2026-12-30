@@ -211,7 +211,7 @@ White-box ceiling: intact റൺടൈം സീഡ് പൂർണ്ണമാ�
 ## ഡോക്യുമെന്റേഷൻ
 
 - [ഇൻസ്റ്റലേഷനും ഏജന്റ് സജ്ജീകരണവും](../installation.md)
-- [CLI & 31-ടൂൾ MCP കാറ്റലോഗ്](../cli-and-mcp.md)
+- [CLI & 32-ടൂൾ MCP കാറ്റലോഗ്](../cli-and-mcp.md)
 - [Counter-REA സാങ്കേതിക ഡിഫൻസ് മാട്രിക്സ്](../../.agents/skills/blind-llm-agents/references/counter-rea-matrix.md)
 - [Empirical REA & റെഡ്-ബ്ലൂ റിപ്പോർട്ട്](../redteam/empirical-rea-validation.md)
 - [ഡിസ്ക്ലെയ്മർ](../../DISCLAIMER.md) · [MIT ലൈസൻസ്](../../LICENSE)
