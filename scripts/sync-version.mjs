@@ -188,6 +188,32 @@ for (const rel of ["STATE.md", "NIGHTLY.md", ".agents/skills/blind-llm-agents/SK
   }
 }
 
+// SECURITY.md's supported-versions table names the minor line that receives
+// fixes. A partial bump left it at 3.10.x while the package shipped 3.16.0, so
+// stamp the current line and the next-older line with every release bump.
+{
+  const [major, minor] = version.split(".").map((part) => Number.parseInt(part, 10));
+  const line = `${major}.${minor}.x`;
+  const earlier = minor > 0 ? `${major}.${minor - 1}.x and earlier` : `${major - 1}.x and earlier`;
+  const securityPath = resolve(root, "SECURITY.md");
+  try {
+    const securityText = readFileSync(securityPath, "utf8");
+    const next = securityText
+      .replace(/(\|\s*\d+\.\d+\.x\s*\|\s*Yes\s*\|)/, `| ${line} | Yes |`)
+      .replace(/(\|\s*\d+\.\d+\.x and earlier\s*\|\s*No\s*\|)/, `| ${earlier} | No |`);
+    if (!next.includes(`| ${line} | Yes |`) || !next.includes(`| ${earlier} | No |`)) {
+      failures.push(
+        `SECURITY.md: supported-versions table rows were not found; refusing to report an unsynced table as synced`,
+      );
+    } else if (next !== securityText) {
+      writeFileSync(securityPath, next, "utf8");
+      console.log(`Synced SECURITY.md supported versions -> ${line}`);
+    }
+  } catch (err) {
+    noteSkip("SECURITY.md", err);
+  }
+}
+
 if (failures.length > 0) {
   console.error(
     `sync-version: ${failures.length} version surface(s) are present but were not updated:`
