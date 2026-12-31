@@ -1,7 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+
+/**
+ * Discovery `lstat`s a matrix, then reads it. The read must go through the
+ * bounded, no-follow reader so a matrix swapped for another file between the
+ * `lstat` and the open is refused instead of parsed.
+ */
+let swapPath = "";
+let swapSource = "";
+let armed = false;
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    openSync: (...args: Parameters<typeof actual.openSync>) => {
+      if (armed && String(args[0]) === swapPath) {
+        armed = false;
+        actual.renameSync(swapSource, swapPath);
+      }
+      return actual.openSync(...args);
+    },
+  };
+});
+
 import {
   buildInterleavedCoverageMatrix,
   discoverAndLintIntegrityCoverage,
@@ -15,11 +39,20 @@ const MATRIX = JSON.stringify(
   }),
 );
 
+const SWAPPED_MATRIX = JSON.stringify(
+  buildInterleavedCoverageMatrix({
+    fileNodes: ["b.cjs"],
+    checkerHosts: ["b.cjs"],
+    expectedSha256: { "b.cjs": "1".repeat(64) },
+  }),
+);
+
 function withScratch(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "bla-coverage-read-"));
   try {
     fn(dir);
   } finally {
+    armed = false;
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -72,6 +105,28 @@ describe("integrity coverage matrix discovery stays inside the tree", () => {
       expect(found).toHaveLength(1);
       expect(found[0]!.parseError).toBe("matrix-too-large");
       expect(found[0]!.ok).toBe(false);
+    });
+  });
+
+  it("refuses a matrix swapped for another file between lstat and open", () => {
+    withScratch((dir) => {
+      const matrixPath = join(dir, "integrity-coverage.json");
+      writeFileSync(matrixPath, MATRIX, "utf8");
+      const replacement = join(dir, "replacement.json");
+      writeFileSync(replacement, SWAPPED_MATRIX, "utf8");
+      swapPath = matrixPath;
+      swapSource = replacement;
+      armed = true;
+
+      const found = discoverAndLintIntegrityCoverage(dir);
+
+      expect(armed).toBe(false); // the swap ran before the open
+      expect(found).toHaveLength(1);
+      expect(found[0]!.ok).toBe(false);
+      expect(found[0]!.parseError).toBe("matrix-not-regular");
+      expect(found[0]!.matrix).toBeNull();
+      // Neither the checked matrix nor the swapped one is trusted.
+      expect(JSON.stringify(found[0])).not.toContain("b.cjs");
     });
   });
 });

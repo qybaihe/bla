@@ -9,8 +9,9 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 
 export const INTEGRITY_COVERAGE_SCHEMA = "bla-integrity-coverage/v1" as const;
 
@@ -450,7 +451,13 @@ export function discoverAndLintIntegrityCoverage(
       // read out of the tree; require a real regular file within the size cap.
       if (!st.isFile() || !MATRIX_NAMES.has(name)) continue;
       files += 1;
-      if (st.size > MAX_COVERAGE_MATRIX_BYTES) {
+      // The `lstat` above is not a guard on its own. Read through the bounded,
+      // no-follow reader so a matrix swapped for a link or another file between
+      // that check and the open is refused instead of parsed, and the size cap
+      // is enforced on the opened descriptor.
+      const read = readBoundedRegularFile(full, MAX_COVERAGE_MATRIX_BYTES);
+      if (read.kind === "missing") continue;
+      if (read.kind !== "ok") {
         out.push({
           schema: INTEGRITY_COVERAGE_SCHEMA,
           ok: false,
@@ -461,15 +468,18 @@ export function discoverAndLintIntegrityCoverage(
           missingHashNodes: [],
           invalidHashNodes: [],
           checkerCount: 0,
-          oneLineAdvice: `ERROR: integrity-coverage.json exceeds the ${MAX_COVERAGE_MATRIX_BYTES}-byte read cap and was not parsed.`,
+          oneLineAdvice:
+            read.kind === "too-large"
+              ? `ERROR: integrity-coverage.json exceeds the ${MAX_COVERAGE_MATRIX_BYTES}-byte read cap and was not parsed.`
+              : `ERROR: integrity-coverage.json is not a regular file that stayed unchanged while being read (${read.detail}) and was not parsed.`,
           path: full,
           matrix: null,
-          parseError: "matrix-too-large",
+          parseError: read.kind === "too-large" ? "matrix-too-large" : "matrix-not-regular",
         });
         continue;
       }
       try {
-        const raw = JSON.parse(readFileSync(full, "utf8")) as CoverageMatrix;
+        const raw = JSON.parse(read.bytes.toString("utf8")) as CoverageMatrix;
         const ev = evaluateCoverageMatrix(raw);
         out.push({ ...ev, path: full, matrix: raw });
       } catch (err) {
