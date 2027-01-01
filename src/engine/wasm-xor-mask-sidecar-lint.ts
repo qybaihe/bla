@@ -484,8 +484,12 @@ export function lintWasmXorMaskSidecarBuffer(
 
 export function lintWasmXorMaskSidecarFile(filePath: string): WasmXorMaskSidecarReport {
   const abs = resolve(filePath);
-  if (!existsSync(abs) || !statSync(abs).isFile()) {
-    return emptyReport(abs, "000000000000", `File not found: ${abs}`);
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
+    throw new Error(`wasm-xor-mask-sidecar target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`wasm-xor-mask-sidecar target is not a regular file: ${abs}`);
   }
   const { buf, truncated } = readWasmScanPrefix(abs);
   return lintWasmXorMaskSidecarBuffer(buf, {
