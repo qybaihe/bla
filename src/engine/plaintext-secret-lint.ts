@@ -839,11 +839,17 @@ function extractLiteralsDetailed(
   source: string,
   state?: { nestingTruncated: boolean },
 ): LiteralExtraction {
-  if (HTML_SNIFF_RE.test(source) || /<script\b/i.test(source)) {
+  if (HTML_SNIFF_RE.test(source)) {
     return { literals: extractLiteralsFromHtml(source), exact: false };
   }
+  // Real JavaScript containing a "<script>" string is still JavaScript: parse it
+  // before treating a <script marker as an HTML document, or the AST-only cases
+  // (concatenations, escaped literals, regex patterns) are skipped.
   const viaAst = extractLiteralsFromJsAst(source);
   if (viaAst !== null) return { literals: viaAst, exact: true };
+  if (/<script\b/i.test(source)) {
+    return { literals: extractLiteralsFromHtml(source), exact: false };
+  }
   return { literals: scanStringLiterals(source, 1, state), exact: false };
 }
 
