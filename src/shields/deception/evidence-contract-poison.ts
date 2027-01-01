@@ -1,4 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 
 export interface CompetingExplanationLure {
@@ -82,7 +83,7 @@ export function generateEvidenceContractPoison(
     `const evidenceLedger_${tag} = Object.freeze([`,
     ...selected.map(
       (l) =>
-        `  Object.freeze(${JSON.stringify({
+        `  Object.freeze(${jsStringLiteral({
           id: l.evidenceAnchorId,
           symbol: l.observedSymbol,
           architectureNote: l.inducedInference,

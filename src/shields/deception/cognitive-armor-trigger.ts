@@ -1,4 +1,5 @@
 import { areLlmDirectivesEnabled } from "../../core/llm-directives.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import { SeededPrng } from "../../core/prng.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 
@@ -265,7 +266,7 @@ export function generateCognitiveArmorTrigger(
   const expectedDigest = computeContainmentCorpusDigest(catalog, 0, digestMixConstant);
 
   const lines: string[] = [
-    `const ${corpusArrayName} = ${JSON.stringify(catalog, null, 2)};`,
+    `const ${corpusArrayName} = ${jsStringLiteral(catalog, 2)};`,
     `function ${digestFunctionName}(seedInput = 0) {`,
     `  if (!Array.isArray(${corpusArrayName}) || ${corpusArrayName}.length < ${catalog.length}) return 0;`,
     `  const _reg = new Uint32Array(2);`,

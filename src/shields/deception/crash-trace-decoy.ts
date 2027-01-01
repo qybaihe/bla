@@ -1,4 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 
 export interface CrashTraceDecoyResult {
@@ -37,7 +38,7 @@ export function generateCrashTraceDecoy(
 
   const code = [
     `function crashSignalHandler_${tag}(signalCode = 0) {`,
-    `  const _table = ${JSON.stringify(selected)};`,
+    `  const _table = ${jsStringLiteral(selected)};`,
     `  return _table[signalCode % _table.length];`,
     `}`,
   ].join("\n");

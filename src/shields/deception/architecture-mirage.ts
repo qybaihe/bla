@@ -1,4 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 
 export interface ArchitectureMirageResult {
@@ -45,7 +46,7 @@ export function generateArchitectureMirage(
     `const grpcServiceMirage_${tag} = Object.freeze({`,
     `  protoPackage: "${decoyProtoPackage}",`,
     `  transport: "vsock://16:9443/grpc+tls13",`,
-    `  methods: Object.freeze(${JSON.stringify(selectedMethods)}),`,
+    `  methods: Object.freeze(${jsStringLiteral(selectedMethods)}),`,
     `  dispatchFrame(methodIdx = 0, payload = null) {`,
     `    const route = this.methods[methodIdx % this.methods.length];`,
     `    return { route, delegatedToEnclave: true, localFallback: Boolean(payload) };`,

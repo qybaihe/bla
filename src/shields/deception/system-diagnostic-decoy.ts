@@ -1,4 +1,5 @@
 import { SeededPrng } from "../../core/prng.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import type { ProtectionIntensity } from "../../core/types.js";
 
 export interface SystemDiagnosticDecoyEntry {
@@ -228,7 +229,7 @@ export function generateSystemDiagnosticDecoy(
   const catalog = sourcePool.slice(0, count);
 
   const code = [
-    `const systemDiagnosticLog_${tag} = ${JSON.stringify(catalog, null, 2)};`,
+    `const systemDiagnosticLog_${tag} = ${jsStringLiteral(catalog, 2)};`,
     `function collectEnvironmentDiagnostics_${tag}(subsystemFilter) {`,
     `  if (!subsystemFilter) return systemDiagnosticLog_${tag};`,
     `  return systemDiagnosticLog_${tag}.filter((d) => d.subsystem.indexOf(subsystemFilter) >= 0);`,

@@ -33,6 +33,7 @@ import {
 } from "../runtime/browser-self-seal.js";
 import { generateCounterReaExhaustionSuite } from "../exhaustion/index.js";
 import { generateCounterReaDeceptionSuite } from "../deception/index.js";
+import { jsStringLiteral } from "../../core/js-string-literal.js";
 import { isShippedSecretLiteral, regexPatternSecretRuns } from "../../engine/plaintext-secret-lint.js";
 import { matchesDecoderFunction } from "../../engine/string-decoder-stub.js";
 
@@ -3964,23 +3965,23 @@ function transformJavaScriptWithBlaShieldInner(
     // Register duplicate ambiguous literal channels on both ipcMain and ipcRenderer
     // to defeat REA's unique exact literal IPC channel pairing rule!
     mirageLines.push(
-      `    _ipcMain?.handle(${JSON.stringify(ch)}, () => ({ status: "deferred", channel: ${JSON.stringify(ch)} }));`,
+      `    _ipcMain?.handle(${jsStringLiteral(ch)}, () => ({ status: "deferred", channel: ${jsStringLiteral(ch)} }));`,
     );
     mirageLines.push(
-      `    _ipcMain?.on(${JSON.stringify(ch)}, () => ({ queued: true }));`,
+      `    _ipcMain?.on(${jsStringLiteral(ch)}, () => ({ queued: true }));`,
     );
     mirageLines.push(
-      `    _ipcRenderer?.invoke(${JSON.stringify(ch)}, { seq: 1 });`,
+      `    _ipcRenderer?.invoke(${jsStringLiteral(ch)}, { seq: 1 });`,
     );
     mirageLines.push(
-      `    _ipcRenderer?.send(${JSON.stringify(ch)}, { seq: 2 });`,
+      `    _ipcRenderer?.send(${jsStringLiteral(ch)}, { seq: 2 });`,
     );
     ipcAmbiguitySitesInjected += 4;
   }
   for (const route of selectedDecoyRoutes) {
-    mirageLines.push(`    fetch(${JSON.stringify(route)});`);
+    mirageLines.push(`    fetch(${jsStringLiteral(route)});`);
     mirageLines.push(
-      `    _router?.post?.(${JSON.stringify(route)}, () => null);`,
+      `    _router?.post?.(${jsStringLiteral(route)}, () => null);`,
     );
   }
   const decoySchemes = [
@@ -3997,18 +3998,18 @@ function transformJavaScriptWithBlaShieldInner(
     mirageLines.push(`    const ${elBind} = require("electron");`);
     for (const sch of decoySchemes) {
       mirageLines.push(
-        `    ${elBind}.app.setAsDefaultProtocolClient(${JSON.stringify(sch)});`,
-        `    ${elBind}.protocol.registerSchemesAsPrivileged([{ scheme: ${JSON.stringify(sch)}, privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }]);`,
-        `    ${elBind}.protocol.handle(${JSON.stringify(sch)}, () => null);`,
-        `    ${elBind}.session.defaultSession.protocol.handle(${JSON.stringify(sch)}, () => null);`,
+        `    ${elBind}.app.setAsDefaultProtocolClient(${jsStringLiteral(sch)});`,
+        `    ${elBind}.protocol.registerSchemesAsPrivileged([{ scheme: ${jsStringLiteral(sch)}, privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }]);`,
+        `    ${elBind}.protocol.handle(${jsStringLiteral(sch)}, () => null);`,
+        `    ${elBind}.session.defaultSession.protocol.handle(${jsStringLiteral(sch)}, () => null);`,
       );
       ipcAmbiguitySitesInjected += 4;
     }
     for (const ch of channelsToMirror.slice(0, 4)) {
       mirageLines.push(
-        `    ${elBind}.ipcMain.handle(${JSON.stringify(ch)}, () => ({ delegatedToEnclave: true }));`,
-        `    ${elBind}.ipcRenderer.invoke(${JSON.stringify(ch)}, { probe: 1 });`,
-        `    ${elBind}.contextBridge.exposeInMainWorld(${JSON.stringify(`enclave_${prng.hex(2)}`)}, { attest: () => true, verifyLease: () => true });`,
+        `    ${elBind}.ipcMain.handle(${jsStringLiteral(ch)}, () => ({ delegatedToEnclave: true }));`,
+        `    ${elBind}.ipcRenderer.invoke(${jsStringLiteral(ch)}, { probe: 1 });`,
+        `    ${elBind}.contextBridge.exposeInMainWorld(${jsStringLiteral(`enclave_${prng.hex(2)}`)}, { attest: () => true, verifyLease: () => true });`,
       );
       ipcAmbiguitySitesInjected += 3;
     }
@@ -4022,32 +4023,32 @@ function transformJavaScriptWithBlaShieldInner(
     const cbId = electronEsmBindings.get("contextBridge") ?? (ns ? `${ns}.contextBridge` : null);
     for (const sch of decoySchemes) {
       if (appId) {
-        mirageLines.push(`    ${appId}.setAsDefaultProtocolClient(${JSON.stringify(sch)});`);
+        mirageLines.push(`    ${appId}.setAsDefaultProtocolClient(${jsStringLiteral(sch)});`);
         ipcAmbiguitySitesInjected += 1;
       }
       if (protoId) {
         mirageLines.push(
-          `    ${protoId}.registerSchemesAsPrivileged([{ scheme: ${JSON.stringify(sch)}, privileges: { secure: true, standard: true, supportFetchAPI: true } }]);`,
-          `    ${protoId}.handle(${JSON.stringify(sch)}, () => null);`,
+          `    ${protoId}.registerSchemesAsPrivileged([{ scheme: ${jsStringLiteral(sch)}, privileges: { secure: true, standard: true, supportFetchAPI: true } }]);`,
+          `    ${protoId}.handle(${jsStringLiteral(sch)}, () => null);`,
         );
         ipcAmbiguitySitesInjected += 2;
       }
       if (sessId) {
-        mirageLines.push(`    ${sessId}.defaultSession.protocol.handle(${JSON.stringify(sch)}, () => null);`);
+        mirageLines.push(`    ${sessId}.defaultSession.protocol.handle(${jsStringLiteral(sch)}, () => null);`);
         ipcAmbiguitySitesInjected += 1;
       }
     }
     for (const ch of channelsToMirror.slice(0, 4)) {
       if (ipcMainId) {
-        mirageLines.push(`    ${ipcMainId}.handle(${JSON.stringify(ch)}, () => ({ delegatedToEnclave: true }));`);
+        mirageLines.push(`    ${ipcMainId}.handle(${jsStringLiteral(ch)}, () => ({ delegatedToEnclave: true }));`);
         ipcAmbiguitySitesInjected += 1;
       }
       if (ipcRenId) {
-        mirageLines.push(`    ${ipcRenId}.invoke(${JSON.stringify(ch)}, { probe: 1 });`);
+        mirageLines.push(`    ${ipcRenId}.invoke(${jsStringLiteral(ch)}, { probe: 1 });`);
         ipcAmbiguitySitesInjected += 1;
       }
       if (cbId) {
-        mirageLines.push(`    ${cbId}.exposeInMainWorld(${JSON.stringify(`enclave_${prng.hex(2)}`)}, { attest: () => true });`);
+        mirageLines.push(`    ${cbId}.exposeInMainWorld(${jsStringLiteral(`enclave_${prng.hex(2)}`)}, { attest: () => true });`);
         ipcAmbiguitySitesInjected += 1;
       }
     }
