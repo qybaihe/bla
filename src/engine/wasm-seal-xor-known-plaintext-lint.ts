@@ -248,7 +248,8 @@ export function lintWasmSealXorKnownPlaintextBuffer(
   const sealPath = options.sealPath ?? null;
   let sealRaw = options.sealRaw ?? null;
   let sealOversized = false;
-  if (!sealRaw && sealPath && existsSync(sealPath)) {
+  let sealUnreadable = false;
+  if (!sealRaw && sealPath) {
     try {
       const st = statSync(sealPath);
       if (st.isFile() && st.size <= MAX_SCAN_BYTES) {
@@ -256,17 +257,23 @@ export function lintWasmSealXorKnownPlaintextBuffer(
       } else {
         sealOversized = true;
       }
-    } catch {
-      sealRaw = null;
+    } catch (error) {
+      // ENOENT is a missing seal (skip cleanly). Any other stat/read failure
+      // (EACCES, ELOOP, I/O) means a requested seal was not inspected; report
+      // it as truncated instead of returning the same clean skip as no seal.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") sealUnreadable = true;
     }
   }
-  if (sealOversized) {
+  if (sealOversized || sealUnreadable) {
     return {
       ...emptyReport(
         pathLabel,
         sealPath,
         sha256Prefix,
-        `seal.json is larger than ${MAX_SCAN_BYTES} bytes, so it was not read; the seal XOR known-plaintext lint did not run.`,
+        sealUnreadable
+          ? `seal.json could not be read; the seal XOR known-plaintext lint did not run.`
+          : `seal.json is larger than ${MAX_SCAN_BYTES} bytes, so it was not read; the seal XOR known-plaintext lint did not run.`,
       ),
       truncated: true,
     };
