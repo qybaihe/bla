@@ -39,8 +39,15 @@ export function computeAsarHeaderSha256(asarBytes: Buffer): string | undefined {
   if (asarBytes.length < 16) return undefined;
   if (asarBytes.readUInt32LE(0) !== 4) return undefined;
   const headerSize = asarBytes.readUInt32LE(4);
+  const innerPickleSize = asarBytes.readUInt32LE(8);
   const jsonStringSize = asarBytes.readUInt32LE(12);
+  // Mirror the ASAR reader framing checks: the header boundary is
+  // 8 + headerSize, the inner pickle needs its 4-byte length prefix, and the
+  // JSON string must fit inside the declared header as well as the buffer.
   if (headerSize < 8 || 8 + headerSize > asarBytes.length) return undefined;
+  if (innerPickleSize < 4) return undefined;
+  if (jsonStringSize === 0) return undefined;
+  if (16 + jsonStringSize > 8 + headerSize) return undefined;
   if (16 + jsonStringSize > asarBytes.length) return undefined;
   return createHash("sha256")
     .update(asarBytes.subarray(16, 16 + jsonStringSize))
