@@ -101,7 +101,7 @@ const ROUNDS_NAME = /\b(?:rounds|ROUNDS)\b/;
 const CIPHER_NAME = /\b(?:cipherHex|cipher|CIPHER)\b/;
 const CLEN_NAME = /\b(?:clen|cLen|cipherLen)\b/;
 
-const WASM_INSTANTIATE = /WebAssembly\.instantiate\b/;
+const WASM_INSTANTIATE = /WebAssembly\s*\.\s*(?:instantiate(?:Streaming)?|Instance)\b/;
 
 const JS_EXT = /\.(?:[cm]?js|tsx?|mts|cts)$/i;
 

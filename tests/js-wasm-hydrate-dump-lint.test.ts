@@ -84,6 +84,37 @@ describe("js-wasm-hydrate-dump lint (red-blue round-5)", () => {
     expect(report.shouldRefuseBankrupt).toBe(true);
   });
 
+  it("refuses a hydrate param dump that loads WASM with instantiateStreaming", () => {
+    const src = `
+      async function unlock(view) {
+        const u8 = new Uint8Array(memory.buffer);
+        const salt = view.readInt32LE(0);
+        const rounds = 40;
+        const { instance } = await WebAssembly.instantiateStreaming(fetch("core.wasm"), {});
+        return instance.exports;
+      }
+      module.exports = { unlock };
+    `;
+    const report = lintJsWasmHydrateDumpSource(src, { path: "license.cjs" });
+    expect(report.shouldRefuseBankrupt).toBe(true);
+    expect(report.findings.some((f) => f.id === "js-wasm-hydrate-param-dump")).toBe(true);
+  });
+
+  it("refuses a hydrate param dump that constructs WebAssembly.Instance", () => {
+    const src = `
+      function unlock(view, bytes) {
+        const u8 = new Uint8Array(memory.buffer);
+        const rounds = view.readInt32LE(0);
+        const cipher = "00ff";
+        return new WebAssembly.Instance(new WebAssembly.Module(bytes));
+      }
+      module.exports = { unlock };
+    `;
+    const report = lintJsWasmHydrateDumpSource(src, { path: "license.cjs" });
+    expect(report.shouldRefuseBankrupt).toBe(true);
+    expect(report.findings.some((f) => f.id === "js-wasm-hydrate-param-dump")).toBe(true);
+  });
+
   it("does not refuse the round-6 unlock-in-WASM license fixture when present", () => {
     const path = "/workspace/bla-redblue/round-6/target/license.cjs";
     if (!existsSync(path)) return;
