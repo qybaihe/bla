@@ -246,3 +246,4 @@ export {
   buildCanaryAndDiagnosticPayloads,
   type FormatDeceptionPayloads,
 } from "./format-payloads.js";
+export type { DiagnosticTargetPlatform } from "./system-diagnostic-decoy.js";
