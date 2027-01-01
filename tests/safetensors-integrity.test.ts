@@ -58,6 +58,20 @@ describe("Safetensors format and tensor preservation (not inference)", () => {
     expect(inspectModelBuffer(result.buffer)).toMatchObject({ validModel: true, tensorCount: 3, exceedsReaNestingLimit: true });
   });
 
+  it("keeps a valid model valid when an extension value nests deeper than the call stack", () => {
+    // JSON.parse accepts this depth; the old recursive depth walk overflowed.
+    const depth = 12_000;
+    const bytes = rawHeader(
+      `{"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4],"ext":${"[".repeat(depth)}${"]".repeat(depth)}}}`,
+      data.subarray(0, 4),
+    );
+    expect(inspectModelBuffer(bytes)).toMatchObject({
+      validModel: true,
+      format: "safetensors",
+      exceedsReaNestingLimit: true,
+    });
+  });
+
   it("trips REA MODEL_JSON_NESTING while remaining structurally valid", () => {
     const result = protectSafetensorsBuffer(original, { intensity: "bankrupt", seed: "rea-nest" });
     expect(result.triggeredJsonNestingBreaker).toBe(true);

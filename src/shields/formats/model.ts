@@ -71,19 +71,34 @@ function deriveModelMetadataVocabulary(prng: SeededPrng): ModelMetadataVocabular
   };
 }
 
-/** Maximum JSON container depth of `value` (primitive = 0, object/array = 1 + deepest child). */
-function jsonValueDepth(value: unknown): number {
-  if (Array.isArray(value)) {
-    let deepest = 0;
-    for (const item of value) deepest = Math.max(deepest, jsonValueDepth(item));
-    return 1 + deepest;
+/**
+ * Maximum JSON container depth of `value` (primitive = 0, object/array = 1 +
+ * deepest child). Walks with an explicit stack and stops once the depth passes
+ * `limit`, so a deeply nested extension value cannot overflow the call stack
+ * and turn a valid model into `format: "unknown"`.
+ */
+function jsonValueDepth(
+  value: unknown,
+  limit: number = REA_INTERNAL_LIMITS.MODEL_MAX_JSON_NESTING,
+): number {
+  let deepest = 0;
+  const stack: Array<{ readonly node: unknown; readonly depth: number }> = [
+    { node: value, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    const children = Array.isArray(node)
+      ? node
+      : isRecord(node)
+        ? Object.values(node)
+        : undefined;
+    if (children === undefined) continue;
+    const childDepth = depth + 1;
+    if (childDepth > deepest) deepest = childDepth;
+    if (childDepth > limit) return childDepth;
+    for (const child of children) stack.push({ node: child, depth: childDepth });
   }
-  if (isRecord(value)) {
-    let deepest = 0;
-    for (const child of Object.values(value)) deepest = Math.max(deepest, jsonValueDepth(child));
-    return 1 + deepest;
-  }
-  return 0;
+  return deepest;
 }
 
 /**
