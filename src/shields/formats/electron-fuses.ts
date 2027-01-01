@@ -211,14 +211,16 @@ export function inspectElectronFusesBuffer(
   for (const off of offsets) {
     const wireStart = off + ELECTRON_FUSE_SENTINEL_BYTES.length;
     if (wireStart + 2 > bytes.length) {
-      return makeEmptyResult("unsupported", "truncated fuse header");
+      unsupportedReason = "truncated fuse header";
+      continue;
     }
 
     const version = bytes[wireStart]!;
     const len = bytes[wireStart + 1]!;
 
     if (wireStart + 2 + len > bytes.length) {
-      return makeEmptyResult("unsupported", "truncated fuse wire");
+      unsupportedReason = "truncated fuse wire";
+      continue;
     }
 
     if (version !== 1) {
@@ -232,11 +234,15 @@ export function inspectElectronFusesBuffer(
     }
 
     const wire = bytes.subarray(wireStart + 2, wireStart + 2 + len);
+    let validWire = true;
     for (let i = 0; i < wire.length; i++) {
       if (!isValidWireByte(wire[i]!)) {
-        return makeEmptyResult("unsupported", "invalid fuse wire byte");
+        unsupportedReason = "invalid fuse wire byte";
+        validWire = false;
+        break;
       }
     }
+    if (!validWire) continue;
 
     // BLA decoy sentinels contain 0x39 ('9') wire markers
     if (wire.includes(ELECTRON_FUSE_STATE.DECOY)) {
