@@ -1043,7 +1043,12 @@ export function rebuildDex(layout: DexLayout, options: RebuildDexOptions = {}): 
     } satisfies DexStringItem;
   });
   const strings: DexStringItem[] = [...kept, ...appended];
+  const seenAppended = new Set<string>();
   for (const extra of appended) {
+    if (seenAppended.has(extra.text)) {
+      throw new Error("duplicate appended DEX sidecar string");
+    }
+    seenAppended.add(extra.text);
     if (kept.some((s) => compareDexUtf16(s.text, extra.text) >= 0)) {
       throw new Error("appended DEX sidecar string must sort after every existing pool entry");
     }
@@ -1148,6 +1153,7 @@ export function rebuildDex(layout: DexLayout, options: RebuildDexOptions = {}): 
 
   let remap: (off: number) => number = (off) => off;
   let assigned = assign(remap);
+  let converged = false;
   for (let iter = 0; iter < 8; iter++) {
     const offsets = assigned.offsets;
     remap = (off: number): number => {
@@ -1170,7 +1176,13 @@ export function rebuildDex(layout: DexLayout, options: RebuildDexOptions = {}): 
       }
     }
     assigned = nextAssigned;
-    if (same) break;
+    if (same) {
+      converged = true;
+      break;
+    }
+  }
+  if (!converged) {
+    throw new Error("DEX rebuild offset layout did not converge after 8 iterations");
   }
 
   const { offsets, mapOff, dataOff } = assigned;
@@ -1184,13 +1196,18 @@ export function rebuildDex(layout: DexLayout, options: RebuildDexOptions = {}): 
         cursor += pad;
       }
     }
-    const at = offsets.get(item.key)!;
-    if (at !== cursor) {
-      // Should not happen after the align loop above matches assign().
-      if (at > cursor) {
-        dataChunks.push({ offset: cursor, bytes: Buffer.alloc(at - cursor, 0) });
-        cursor = at;
-      }
+    const at = offsets.get(item.key);
+    if (at === undefined) {
+      throw new Error(`DEX rebuild lost offset for ${item.key}`);
+    }
+    if (at < cursor) {
+      throw new Error(
+        `DEX rebuild placement overlap for ${item.key}: offset ${at} is before cursor ${cursor}`,
+      );
+    }
+    if (at > cursor) {
+      dataChunks.push({ offset: cursor, bytes: Buffer.alloc(at - cursor, 0) });
+      cursor = at;
     }
     const bytes = item.bytes(remap);
     dataChunks.push({ offset: at, bytes });
