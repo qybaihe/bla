@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,6 +96,45 @@ describe("verify sidecar proof from an integrity-coverage matrix", () => {
       JSON.stringify({
         schema: "bla-integrity-coverage/v1",
         expectedSha256: { "other.cjs": createHash("sha256").update(alteredSibling).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    const report = verifyTarget(target, undefined, { autoDetectBindings: true });
+    const check = report.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
+    expect(check?.passed).toBe(false);
+    expect(report.overallPassed).toBe(false);
+  });
+
+  it("does not let a target-only matrix replace the target's own preamble", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-target-pins-preamble-"));
+    tempDirs.push(dir);
+    const target = join(dir, "license.cjs");
+    const sibling = join(dir, "other.cjs");
+    const original = join(dir, "license.original.cjs");
+    writeFileSync(original, 'module.exports = { check: (key) => key === "ENT-2026-SECRET-AB12CD34" };\n', "utf8");
+    writeFileSync(sibling, "module.exports = { other: 1 };\n", "utf8");
+
+    const protectedRes = protectTarget({
+      inputPath: original,
+      outputPath: target,
+      intensity: "balanced",
+      seed: "verify-target-pins-preamble",
+      honeySourceMaps: false,
+      sidecarEntangle: true,
+      sidecarEntanglePaths: ["other.cjs"],
+    });
+    expect(protectedRes.sidecarEntangle).toBe(true);
+    // Alter the bound sibling, then pin only the target (not the sibling) in a
+    // matrix. The matrix alone passes; the target's own preamble still expects
+    // the original sibling digest and must fail.
+    writeFileSync(sibling, "module.exports = { other: 2 };\n", "utf8");
+    const targetBytes = readFileSync(target);
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "license.cjs": createHash("sha256").update(targetBytes).digest("hex") },
       }),
       "utf8",
     );

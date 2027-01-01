@@ -333,6 +333,21 @@ function verifyBoundSidecarsOffline(
           };
         }
       }
+      // A matrix proves only the digests it pins. When the target also carries
+      // its own sidecar claim (JS/Python strip⇒fail preamble, or an ASAR
+      // note/preamble), that claim must still hold: stripping a sibling and
+      // dropping a matching target-only matrix next to the artifact must not
+      // turn a tamper failure into a pass.
+      const claimed = verifyClaimedSidecars(
+        absTarget,
+        format,
+        targetBytes,
+        bindingDetectedOrRequired,
+        true,
+      );
+      if (claimed.applicable && !claimed.ok) {
+        return { applicable: true, ok: false, reason: claimed.reason };
+      }
       return { applicable: true, ok: true };
     } catch (err) {
       return {
@@ -343,6 +358,16 @@ function verifyBoundSidecarsOffline(
     }
   }
 
+  return verifyClaimedSidecars(absTarget, format, targetBytes, bindingDetectedOrRequired, false);
+}
+
+function verifyClaimedSidecars(
+  absTarget: string,
+  format: ArtifactFormat,
+  targetBytes: Buffer,
+  bindingDetectedOrRequired: boolean,
+  requireArtifactClaim: boolean,
+): OfflineSidecarResult {
   if (format === "javascript" || format === "typescript" || format === "python-source") {
     const text = targetBytes.toString("utf8");
     const isJs = format !== "python-source";
@@ -370,6 +395,25 @@ function verifyBoundSidecarsOffline(
         };
       }
       return { applicable: true, ok: true };
+    } catch (err) {
+      return {
+        applicable: true,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  if (
+    requireArtifactClaim &&
+    format === "electron-asar" &&
+    asarClaimsSidecarBinding(targetBytes)
+  ) {
+    try {
+      const result = verifySidecarTarget(absTarget);
+      return result.ok
+        ? { applicable: true, ok: true }
+        : { applicable: true, ok: false, reason: result.reason };
     } catch (err) {
       return {
         applicable: true,
