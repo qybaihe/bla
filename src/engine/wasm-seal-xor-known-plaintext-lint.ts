@@ -359,8 +359,12 @@ export function lintWasmSealXorKnownPlaintextFile(
   sealPathExplicit?: string,
 ): WasmSealXorKnownPlaintextReport {
   const abs = resolve(wasmPath);
-  if (!existsSync(abs) || !statSync(abs).isFile()) {
-    return emptyReport(abs, null, "000000000000", `File not found: ${abs}`);
+  const stats = statSync(abs, { throwIfNoEntry: false });
+  if (stats === undefined) {
+    throw new Error(`wasm-seal-xor-known-plaintext target not found: ${abs}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(`wasm-seal-xor-known-plaintext target is not a regular file: ${abs}`);
   }
   const { buf, truncated } = readWasmScanPrefix(abs);
   const sealPaths = listSiblingSealCandidates(abs, sealPathExplicit);
