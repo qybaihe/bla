@@ -381,4 +381,29 @@ describe("plaintext-secret lint (escaped and split literals)", () => {
     expect(benign.findings).toEqual([]);
     expect(benign.shouldRefuseBankrupt).toBe(false);
   });
+
+  it("keeps JavaScript AST extraction when a JS file contains a <script> string", () => {
+    const report = lintPlaintextSecretsSource(
+      [
+        'const banner = "<script>";',
+        'const token = "7f3a9c2e1b8d4f6a" + "0e5c9b7d3a1f8e6c";',
+        "module.exports = { banner, token };",
+      ].join("\n"),
+      { path: "bundle.js" },
+    );
+    expect(report.findings.map((f) => f.id)).toContain("plaintext-b64-or-hex");
+    expect(report.shouldRefuseBankrupt).toBe(true);
+  });
+
+  it("cooks an escaped flag literal in a JS file that also contains <script>", () => {
+    const report = lintPlaintextSecretsSource(
+      [
+        'const banner = "<script>";',
+        'const flag = "\\u0046LAG{bla_demo_value}";',
+        "module.exports = { banner, flag };",
+      ].join("\n"),
+      { path: "bundle.js" },
+    );
+    expect(report.findings.map((f) => f.literal)).toContain("FLAG{bla_demo_value}");
+  });
 });
