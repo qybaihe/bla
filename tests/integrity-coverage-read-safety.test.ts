@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -127,6 +127,27 @@ describe("integrity coverage matrix discovery stays inside the tree", () => {
       expect(found[0]!.matrix).toBeNull();
       // Neither the checked matrix nor the swapped one is trusted.
       expect(JSON.stringify(found[0])).not.toContain("b.cjs");
+    });
+  });
+
+  it("reports an unreadable matrix as a gap instead of throwing EACCES", () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      return; // Windows and root ignore mode-000 read denial.
+    }
+    withScratch((dir) => {
+      const matrixPath = join(dir, "integrity-coverage.json");
+      writeFileSync(matrixPath, MATRIX, "utf8");
+      chmodSync(matrixPath, 0o000);
+      const gaps: string[] = [];
+      try {
+        const found = discoverAndLintIntegrityCoverage(dir, {
+          onUnreadableDirectory: (p) => gaps.push(p),
+        });
+        expect(found).toHaveLength(0);
+        expect(gaps).toEqual([matrixPath]);
+      } finally {
+        chmodSync(matrixPath, 0o600);
+      }
     });
   });
 });

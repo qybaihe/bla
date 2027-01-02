@@ -455,7 +455,15 @@ export function discoverAndLintIntegrityCoverage(
       // no-follow reader so a matrix swapped for a link or another file between
       // that check and the open is refused instead of parsed, and the size cap
       // is enforced on the opened descriptor.
-      const read = readBoundedRegularFile(full, MAX_COVERAGE_MATRIX_BYTES);
+      let read: ReturnType<typeof readBoundedRegularFile>;
+      try {
+        read = readBoundedRegularFile(full, MAX_COVERAGE_MATRIX_BYTES);
+      } catch {
+        // `readBoundedRegularFile` maps a failed `lstat` to `missing` but lets an
+        // `openSync` failure (EACCES, EPERM, a Windows sharing violation) throw.
+        options.onUnreadableDirectory?.(full);
+        continue;
+      }
       if (read.kind === "missing") continue;
       if (read.kind !== "ok") {
         out.push({
