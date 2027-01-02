@@ -104,6 +104,8 @@ export function emitCompileTimeNativeHeader(
   options: {
     readonly intensity?: ProtectionIntensity;
     readonly seed?: string | number;
+    /** Go package clause name for `bla_shield.go` (default: "main"). */
+    readonly packageName?: string;
   } = {},
 ): EmittedNativeHeader {
   const intensity = options.intensity ?? "balanced";
@@ -310,6 +312,10 @@ export function emitCompileTimeNativeHeader(
   }
 
   // Go (`bla_shield.go`)
+  const packageName = options.packageName ?? "main";
+  if (packageName === "_" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(packageName)) {
+    throw new Error(`Invalid Go package name: ${JSON.stringify(packageName)}`);
+  }
   const idPrng = prng.derive("native-header.go.names");
   const used = new Set<string>();
   const goSlotsName = drawDistinctIdentifier(idPrng, used, "pascal");
@@ -318,7 +324,7 @@ export function emitCompileTimeNativeHeader(
   const goSlots = Array.from({ length: 16 }, () => `0x${prng.hex(8)}`).join(", ");
   const lines: string[] = [
     `// Code generated for ${deriveAttestationBanner(prng)}. DO NOT EDIT.`,
-    "package main",
+    `package ${packageName}`,
     "",
     'import "sync/atomic"',
     "",
