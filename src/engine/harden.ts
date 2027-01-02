@@ -154,7 +154,9 @@ import {
   verifySelfSealSelfDigest,
 } from "../shields/runtime/self-seal.js";
 import type { BrowserSelfSealMode } from "../shields/runtime/browser-self-seal.js";
+import { readBoundedRegularFile } from "../core/bounded-read.js";
 import {
+  MAX_COVERAGE_MATRIX_BYTES,
   buildInterleavedCoverageMatrix,
   sha256Hex,
   withoutHostSelfCoverage,
@@ -2674,9 +2676,14 @@ function stageApplyCoverageMatrix(
   rootIsBuildOutput: boolean,
 ): string | undefined {
   if (rootIsBuildOutput) return matrixPath;
+  // The matrix is project-derived content: read it through the bounded,
+  // no-follow reader under the same size cap discovery enforced. A matrix that
+  // was swapped for a link or another file after the run wrote it is not staged.
+  const read = readBoundedRegularFile(matrixPath, MAX_COVERAGE_MATRIX_BYTES);
+  if (read.kind !== "ok") return undefined;
   let matrix: CoverageMatrix;
   try {
-    matrix = JSON.parse(readFileSync(matrixPath, "utf8")) as CoverageMatrix;
+    matrix = JSON.parse(read.bytes.toString("utf8")) as CoverageMatrix;
   } catch {
     return undefined;
   }

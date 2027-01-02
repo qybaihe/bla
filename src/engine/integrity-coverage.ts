@@ -330,8 +330,8 @@ export function finalizeCoverageMatrixHashes(
 
 
 
-/** Cap on a matrix file read during discovery — it is JSON, not an artifact. */
-const MAX_COVERAGE_MATRIX_BYTES = 8 * 1024 * 1024;
+/** Cap on a matrix file read — it is JSON, not an artifact. */
+export const MAX_COVERAGE_MATRIX_BYTES = 8 * 1024 * 1024;
 
 const MATRIX_NAMES = new Set([
   "integrity-coverage.json",
