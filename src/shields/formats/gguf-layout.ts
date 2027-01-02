@@ -292,6 +292,16 @@ export function rebuildGguf(
   options: GgufRebuildOptions = {},
 ): Buffer {
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  if (
+    !Number.isInteger(layout.alignment) ||
+    layout.alignment <= 0 ||
+    layout.alignment % 8 !== 0 ||
+    layout.alignment > MAX_ALIGNMENT
+  ) {
+    throw new Error(
+      `Refusing to rebuild GGUF: alignment ${layout.alignment} is outside the supported range (multiple of 8, at most ${MAX_ALIGNMENT})`,
+    );
+  }
   const drop = options.dropKeys ?? new Set<string>();
   const append = options.appendKvs ?? [];
   const kept = layout.kvs.filter((kv) => !drop.has(kv.key));
@@ -312,21 +322,32 @@ export function rebuildGguf(
     ...append,
     tensorInfos,
   ]);
-  if (!layout.hasDataRegion) return metaAndInfos;
+  let output: Buffer;
+  if (!layout.hasDataRegion) {
+    output = metaAndInfos;
+  } else {
+    // A declared data section that starts past the end of the input means the
+    // tensor bytes cannot be preserved. Fail closed instead of emitting a
+    // container whose tensors silently resolve to nothing.
+    if (layout.dataStart > bytes.length) {
+      throw new Error(
+        `Refusing to rebuild GGUF: declared tensor-data start ${layout.dataStart} exceeds the ${bytes.length}-byte input`,
+      );
+    }
 
-  // A declared data section that starts past the end of the input means the
-  // tensor bytes cannot be preserved. Fail closed instead of emitting a
-  // container whose tensors silently resolve to nothing.
-  if (layout.dataStart > bytes.length) {
+    const newDataStart = alignUp(metaAndInfos.length, layout.alignment);
+    const pad = Buffer.alloc(newDataStart - metaAndInfos.length, 0);
+    const data = bytes.subarray(layout.dataStart);
+    output = Buffer.concat([metaAndInfos, pad, data]);
+  }
+  // A writer must not emit a container BLA's own parser rejects (duplicate
+  // metadata keys, misaligned tensor data, truncated tensor info).
+  if (parseGgufLayout(output) === null) {
     throw new Error(
-      `Refusing to rebuild GGUF: declared tensor-data start ${layout.dataStart} exceeds the ${bytes.length}-byte input`,
+      "Refusing to emit GGUF: rebuilt container fails layout validation (duplicate metadata key or inconsistent tensor offsets)",
     );
   }
-
-  const newDataStart = alignUp(metaAndInfos.length, layout.alignment);
-  const pad = Buffer.alloc(newDataStart - metaAndInfos.length, 0);
-  const data = bytes.subarray(layout.dataStart);
-  return Buffer.concat([metaAndInfos, pad, data]);
+  return output;
 }
 
 /** Read a STRING-typed KV value by key, or null when absent / not a string. */
