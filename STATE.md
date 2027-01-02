@@ -1,6 +1,6 @@
 # BLA state of the project
 
-**Version:** 3.16.0 (`package.json` ↔ `src/identity.ts`, verified by build; see `CHANGELOG.md`)  
+**Version:** 3.17.0 (`package.json` ↔ `src/identity.ts`, verified by build; see `CHANGELOG.md`)  
 **Status:** CI matrix runs typecheck, build, tests and the benchmark on ubuntu / macos / windows with Node 24, plus ubuntu on the pinned engines floor Node 22.23.4. Windows checkouts keep `challenge/**` LF via `.gitattributes` so the CrackMe seals verify.  
 **Publishing:** tagged releases (`git tag bla-agents-<version>`) plus GitHub Releases. The release workflow can also publish the packed tarball to npm with provenance when `NPM_TOKEN`/OIDC is configured; a release cut may intentionally skip the npm step (see `CHANGELOG.md`).
 
@@ -133,7 +133,7 @@ pinned v1.4.0 here and would have cut the wrong release.)
 1. Write `CHANGELOG.md` and `docs/releases/v<version>.md`, then bump with
    `npm run release:patch` (or `release:minor`): it runs `sync-version.mjs`
    across every version surface (identity, lockfile, READMEs, plugin manifests,
-   website, STATE, NIGHTLY, skills) and commits
+   website, STATE, NIGHTLY, SECURITY, skills) and commits
    `chore(release): bla-agents v<version>`. CrackMe `SEAL.json#blaVersion` stays
    pinned to the engine version that actually built the committed `hardened/`
    bytes (release rebuilds require private release secrets).

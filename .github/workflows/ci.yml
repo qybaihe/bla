@@ -61,10 +61,10 @@ jobs:
       - name: Build dist & CLI
         run: npm run build
 
-      # `npm run build` starts with `sync-version`, which rewrites ten tracked
-      # files in the runner's tree. The drift test below then reads the repaired
-      # tree, so a commit that bumped package.json without regenerating them
-      # could never fail. Compare with HEAD to make that visible.
+      # `npm run build` starts with `sync-version`, which rewrites the tracked
+      # version surfaces in the runner's tree. The drift test below then reads
+      # the repaired tree, so a commit that bumped package.json without
+      # regenerating them could never fail. Compare with HEAD to make that visible.
       - name: Assert the build left the tree unchanged
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         shell: bash
