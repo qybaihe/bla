@@ -123,6 +123,26 @@ describe("sync-version.mjs semver guard", () => {
     expect(readme).not.toContain("3.7.0");
   });
 
+  it("keeps the SECURITY.md supported-versions table on the release line", () => {
+    const root = makeSandbox("9.9.9");
+    const securityPath = join(root, "SECURITY.md");
+    writeFileSync(
+      securityPath,
+      ["| Version | Supported |", "| --- | --- |", "| 3.10.x | Yes |", "| 3.9.x and earlier | No |", ""].join(
+        "\n",
+      ),
+      "utf8",
+    );
+    const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {
+      encoding: "utf8",
+    });
+    expect(run.status).toBe(0);
+    const synced = readFileSync(securityPath, "utf8");
+    expect(synced).toContain("| 9.9.x | Yes |");
+    expect(synced).toContain("| 9.8.x and earlier | No |");
+    expect(synced).not.toContain("3.10.x");
+  });
+
   it("accepts prerelease and build-metadata versions", () => {
     const root = makeSandbox("4.0.0-nightly.2+sha.abc");
     const run = spawnSync(process.execPath, [join(root, "scripts", "sync-version.mjs")], {

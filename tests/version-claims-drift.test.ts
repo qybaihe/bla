@@ -171,6 +171,23 @@ describe("version and public-claim drift", () => {
     expect(siteClaim![1], "website/README.md benchmark claim").toBe(String(targets));
   });
 
+  it("keeps the SECURITY.md supported-versions table on the current release line", () => {
+    const [major, minor] = packageJson.version.split(".") as [string, string];
+    const minorNumber = Number(minor);
+    const line = `${major}.${minorNumber}.x`;
+    const earlier =
+      minorNumber > 0
+        ? `${major}.${minorNumber - 1}.x and earlier`
+        : `${Number(major) - 1}.x and earlier`;
+    const security = read("SECURITY.md");
+    expect(security, "SECURITY.md does not support the current minor line").toContain(
+      `| ${line} | Yes |`,
+    );
+    expect(security, "SECURITY.md does not mark older lines unsupported").toContain(
+      `| ${earlier} | No |`,
+    );
+  });
+
   it("keeps the website Node floor equal to the declared engines range", () => {
     expect(packageJson.engines.node).toBe("^22.23.4 || >=24.0.0");
     const index = read("website/index.html");
