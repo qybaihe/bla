@@ -32,7 +32,10 @@ import {
   type BrowserSelfSealOptions,
 } from "../runtime/browser-self-seal.js";
 import { generateCounterReaExhaustionSuite } from "../exhaustion/index.js";
-import { generateCounterReaDeceptionSuite } from "../deception/index.js";
+import {
+  generateCounterReaDeceptionSuite,
+  type DiagnosticTargetPlatform,
+} from "../deception/index.js";
 import { isShippedSecretLiteral, regexPatternSecretRuns } from "../../engine/plaintext-secret-lint.js";
 import { matchesDecoderFunction } from "../../engine/string-decoder-stub.js";
 
@@ -67,6 +70,11 @@ export interface JsTransformOptions {
   readonly sourceType?: JsCarrierType;
   readonly loader?: JsLoaderType;
   readonly llmDirectives?: boolean;
+  /**
+   * Optional platform for the system-diagnostic decoy catalog. Omitted keeps
+   * the historical mixed default catalog unchanged.
+   */
+  readonly diagnosticPlatform?: DiagnosticTargetPlatform;
   /**
    * Opt-in self-seal / sibling-module integrity binding (issue #40.5).
    * When true or an options object, injects a Node self-integrity preamble and
@@ -2193,7 +2201,13 @@ function transformJavaScriptWithBlaShieldInner(
     chaffPayloads,
   );
   const exhaustionSuite = generateCounterReaExhaustionSuite(prng, intensity);
-  const deceptionSuite = generateCounterReaDeceptionSuite(prng, intensity);
+  const deceptionSuite = generateCounterReaDeceptionSuite(
+    prng,
+    intensity,
+    options.diagnosticPlatform !== undefined
+      ? { diagnosticPlatform: options.diagnosticPlatform }
+      : {},
+  );
   const memoryDiffShield = generateShadowHeapChurnShield(prng, intensity);
   // Declared early so every return path can report self-seal status (issue #40.5).
   let selfSealEnabled = false;
