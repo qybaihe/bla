@@ -33,6 +33,22 @@ describe("Go compile-time header package selection", () => {
     ).toThrow(/invalid Go package name/i);
   });
 
+  it("rejects Go keywords as package names while accepting predeclared init", () => {
+    const keywords = [
+      "break", "case", "chan", "const", "continue", "default", "defer", "else",
+      "fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
+      "map", "package", "range", "return", "select", "struct", "switch", "type", "var",
+    ];
+    for (const keyword of keywords) {
+      expect(() => emitCompileTimeNativeHeader("go", { packageName: keyword }), keyword).toThrow(
+        /invalid Go package name/i,
+      );
+    }
+    expect(emitCompileTimeNativeHeader("go", { packageName: "init" }).content).toContain(
+      "\npackage init\n",
+    );
+  });
+
   it.skipIf(!hasGo())("builds and vets as a non-main library package", () => {
     const dir = mkdtempSync(join(tmpdir(), "bla-go-header-pkg-"));
     dirs.push(dir);

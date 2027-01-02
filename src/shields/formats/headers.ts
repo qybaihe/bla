@@ -11,6 +11,15 @@ import {
 
 export type NativeHeaderLanguage = "c" | "rust" | "go";
 
+// Go's `PackageName = identifier`, and keywords are not identifiers; emitting
+// `package func` would produce uncompilable Go. (`init` is a predeclared
+// function name, not a keyword, so `package init` stays valid.)
+const GO_PACKAGE_KEYWORDS: ReadonlySet<string> = new Set([
+  "break", "case", "chan", "const", "continue", "default", "defer", "else",
+  "fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
+  "map", "package", "range", "return", "select", "struct", "switch", "type", "var",
+]);
+
 /**
  * Issue #40 template hygiene: derive a per-decoy odd 32-bit mixing constant from
  * the project PRNG so the emitted native tarpit never ships the classic
@@ -313,7 +322,11 @@ export function emitCompileTimeNativeHeader(
 
   // Go (`bla_shield.go`)
   const packageName = options.packageName ?? "main";
-  if (packageName === "_" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(packageName)) {
+  if (
+    packageName === "_" ||
+    GO_PACKAGE_KEYWORDS.has(packageName) ||
+    !/^[A-Za-z_][A-Za-z0-9_]*$/.test(packageName)
+  ) {
     throw new Error(`Invalid Go package name: ${JSON.stringify(packageName)}`);
   }
   const idPrng = prng.derive("native-header.go.names");
