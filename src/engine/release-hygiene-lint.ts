@@ -145,11 +145,17 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     const { text, truncated, unreadable } = readBoundedHead(abs, DOTENV_SCAN_MAX_BYTES);
     if (unreadable) unreadableFiles.push(name);
     // `export KEY=…` is ordinary in a `.envrc` (and common in `.env`), so the
-    // assignment match allows the shell keyword before the name.
-    if (/(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i.test(text)) {
+    // assignment match allows the shell keyword before the name. A connection
+    // URL with an embedded user and password is a secret even when the variable
+    // name has no KEY/SECRET/TOKEN word (DATABASE_URL, REDIS_URL, SENTRY_DSN).
+    const secretNameAssignment =
+      /(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i;
+    const credentialUrlAssignment =
+      /(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]+\s*=\s*["']?[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/i;
+    if (secretNameAssignment.test(text) || credentialUrlAssignment.test(text)) {
       findings.push({
         kind: "leaked-dotenv-secrets",
-        summary: `Dotenv file "${name}" contains populated secret/key/token assignments inside the target directory`,
+        summary: `Dotenv file "${name}" contains populated secret/key/token assignments or credentials embedded in a connection URL inside the target directory`,
       });
     }
     if (truncated) {
