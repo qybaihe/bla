@@ -32,6 +32,7 @@ const RECORD_BYTES_OLD = REA_INTERNAL_LIMITS.BUN_RECORD_BYTES_1_3_3;
 
 export type BunCarrierDetection =
   | { readonly kind: "none" }
+  | { readonly kind: "unreadable"; readonly detail: string }
   | {
       readonly kind: "appended-trailer" | "appended-trailer-sized";
       /** Byte offset where the graph payload begins. */
@@ -83,11 +84,19 @@ export function detectBunStandaloneGraphInFile(filePath: string): BunCarrierDete
   let fd: number;
   try {
     fd = openSync(filePath, "r");
-  } catch {
-    return { kind: "none" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // A missing path is genuinely "no carrier to preserve". Any other open
+    // failure (EACCES, ELOOP, lock) is unknown, not safe to append to.
+    if (code === "ENOENT") return { kind: "none" };
+    return { kind: "unreadable", detail: `open failed (${code ?? "error"})` };
   }
   try {
-    const size = fstatSync(fd).size;
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      return { kind: "unreadable", detail: "not a regular file" };
+    }
+    const size = stats.size;
     const readAt = (offset: number, length: number): Buffer => {
       const buf = Buffer.allocUnsafe(length);
       let read = 0;
@@ -143,6 +152,8 @@ export function detectBunStandaloneGraphInFile(filePath: string): BunCarrierDete
       carryStart = offset + chunk.length - keep;
     }
     return { kind: "none" };
+  } catch {
+    return { kind: "unreadable", detail: "read failed" };
   } finally {
     closeSync(fd);
   }
