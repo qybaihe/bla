@@ -130,6 +130,20 @@ describe("tarpit generator suite (Python)", () => {
     }
   });
 
+  it("gives the Python opaque state at least 28 bits of seed entropy", () => {
+    const result = generatePythonTarpit(
+      new SeededPrng("py-seed-width"),
+      "balanced",
+      chaff,
+    );
+    const state = new RegExp(`^${result.stateVarName} = 0x([0-9a-fA-F]+) \\| 1$`, "m").exec(
+      result.code,
+    );
+    expect(state, "expected the Python tarpit state declaration").not.toBeNull();
+    // Matches recommendOpaqueSeedBinding().minEntropyBits (28).
+    expect(state![1]!.length).toBeGreaterThanOrEqual(7);
+  });
+
   it("emits syntactically valid Python when an interpreter is available", () => {
     const python =
       spawnSync("python3", ["--version"], { encoding: "utf8" }).status === 0

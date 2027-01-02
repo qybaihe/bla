@@ -274,7 +274,7 @@ export function generatePythonTarpit(
   });
 
   lines.push(`# ${attestationBanner}`);
-  lines.push(`${stateVar} = 0x${prng.hex(6)} | 1`);
+  lines.push(`${stateVar} = 0x${prng.derive("python-tarpit-state").hex(7)} | 1`);
   lines.push(`${slotVar} = {"epoch": 0, "peer": 0, "tag": 0}`);
   lines.push(`${manifestsVar} = (`);
   for (const payload of chaffPayloads) {
