@@ -32,6 +32,7 @@ export function generatePromptCompletionPoison(
   const tag = prng.hex(2);
   const prioritySortedSymbols: string[] = [];
   const lines: string[] = [];
+  const usedRanks = new Set<string>();
 
   const suffixes = [
     "AttestMasterLicenseKey",
@@ -46,7 +47,14 @@ export function generatePromptCompletionPoison(
 
   for (let i = 0; i < count; i++) {
     // Unique early-sort prefix per symbol — no shared greppable substring across the set.
-    const rank = prng.hex(2);
+    let rank = prng.hex(2);
+    for (let attempt = 0; attempt < 256 && usedRanks.has(rank); attempt++) {
+      rank = prng.hex(2);
+    }
+    if (usedRanks.has(rank)) {
+      throw new Error("Failed to draw a distinct prompt-completion rank prefix");
+    }
+    usedRanks.add(rank);
     const sym = `$${rank}${suffixes[i % suffixes.length]}_${tag}${i}`;
     prioritySortedSymbols.push(sym);
     // `n = length | 1` is odd, so `(n * n) & 7` is always 1: that term alone

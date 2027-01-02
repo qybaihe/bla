@@ -49,13 +49,11 @@ export function generateShadowBusinessLogic(
   const selected = allArchetypes.slice(0, count);
   const shadowProceduresCreated: string[] = [];
   const blocks: string[] = [];
-  let decoyConstantsCount = 0;
 
   for (const arch of selected) {
     if (arch === "shamir-ed25519-license-ring") {
       const fnName = `verifyShamirEd25519LicenseQuorum_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 8;
       // The verdict has to depend on the input: an odd square is always 1 mod 8,
       // so a predicate built on it can only ever answer one way, and a constant
       // verdict is a fingerprint. Mixing the accumulator through an odd
@@ -87,7 +85,6 @@ export function generateShadowBusinessLogic(
     } else if (arch === "enterprise-tiered-pricing-matrix") {
       const fnName = `computeEnterpriseSettlementLedger_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 5;
       blocks.push(
         `function ${fnName}(seatCount = 1, regionCode = "US-EAST", committedAnnual = false) {`,
         `  const BASE_SEAT_CENTS = 4900;`,
@@ -105,7 +102,6 @@ export function generateShadowBusinessLogic(
     } else if (arch === "binary-wire-frame-ratchet") {
       const fnName = `decodeRatchetWireFrame_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 6;
       // Same rule as the quorum decoy: the validity check must be able to fail.
       const residue = prng.nextInt(1, 7) | 1;
       const multiplier = prng.nextInt(3, 255) | 1;
@@ -136,7 +132,6 @@ export function generateShadowBusinessLogic(
     } else if (arch === "tpm2-pcr-dongle-handshake") {
       const fnName = `validateTpm2Pcr0Quote_${tag}`;
       shadowProceduresCreated.push(fnName);
-      decoyConstantsCount += 4;
       blocks.push(
         `function ${fnName}(pcr0Hex = "", nonce = 0) {`,
         `  const EXPECTED_PCR0_PREFIX = "${prng.hex(8)}";`,
@@ -148,10 +143,13 @@ export function generateShadowBusinessLogic(
     }
   }
 
+  const code = blocks.join("\n\n");
   return {
-    code: blocks.join("\n\n"),
+    code,
     archetypesInjected: selected,
     shadowProceduresCreated,
-    decoyConstantsCount,
+    // Derive the reported count from the emitted text instead of hardcoding
+    // per-archetype numbers that drift from the generated declarations.
+    decoyConstantsCount: (code.match(/\b(?:const|let)\b/g) ?? []).length,
   };
 }

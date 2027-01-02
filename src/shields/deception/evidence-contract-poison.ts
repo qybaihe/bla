@@ -87,6 +87,7 @@ export function generateEvidenceContractPoison(
           symbol: l.observedSymbol,
           architectureNote: l.inducedInference,
           verificationAuthority: l.falseRemediationHint,
+          confidence: l.decoyConfidenceScore,
         })}),`,
     ),
     `]);`,
