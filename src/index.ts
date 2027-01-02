@@ -318,6 +318,7 @@ export * from "./shields/formats/apple-plist.js";
 export * from "./shields/formats/dotnet-managed.js";
 export * from "./shields/formats/jvm-bytecode.js";
 export * from "./core/config.js";
+export * from "./core/js-string-literal.js";
 export {
   withLlmDirectives,
   areLlmDirectivesEnabled,
