@@ -200,7 +200,7 @@ for (const rel of ["STATE.md", "NIGHTLY.md", ".agents/skills/blind-llm-agents/SK
     const securityText = readFileSync(securityPath, "utf8");
     const next = securityText
       .replace(/(\|\s*\d+\.\d+\.x\s*\|\s*Yes\s*\|)/, `| ${line} | Yes |`)
-      .replace(/(\|\s*\d+\.\d+\.x and earlier\s*\|\s*No\s*\|)/, `| ${earlier} | No |`);
+      .replace(/(\|\s*\d+(?:\.\d+)?\.x and earlier\s*\|\s*No\s*\|)/, `| ${earlier} | No |`);
     if (!next.includes(`| ${line} | Yes |`) || !next.includes(`| ${earlier} | No |`)) {
       failures.push(
         `SECURITY.md: supported-versions table rows were not found; refusing to report an unsynced table as synced`,

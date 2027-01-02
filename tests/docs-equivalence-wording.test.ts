@@ -35,8 +35,12 @@ describe("public equivalence wording matches the README caveat", () => {
 
   it("SECURITY.md supported versions cover the current minor line", () => {
     const security = read("SECURITY.md");
-    expect(security).toContain("| 3.10.x | Yes |");
-    expect(security).not.toContain("| 3.8.x | Yes |");
+    const [major, minor] = (JSON.parse(read("package.json")) as { version: string }).version.split(".");
+    const minorNumber = Number(minor);
+    expect(security).toContain(`| ${major}.${minorNumber}.x | Yes |`);
+    if (minorNumber > 0) {
+      expect(security).not.toContain(`| ${major}.${minorNumber - 1}.x | Yes |`);
+    }
   });
 
   it("STATE.md counts the weave acceptance tests the code defines (7)", () => {
