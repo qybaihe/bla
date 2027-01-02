@@ -423,7 +423,7 @@ function verifyClaimedSidecars(
     }
   }
 
-  if (bindingDetectedOrRequired && OFFLINE_SIDECAR_FORMATS.has(format)) {
+  if (!requireArtifactClaim && bindingDetectedOrRequired && OFFLINE_SIDECAR_FORMATS.has(format)) {
     try {
       const result = verifySidecarTarget(absTarget);
       return result.ok

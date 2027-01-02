@@ -163,4 +163,34 @@ describe("verify sidecar proof from an integrity-coverage matrix", () => {
     const report = verifyTarget(target, undefined, { autoDetectBindings: true });
     expect(report.checks.some((c) => c.id === "sidecar-sibling-digest-integrity")).toBe(false);
   });
+
+  it("does not demand an embedded WASM note on the matrix path when a sibling or option enables binding", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-wasm-matrix-sibling-"));
+    tempDirs.push(dir);
+    const target = join(dir, "core.wasm");
+    const wasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    writeFileSync(target, wasmBytes);
+    // A sibling Python entry declaring `core.wasm` in `_sc_sidecars_` sets
+    // `bindingDetectedOrRequired = true`, but the WASM target itself carries no
+    // `bla.sidecar.v1` custom section; a matrix pinning the target must still pass.
+    writeFileSync(
+      join(dir, "policy.py"),
+      '# integrity binding mismatch\n_sc_sidecars_deadbeef = ["core.wasm"]\n',
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "core.wasm": createHash("sha256").update(wasmBytes).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    const auto = verifyTarget(target, undefined, { autoDetectBindings: true });
+    expect(auto.checks.some((c) => c.id === "sidecar-sibling-digest-integrity")).toBe(false);
+
+    const explicit = verifyTarget(target, undefined, { sidecarEntangleEnabled: true });
+    expect(explicit.checks.some((c) => c.id === "sidecar-sibling-digest-integrity")).toBe(false);
+  });
 });
