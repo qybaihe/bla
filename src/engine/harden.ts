@@ -2679,7 +2679,15 @@ function stageApplyCoverageMatrix(
   // The matrix is project-derived content: read it through the bounded,
   // no-follow reader under the same size cap discovery enforced. A matrix that
   // was swapped for a link or another file after the run wrote it is not staged.
-  const read = readBoundedRegularFile(matrixPath, MAX_COVERAGE_MATRIX_BYTES);
+  let read: ReturnType<typeof readBoundedRegularFile>;
+  try {
+    read = readBoundedRegularFile(matrixPath, MAX_COVERAGE_MATRIX_BYTES);
+  } catch {
+    // `readBoundedRegularFile` lets an `openSync` failure (EACCES, EPERM, a
+    // Windows sharing violation) throw; treat it the same as an unreadable
+    // staged matrix instead of aborting the apply run.
+    return undefined;
+  }
   if (read.kind !== "ok") return undefined;
   let matrix: CoverageMatrix;
   try {
