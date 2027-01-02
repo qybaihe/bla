@@ -67,6 +67,29 @@ function isDotenvCandidateName(lower: string): boolean {
 // reported as a truncated scan rather than silently read as "clean".
 const DOTENV_SCAN_MAX_BYTES = 256 * 1024;
 
+const CREDENTIAL_URL_ASSIGNMENT =
+  /(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]+\s*=\s*["']?[a-z][a-z0-9+.-]*:\/\/([^/\s:@"']*):([^/\s@"']+)@([^\s/"']*)/gi;
+const PLACEHOLDER_SECRETS: ReadonlySet<string> = new Set([
+  "pass", "passwd", "password", "postgres", "root", "admin", "guest", "changeme",
+  "change-me", "change_me", "example", "secret", "test", "dev", "local", "123456", "redacted",
+]);
+
+function hasLiteralCredentialUrl(text: string): boolean {
+  CREDENTIAL_URL_ASSIGNMENT.lastIndex = 0;
+  for (const m of text.matchAll(CREDENTIAL_URL_ASSIGNMENT)) {
+    const user = m[1] ?? "";
+    const password = m[2] ?? "";
+    // `postgres://${DB_USER}:${DB_PASS}@db/app` / `redis://:$REDIS_PASSWORD@host`
+    // reference another variable; there is no literal credential on the line.
+    if (user.includes("$") || password.includes("$")) continue;
+    // Local-dev defaults (`postgres://user:pass@localhost`, `mysql://root:root@127.0.0.1`)
+    // are ordinary development config, not a shipped credential.
+    if (PLACEHOLDER_SECRETS.has(password.toLowerCase())) continue;
+    return true;
+  }
+  return false;
+}
+
 function readBoundedHead(
   filePath: string,
   maxBytes: number,
@@ -150,9 +173,7 @@ export function lintReleaseHygieneFile(filePath: string): ReleaseHygieneFileRepo
     // name has no KEY/SECRET/TOKEN word (DATABASE_URL, REDIS_URL, SENTRY_DSN).
     const secretNameAssignment =
       /(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|FLAG)[A-Z0-9_]*\s*=\s*\S+/i;
-    const credentialUrlAssignment =
-      /(?:^|\r?\n)\s*(?:export\s+)?[A-Z0-9_]+\s*=\s*["']?[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/i;
-    if (secretNameAssignment.test(text) || credentialUrlAssignment.test(text)) {
+    if (secretNameAssignment.test(text) || hasLiteralCredentialUrl(text)) {
       findings.push({
         kind: "leaked-dotenv-secrets",
         summary: `Dotenv file "${name}" contains populated secret/key/token assignments or credentials embedded in a connection URL inside the target directory`,

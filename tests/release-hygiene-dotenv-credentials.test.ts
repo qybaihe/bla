@@ -47,4 +47,26 @@ describe("release-hygiene flags credentials embedded in dotenv connection URLs",
     expect(report.findings).toHaveLength(0);
     expect(report.shouldRefuseBankrupt).toBe(false);
   });
+
+  it("does not refuse local-dev placeholder passwords or variable-interpolated URLs", () => {
+    const dir = tempDir();
+    const file = join(dir, ".env");
+    writeFileSync(
+      file,
+      [
+        "DATABASE_URL=postgres://user:pass@localhost:5432/app",
+        "POSTGRES_URL=postgres://postgres:postgres@localhost:5432/app",
+        "MYSQL_URL=mysql://root:root@127.0.0.1:3306/test",
+        "COMPOSE_DB_URL=postgres://${DB_USER}:${DB_PASS}@db:5432/app",
+        'QUOTED_DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/app"',
+        "export REDIS_URL=redis://:$REDIS_PASSWORD@localhost:6379",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const report = lintReleaseHygieneFile(file);
+    expect(report.findings).toHaveLength(0);
+    expect(report.shouldRefuseBankrupt).toBe(false);
+  });
 });
