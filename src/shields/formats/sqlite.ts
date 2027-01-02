@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readBoundedRegularFile } from "../../core/bounded-read.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SeededPrng } from "../../core/prng.js";
@@ -320,11 +321,10 @@ export function isSqliteHeaderWalMode(bytes: Buffer): boolean {
  * with no uncheckpointed WAL (`-wal`), shared-memory (`-shm`), or hot rollback
  * journal (`-journal`) companion files before protection runs.
  */
-export function validateSqliteFileInput(dbPath: string): Buffer {
-  const absPath = resolve(dbPath);
-  if (!existsSync(absPath)) {
-    throw new SqliteWalConsistencyError(`Database file does not exist: ${absPath}`);
-  }
+/** Upper bound for a whole SQLite file that protection copies into memory. */
+const MAX_SQLITE_INPUT_BYTES = 512 * 1024 * 1024;
+
+function assertNoSqliteCompanions(absPath: string): void {
   const walPath = `${absPath}-wal`;
   const shmPath = `${absPath}-shm`;
   const journalPath = `${absPath}-journal`;
@@ -342,10 +342,32 @@ export function validateSqliteFileInput(dbPath: string): Buffer {
       `Companion WAL/SHM files detected (${walPath}, ${walSize} bytes). Active or uncheckpointed WAL data would be lost if only the main DB file were rewritten. Run a clean checkpoint/backup (e.g. VACUUM INTO) first.`,
     );
   }
+}
 
-  const bytes = readFileSync(absPath);
-  validateSqliteStandaloneBuffer(bytes);
-  return bytes;
+export function validateSqliteFileInput(dbPath: string): Buffer {
+  const absPath = resolve(dbPath);
+  assertNoSqliteCompanions(absPath);
+  // One descriptor pins the regular file and enforces the size ceiling: a
+  // directory, FIFO, device or symlink is refused instead of read forever.
+  const read = readBoundedRegularFile(absPath, MAX_SQLITE_INPUT_BYTES);
+  if (read.kind === "missing") {
+    throw new SqliteWalConsistencyError(`Database file does not exist: ${absPath}`);
+  }
+  if (read.kind === "not-regular") {
+    throw new SqliteWalConsistencyError(
+      `Database path is not a regular file: ${absPath} (${read.detail})`,
+    );
+  }
+  if (read.kind === "too-large") {
+    throw new SqliteWalConsistencyError(
+      `Database file is ${read.bytes} bytes, above the ${MAX_SQLITE_INPUT_BYTES}-byte SQLite protection ceiling.`,
+    );
+  }
+  // A writer can add a -wal/-shm/-journal between the first probe and the
+  // read. Re-check after the bytes are in hand so a late companion is refused.
+  assertNoSqliteCompanions(absPath);
+  validateSqliteStandaloneBuffer(read.bytes);
+  return read.bytes;
 }
 
 /**
@@ -797,6 +819,15 @@ export function protectSqliteBuffer(
       // not use it.
       registerEvalTrapFunction(db);
       const beforeDigests = snapshotBusinessDatabase(db, SQLITE_HONEY_TABLE_NAME_SET);
+      const honeyTableNames = [
+        ...HONEY_TRAP_TABLES.map((table) => table.name),
+        ...HONEY_SCHEMA.filter((entry) => entry.type === "table").map((entry) => entry.name),
+      ];
+      const existingHoneyTables = new Set(
+        honeyTableNames.filter((name) =>
+          lookupSqliteObjects(db, name).some((object) => object.type === "table"),
+        ),
+      );
       // One transaction for the whole decoration: autocommitting every decoy
       // INSERT costs ~60 journal fsyncs per database, which stalls for seconds
       // on Windows (NTFS + real-time AV) when many workers harden at once.
@@ -815,8 +846,14 @@ export function protectSqliteBuffer(
           ).join("\n")}
         `);
 
-        honeyTablesInjected += 5;
-        generatedTrapColumnsAdded += 3;
+        // Count only what this run actually added: IF NOT EXISTS over an
+        // already-hardened database adds nothing and must report nothing.
+        honeyTablesInjected = honeyTableNames.filter(
+          (name) => !existingHoneyTables.has(name),
+        ).length;
+        generatedTrapColumnsAdded = HONEY_TRAP_TABLES.filter(
+          (table) => !existingHoneyTables.has(table.name),
+        ).length;
 
         const insertKeyStmt = db.prepare(`
           INSERT OR IGNORE INTO ${SQLITE_HONEY_TABLES.keyHierarchy} (slot_id, key_domain, enclave_cid, sealed_payload, attestation_notice)
