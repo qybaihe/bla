@@ -68,6 +68,8 @@ export function protectDotnetManagedBuffer(
   readonly decoyMembersEmitted: number;
   /** Measured bytes appended as the NUL-delimited text overlay (not CLR metadata). */
   readonly appendedMetadataBytes: number;
+  /** Always true: this shield only appends a text overlay and adds no CLR metadata rows. */
+  readonly overlayOnly: true;
   /**
    * Set when the shield kept the file byte-exact instead of hardening it.
    * Present for an Authenticode-signed assembly, whose signature an append
@@ -102,6 +104,7 @@ export function protectDotnetManagedBuffer(
       diagnosticsEmbedded: 0,
       decoyMembersEmitted: 0,
       appendedMetadataBytes: 0,
+      overlayOnly: true,
       skipReason:
         "the assembly carries an Authenticode signature, and appending decoy metadata would invalidate it; re-sign the hardened output or strip the signature before hardening",
     };
@@ -131,5 +134,6 @@ export function protectDotnetManagedBuffer(
     diagnosticsEmbedded: deception.diagnostics.diagnosticsInjected.length,
     decoyMembersEmitted: plan.decoyPInvokeImports.length + deception.textRecords.length,
     appendedMetadataBytes: metadataSection.length,
+    overlayOnly: true,
   };
 }
