@@ -1,5 +1,5 @@
 import { parse } from "@babel/parser";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 
 export function parseNodeRuntimeJavaScript(
@@ -54,12 +54,34 @@ export function resolveNodePackageModuleType(
   let dir = dirname(resolve(filePath));
   for (;;) {
     const candidate = join(dir, "package.json");
-    if (existsSync(candidate)) {
+    let stats;
+    try {
+      stats = statSync(candidate, { throwIfNoEntry: false });
+    } catch {
+      stats = undefined;
+    }
+    if (stats !== undefined) {
+      // Only a regular file is a manifest. A directory or FIFO named
+      // package.json must not throw through the walk or block the read.
+      if (!stats.isFile()) return undefined;
+      if (stats.size > MAX_MANIFEST_BYTES) return undefined;
+      let fd: number | undefined;
       try {
-        if (statSync(candidate).size > MAX_MANIFEST_BYTES) return undefined;
-        return readNodePackageType(readFileSync(candidate, "utf8")) ?? "commonjs";
+        fd = openSync(candidate, "r");
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || opened.size > MAX_MANIFEST_BYTES) return undefined;
+        const bytes = Buffer.allocUnsafe(opened.size);
+        let read = 0;
+        while (read < opened.size) {
+          const chunk = readSync(fd, bytes, read, opened.size - read, read);
+          if (chunk <= 0) break;
+          read += chunk;
+        }
+        return readNodePackageType(bytes.subarray(0, read).toString("utf8")) ?? "commonjs";
       } catch {
         return undefined;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
       }
     }
     const parent = dirname(dir);
