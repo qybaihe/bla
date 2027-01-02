@@ -121,7 +121,7 @@ CrackMe v9 Sovereign red team (round-20261110): **NO PRIZE** — key/FLAG not re
 4. **Empirical JADX / Android red-team** — real REA mapping+JNI vs BLA-hardened unsigned APK.
 5. **ESP flash / esp-image (#8228)** — if REA moved there; UF2 empirical red-team otherwise.
 6. **Dependabot majors #29–#35** — still held pending review.
-7. Polish doctor subsystem list (SQLite / models / BEAM / EVM / Android R8) for parity with shields.
+7. ~~**Polish doctor subsystem list (SQLite / models / BEAM / EVM / Android R8) for parity with shields.**~~ — landed: `bla doctor` probes the SQLite runtime, Safetensors/GGUF, BEAM, EVM and Android DEX+R8 engines (plus JVM, PCAP, GPU PTX, Apple plist, .NET, UF2, IL2CPP, packaging-gates lint and the weave verifier).
 8. **Lane-independence lint (#40.1)** — `bla lint-lanes` heuristic shipped; optional CI gate / doctor hook TBD.
 
 ## Publish checklist (once a GitHub token exists)
