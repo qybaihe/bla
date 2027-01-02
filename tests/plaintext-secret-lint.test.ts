@@ -382,6 +382,24 @@ describe("plaintext-secret lint (escaped and split literals)", () => {
     expect(benign.shouldRefuseBankrupt).toBe(false);
   });
 
+  it("still extracts inline script secrets from HTML fragments that open with a non-sniffed tag", () => {
+    const joined = "FLAG{bla_demo_value}";
+    const fragment = lintPlaintextSecretsSource(
+      `<div class="panel"><script>const flag = "\\u0046LAG{bla_demo_value}";</script></div>`,
+      { path: "partial.html" },
+    );
+    expect(fragment.findings.map((f) => f.id)).toContain("plaintext-flag-literal");
+    expect(fragment.findings.map((f) => f.literal)).toContain(joined);
+    expect(fragment.shouldRefuseBankrupt).toBe(true);
+
+    const section = lintPlaintextSecretsSource(
+      `<section><script>const token = "7f3a9c2e1b8d4f6a" + "0e5c9b7d3a1f8e6c";</script></section>`,
+      { path: "partial.htm" },
+    );
+    expect(section.findings.map((f) => f.id)).toContain("plaintext-b64-or-hex");
+    expect(section.shouldRefuseBankrupt).toBe(true);
+  });
+
   it("keeps JavaScript AST extraction when a JS file contains a <script> string", () => {
     const report = lintPlaintextSecretsSource(
       [

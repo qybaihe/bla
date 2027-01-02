@@ -509,9 +509,10 @@ const AST_PARSE_ATTEMPTS: ReadonlyArray<ReadonlyArray<"typescript" | "jsx">> = [
  * text is not parseable (HTML, a truncated file, a fragment), so the caller can
  * fall back to the tolerant scanner.
  */
-function extractLiteralsFromJsAst(source: string): ExtractedLiteral[] | null {
+function extractLiteralsFromJsAst(source: string, allowJsx = true): ExtractedLiteral[] | null {
   let program: unknown;
-  for (const plugins of AST_PARSE_ATTEMPTS) {
+  const attempts = allowJsx ? AST_PARSE_ATTEMPTS : AST_PARSE_ATTEMPTS.slice(0, 1);
+  for (const plugins of attempts) {
     try {
       program = parse(source, {
         sourceType: "unambiguous",
@@ -844,10 +845,16 @@ function extractLiteralsDetailed(
   }
   // Real JavaScript containing a "<script>" string is still JavaScript: parse it
   // before treating a <script marker as an HTML document, or the AST-only cases
-  // (concatenations, escaped literals, regex patterns) are skipped.
-  const viaAst = extractLiteralsFromJsAst(source);
+  // (concatenations, escaped literals, regex patterns) are skipped. A source
+  // that opens with markup and carries <script> is an HTML fragment (e.g.
+  // `<div><script>…</script></div>`): JSX would parse it as inert JSXText and
+  // swallow the inline script, so skip the JSX parse attempts and let it fall
+  // through to HTML extraction.
+  const hasScriptMarker = /<script\b/i.test(source);
+  const looksLikeMarkupFragment = hasScriptMarker && /^\uFEFF?\s*</.test(source);
+  const viaAst = extractLiteralsFromJsAst(source, !looksLikeMarkupFragment);
   if (viaAst !== null) return { literals: viaAst, exact: true };
-  if (/<script\b/i.test(source)) {
+  if (hasScriptMarker) {
     return { literals: extractLiteralsFromHtml(source), exact: false };
   }
   return { literals: scanStringLiterals(source, 1, state), exact: false };
